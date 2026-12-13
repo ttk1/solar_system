@@ -15,6 +15,9 @@ import {
 import { newSystem, utc, iso, systemAt, minutesBetween } from './helpers.mjs';
 
 const TOKYO = [35.68, 139.77];
+// 国立天文台の「日食各地予報」が東京に使う地点（緯度・経度は測地の値、標高 0 m）。
+// https://eco.mtk.nao.ac.jp/cgi-bin/koyomi/cande/c_eclipsex_s.cgi（地点「東京(東京都)」、2026-12-14 に取得）
+const TOKYO_NAOJ = [35.6581, 139.7414];
 
 test('エネルギー保存: 100 年の積分で、ニュートンのエネルギーの相対変化が 1e-8 未満', () => {
   // energy() はニュートンの範囲（運動エネルギー＋点質量のポテンシャル）だけを数える。相対論の補正と J2 の
@@ -36,6 +39,21 @@ test('時間対称: 50 年進めて戻すと元の位置に戻る（200 m 未満
   for (let i = 0; i < BODIES.length * 3; i++) worst = Math.max(worst, Math.abs(sys.p[i] - p0[i]));
   console.log(`  最大のずれ ${worst.toFixed(1)} m`);
   assert.ok(worst < 200, `最大のずれ ${worst} m`);
+});
+
+test('刻みの収束: 26 年進めた月が、刻み PHYS_DT と その半分とで 1 km 未満しか違わない', () => {
+  // 積分の打ち切りの誤差の見張り（刻みの 4 乗に比例する。PHYS_DT = 0.2 日で 約 0.35 km、0.4 日にすると 約 5.5 km）。
+  // 係数や刻みを変えて、月の位置が刻みに左右されるようになったら落ちる
+  const T = (2461136.5 - EPOCH_JD) * DAY;
+  const moonAt = dt => {
+    const sys = newSystem();
+    sys.advanceTo(T, dt);
+    return [0, 1, 2].map(k => sys.p[MOON * 3 + k] - sys.p[EARTH * 3 + k]);
+  };
+  const a = moonAt(PHYS_DT), b = moonAt(PHYS_DT / 2);
+  const d = Math.hypot(...a.map((x, k) => x - b[k])) / 1000;
+  console.log(`  地球から見た月の差 ${d.toFixed(3)} km`);
+  assert.ok(d < 1, `刻みによる月の差 ${d} km`);
 });
 
 test('HORIZONS との突き合わせ: 2026-04-06 の地球と月（太陽系重心基準）', () => {
@@ -111,17 +129,44 @@ test('土星の環の傾き: 2025 年 3 月に地球から見てほぼ真横（�
   assert.ok(Math.abs(open) > 25, `2032 年の傾き ${open}`);
 });
 
-test('日食: 2012-05-21 朝、東京で金環日食（最大食 07:34 JST ごろ）', () => {
+test('日食: 2012-05-21 朝、東京で金環日食（最大食 07:34:30 JST）', () => {
+  // 参照: 国立天文台の日食各地予報（上の TOKYO_NAOJ の地点）。最大 7:34:30 JST、金環
   const sys = systemAt('2012-05-01T00:00:00Z');
-  const r = runSync(searchSolarEclipse(sys, ...TOKYO));
+  const r = runSync(searchSolarEclipse(sys, ...TOKYO_NAOJ));
   assert.ok(r, '見つからない');
   const dMin = minutesBetween(r.t, '2012-05-20T22:34:30Z');
-  console.log(`  ${iso(r.t)} ${r.kind} 食分 ${r.magnitude.toFixed(3)}（実際との差 ${dMin.toFixed(1)} 分）`);
+  console.log(`  ${iso(r.t)} ${r.kind} 食分 ${r.magnitude.toFixed(3)}（実際との差 ${(dMin * 60).toFixed(1)} 秒）`);
   assert.equal(r.kind, 'annular');
   assert.ok(Math.abs(dMin) < 0.5, `最大食の時刻の差 ${dMin} 分`);
 });
 
+test('日食: 国立天文台の東京の予報（2009〜2020 年の 5 つの部分日食）と、最大食の時刻と食分が合う', () => {
+  // 参照: 国立天文台の日食各地予報（上の TOKYO_NAOJ の地点、標高 0 m）の「食の最大」の時刻（JST）・食分・太陽の高度。
+  // 食分は、太陽の直径のうち月に隠された割合（このアプリの magnitude と同じ定義）。
+  // 予報の世界時は、天文台がその時に見込んだ ΔT（66〜70 秒の整数）で出してある。このアプリは UTC（うるう秒の表）で、差は 1 秒ほど。
+  // 太陽が低い時（2019-12-26 は高度 9°）ほど、観測地点の置き方（回転楕円体の地表か、地上 32 km か）が効く
+  const REF = [
+    ['2009-07-22T02:12:58Z', 0.749, 72.9],
+    ['2016-03-09T02:08:27Z', 0.259, 48.7],
+    ['2019-01-06T01:06:01Z', 0.421, 27.1],
+    ['2019-12-26T06:35:27Z', 0.389, 9.2],
+    ['2020-06-21T08:10:12Z', 0.471, 19.8],
+  ];
+  const sys = systemAt('2009-07-01T00:00:00Z');
+  const fails = [];
+  for (const [ref, mag, alt] of REF) {
+    sys.advanceTo(utc(ref) - 10 * DAY, PHYS_DT);
+    const r = runSync(searchSolarEclipse(sys, ...TOKYO_NAOJ));
+    const dSec = r ? minutesBetween(r.t, ref) * 60 : NaN;
+    const line = r ? `${iso(r.t)} ${r.kind} 食分 ${r.magnitude.toFixed(3)}（予報 ${mag}）高度 ${(r.sunAlt / DEG).toFixed(1)}°（予報 ${alt}°）、時刻の差 ${dSec.toFixed(1)} 秒` : '見つからない';
+    console.log(`  ${ref.slice(0, 10)}: ${line}`);
+    if (!r || r.kind !== 'partial' || !(Math.abs(dSec) < 20) || !(Math.abs(r.magnitude - mag) < 0.003)) fails.push(`${ref}: ${line}`);
+  }
+  assert.deepEqual(fails, []);
+});
+
 test('日食: 2030-06-01 夕方、東京で部分日食（最大食 17:07 JST ごろ）', () => {
+  // 参照は分までの値。秒までの公式の予報は見つけていない（国立天文台の日食各地予報は 2027 年まで。2026-12-14 に確認）
   const sys = systemAt('2026-12-13T00:00:00Z');
   const r = runSync(searchSolarEclipse(sys, ...TOKYO));
   assert.ok(r, '見つからない');

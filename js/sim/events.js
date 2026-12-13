@@ -8,13 +8,24 @@
 
 import { DAY, YEAR, DEG, C_LIGHT } from './constants.js';
 import { BODIES, SUN, EARTH, MOON, PLANETS } from './bodies.js';
-import { earthMatrix, surfaceDirection } from './orientation.js';
+import { earthMatrix, surfaceDirection, mulMV } from './orientation.js';
 
 const R_SUN = BODIES[SUN].radiusKm * 1000;
 const R_EARTH = BODIES[EARTH].radiusKm * 1000;
 const R_MOON = BODIES[MOON].radiusKm * 1000;
 
-/** 地表モードの目の高さ（地球半径に対する比）。描画のカメラと、日食の判定で同じ値を使う */
+// 日食の判定の観測地点は、WGS84 の回転楕円体の上に置く（赤道半径と扁平率の逆数。EPSG の
+// 測地系の登録の楕円体 7030「WGS 84」の値。https://epsg.io/7030-ellipsoid、2026-12-14 に確認）
+const WGS84_A = 6378137;
+const WGS84_F = 1 / 298.257223563;
+const WGS84_E2 = WGS84_F * (2 - WGS84_F);   // 離心率の 2 乗
+
+/**
+ * 地表モードの描画の目の高さ（地球半径に対する比。地上 約 32 km）。描画のカメラ（js/app.js）が使う。
+ * 日食の判定（solarEclipseInfo）は、これではなく回転楕円体の地表（高さ 0）で行う: 地上 32 km では、月の視差が
+ * 変わって、国立天文台の東京の予報と最大食の時刻が最大 30 秒・食分が 0.01 ずれた（太陽が低い時ほど大きい）。
+ * 描画と判定の観測地点が離れるぶん、空の月と太陽の見える位置が判定と 約 17″ ずれる（見えない大きさ）
+ */
 export const OBS_EYE = 1.005;
 
 /** ジェネレーターを最後まで回して結果を返す（テスト用） */
@@ -45,13 +56,15 @@ export function alignmentSpread(sys) {
  */
 export function* searchAlignment(sys0, { threshold = 90 * DEG, maxYears = 300, dir = 1 } = {}) {
   const sys = sys0.clone();
-  // 刻みは 0.2 日。太陽の重力を強くすると公転が速くなる（周期 ∝ 1/√GM）ので、それに合わせて細かくする
+  // 刻みは 0.2 日。太陽の重力を強くすると公転が速くなる（周期 ∝ 1/√GM）ので、それに合わせて細かくする。
+  // 時刻の分解能（水星は 1 日に 4° 動く）のための刻みで、この刻みでは月の位置は粗いが、惑星の向きには効かないので、
+  // 軽い stepLight で進める（step は 1 回が 2 倍以上重い）
   const dt = dir * 0.2 * DAY / Math.sqrt(Math.max(0.05, sys.gMul * sys.sunMul));
   const maxSteps = Math.ceil(maxYears * YEAR / Math.abs(dt));
   let wasAligned = alignmentSpread(sys) <= threshold;   // 始めから直列なら、いったん抜けるまで待つ
   let inEvent = false, best = Infinity, bestT = 0;
   for (let k = 0; k < maxSteps; k++) {
-    sys.step(dt);
+    sys.stepLight(dt);
     const sp = alignmentSpread(sys);
     const aligned = sp <= threshold;
     if (aligned && !wasAligned) inEvent = true;
@@ -70,13 +83,25 @@ export function* searchAlignment(sys0, { threshold = 90 * DEG, maxYears = 300, d
 // ---------------------------------------------------------------------------
 const _m = new Float64Array(9);
 const _up = [0, 0, 0];
+const _geo = [0, 0, 0];
 
-/** 観測地点（緯度・経度 [度]）の位置 [m]（太陽系重心基準）と天頂の向きを out に入れる */
-export function observerPosition(sys, lat, lon, outPos, outUp) {
+/**
+ * 観測地点の位置 [m]（太陽系重心基準）と天頂の向き（回転楕円体の法線）を out に入れる。
+ * 緯度は測地緯度（地図・GPS の緯度）、経度は東経が正 [度]、高さ h は WGS84 の回転楕円体から [m]。
+ * 地球の中心は、物理の地球の位置（重心）に置く
+ */
+export function observerPosition(sys, lat, lon, outPos, outUp, h = 0) {
   earthMatrix(sys.t, _m);
+  // 天頂の向き = 回転楕円体の法線。地球に固定した座標で (cosφ cosλ, cosφ sinλ, sinφ)（φ = 測地緯度）
   surfaceDirection(_m, lat, lon, outUp);
-  const e = EARTH * 3, r = R_EARTH * OBS_EYE;
-  outPos[0] = sys.p[e] + outUp[0] * r; outPos[1] = sys.p[e + 1] + outUp[1] * r; outPos[2] = sys.p[e + 2] + outUp[2] * r;
+  // 地点の位置（地球に固定した座標）: N = a / √(1 − e² sin²φ) として
+  //   ((N + h) cosφ cosλ, (N + h) cosφ sinλ, (N (1 − e²) + h) sinφ)
+  const phi = lat * DEG, lam = lon * DEG, sp = Math.sin(phi), cp = Math.cos(phi);
+  const N = WGS84_A / Math.sqrt(1 - WGS84_E2 * sp * sp);
+  _geo[0] = (N + h) * cp * Math.cos(lam); _geo[1] = (N + h) * cp * Math.sin(lam); _geo[2] = (N * (1 - WGS84_E2) + h) * sp;
+  mulMV(_m, _geo, _geo);
+  const e = EARTH * 3;
+  outPos[0] = sys.p[e] + _geo[0]; outPos[1] = sys.p[e + 1] + _geo[1]; outPos[2] = sys.p[e + 2] + _geo[2];
 }
 
 function angleBetween(ax, ay, az, bx, by, bz) {
@@ -93,7 +118,8 @@ function geoSunMoonSep(sys) {
 
 const _obs = [0, 0, 0];
 /**
- * 観測地点から見た太陽と月。食の条件は「太陽が地平線より上」かつ「離角 < 視半径の和」。
+ * 観測地点（回転楕円体の地表、高さ 0。緯度は測地緯度）から見た太陽と月。食の条件は「太陽が地平線より上」かつ
+ * 「離角 < 視半径の和」。sunAlt は回転楕円体の法線から測った、大気の屈折を入れない高度。
  * @returns {{sep:number, rSun:number, rMoon:number, sunAlt:number, eclipse:boolean, magnitude:number, kind:string}}
  *   magnitude = 食分（太陽の直径のうち月に隠された割合）。kind = 'total' | 'annular' | 'partial' | 'none'
  */
@@ -112,9 +138,9 @@ export function solarEclipseInfo(sys, lat, lon) {
   const rSun = Math.asin(Math.min(1, R_SUN / ds)), rMoon = Math.asin(Math.min(1, R_MOON / dm));
   const sunAlt = Math.asin((sx * _up[0] + sy * _up[1] + sz * _up[2]) / ds);
   const overlap = sep < rSun + rMoon;
-  // 地平線の判定は、目の高さぶんの見下ろし角（伏角）を入れて、太陽の上の縁が出ているかで見る
-  const dip = Math.acos(1 / OBS_EYE);
-  const eclipse = overlap && sunAlt > -dip - rSun;
+  // 地平線の判定は、太陽の上の縁が、幾何学的な地平線（高さ 0 なので見下ろし角は無い）より上に出ているかで見る
+  // （大気の屈折は入れない）
+  const eclipse = overlap && sunAlt > -rSun;
   let kind = 'none';
   if (overlap) kind = sep <= rMoon - rSun ? 'total' : sep <= rSun - rMoon ? 'annular' : 'partial';
   const magnitude = !overlap ? 0 : kind === 'total' || kind === 'annular' ? rMoon / rSun
@@ -144,20 +170,22 @@ export function sunVisibleFraction(info) {
 export function* searchSolarEclipse(sys0, lat, lon, { maxYears = 20, dir = 1 } = {}) {
   const sys = sys0.clone();
   const sc = 1 / Math.sqrt(Math.max(0.05, sys.gMul));   // 重力を強くすると月が速く回るので、刻みを縮める
-  // 粗い刻みは 1 時間（月の軌道の打ち切りの誤差は、刻みの 4 乗に比例する。2 時間だと、何十年も先まで探す間に、
-  // 月が数十 km 遅れた）
+  // 粗い刻みは 1 時間、軽い stepLight（Yoshida）で進める。月の軌道の打ち切りの誤差は、刻みの 4 乗に比例する
+  // （stepLight で 2 時間だと、何十年も先まで探す間に、月が数十 km 遅れた）。重い step（PHYS_DT = 0.2 日でも月の誤差は
+  // 1 km 未満）で粗い刻みを延ばしても、速くならない: 2 分刻みの区間（新月ごとに 約 7 時間）が 1 回 7 倍の力の計算になる
+  // うえ、粗い刻みが 3 時間を超えると、日食が起こりうる区間（地心の離角 約 1.6° 未満）に入るのを飛ばしうる
   const COARSE = dir * 3600 * sc, FINE = dir * 120 * sc;
   const ZONE = 1.8 * DEG;
   const t0 = sys.t, span = maxYears * YEAR;
   const within = () => Math.abs(sys.t - t0) < span;
   // 始めた時にすでに新月の近く（日食の最中や前後）なら、まず抜ける。今見ている日食をもう一度見つけないため
-  while (within() && geoSunMoonSep(sys) < ZONE) sys.step(COARSE);
+  while (within() && geoSunMoonSep(sys) < ZONE) sys.stepLight(COARSE);
   let n = 0;
   while (within()) {
     if (geoSunMoonSep(sys) < ZONE) {
       let best = null, prev = Infinity, pending = null;
       while (within() && geoSunMoonSep(sys) < ZONE) {
-        sys.step(FINE);
+        sys.stepLight(FINE);
         const e = solarEclipseInfo(sys, lat, lon);
         if (pending) { pending.next = e.sep; pending = null; }
         if (e.eclipse && (!best || e.sep < best.sep)) {
@@ -178,7 +206,7 @@ export function* searchSolarEclipse(sys0, lat, lon, { maxYears = 20, dir = 1 } =
         return { t: best.t, kind: e.kind === 'none' ? 'partial' : e.kind, magnitude: e.magnitude, sunAlt: e.sunAlt };
       }
     } else {
-      sys.step(COARSE);
+      sys.stepLight(COARSE);
     }
     if ((++n & 255) === 0) yield Math.abs(sys.t - t0) / span;
   }
@@ -228,18 +256,19 @@ export function lunarEclipseInfo(sys) {
 export function* searchLunarEclipse(sys0, { maxYears = 10, dir = 1 } = {}) {
   const sys = sys0.clone();
   const sc = 1 / Math.sqrt(Math.max(0.05, sys.gMul));
+  // 刻みと、軽い stepLight で進める理由は、日食の探索（上）と同じ
   const COARSE = dir * 3600 * sc, FINE = dir * 120 * sc;
   const t0 = sys.t, span = maxYears * YEAR;
   const within = () => Math.abs(sys.t - t0) < span;
   // 満月の近く（月が影の軸から 2.5° 以内）だけ細かく刻む
   const inZone = () => { const i = lunarEclipseInfo(sys); return i.along > 0 && i.perp < i.along * Math.tan(2.5 * DEG); };
-  while (within() && inZone()) sys.step(COARSE);
+  while (within() && inZone()) sys.stepLight(COARSE);
   let n = 0;
   while (within()) {
     if (inZone()) {
       let best = null, prev = Infinity, pending = null;
       while (within() && inZone()) {
-        sys.step(FINE);
+        sys.stepLight(FINE);
         const i = lunarEclipseInfo(sys);
         if (pending) { pending.next = i.perp; pending = null; }
         if ((i.kind === 'total' || i.kind === 'partial') && (!best || i.perp < best.perp)) {
@@ -259,7 +288,7 @@ export function* searchLunarEclipse(sys0, { maxYears = 10, dir = 1 } = {}) {
         return { t: best.t, kind: i.kind, magnitude: i.magnitude };
       }
     } else {
-      sys.step(COARSE);
+      sys.stepLight(COARSE);
     }
     if ((++n & 255) === 0) yield Math.abs(sys.t - t0) / span;
   }

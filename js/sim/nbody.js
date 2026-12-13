@@ -2,8 +2,8 @@
 //
 //  - 状態は SI 単位（m, m/s）。座標系は黄道面・J2000.0、原点は太陽系重心。
 //  - 重力はニュートンの万有引力（瞬時作用）＋ 太陽による一般相対論 1PN（Schwarzschild）補正。
-//  - 積分は Yoshida 4 次シンプレクティック（1 ステップで力を 3 回評価）。時間対称なので、負の dt（逆回し）でも
-//    順方向と同じ精度で進む。
+//  - 積分は 4 次のシンプレクティックな分割（step は Blanes & Moan の 6 段で力を 7 回、stepLight は Yoshida で 3 回評価。
+//    係数と出典は下）。どちらも時間対称なので、負の dt（逆回し）でも順方向と同じ精度で進む。
 //  - 重力は質量 × G ではなく、各天体の GM を直接使う。
 //  - 試験粒子（彗星など）: 全天体から重力を受けるが、天体側へは影響しない。
 
@@ -23,7 +23,25 @@ const EARTH_SPIN = 2 * Math.PI * 1.00273781191135448 / DAY;
 // 地球の潮汐の強さ: ラブ数 k2 × 遅れの時間 [s]（下の accel の「潮汐」）。測って決めた値で、決め方は docs/implementation.md の「物理」
 const TIDE_K2_DT = 184;
 
-// Yoshida 4 次の係数（位置の更新 c、速度の更新 d）
+// 積分の 1 ステップ = 位置の更新（ドリフト）と速度の更新（キック）を交互に並べた、対称な合成（時間を逆にすると戻る）。
+//
+// ふだんの step: Blanes & Moan (2002) の、RKN 型の 4 次・6 段の対称な分割（速度 7 回・位置 6 回。力の計算 7 回）:
+//   K(b1) D(a1) K(b2) D(a2) K(b3) D(a3) K(b4) D(a3) K(b3) D(a2) K(b2) D(a1) K(b1)
+// 係数の出典: S. Blanes, P.C. Moan, "Practical symplectic partitioned Runge–Kutta and Runge–Kutta–Nyström methods",
+// J. Comput. Appl. Math. 142 (2002) 313–330。数値は、著者による Acta Numerica 2024 の総説（S. Blanes, F. Casas,
+// A. Murua, "Splitting methods for differential equations", Table 8.3）の補足の係数の一覧 coefsRKN.m の s=6, sa=1
+// （https://www.gicas.uji.es/SplittingMethods.html から、2026-12-14 に取得）。
+// 同じ 4 次でも、打ち切りの誤差の係数が Yoshida よりずっと小さく、月の誤差が同じになる刻みが 約 10 倍に延びる
+// （力の計算の回数は、同じ時間を進めるのに 約 3 分の 1。測った数字は docs/implementation.md の「物理」）。
+// RKN 型の係数は「速度の更新が位置だけで決まる」ことを前提に選ばれているが、4 次の条件は一般の分割と同じなので、
+// 速度に依存する相対論の項（_kick の中で陰的中点法）があっても 4 次のまま（刻みを半分にして 16 分の 1 になることを確かめた）
+const RKN_B1 = 8.298440641740515e-2, RKN_B2 = 0.396309801498368, RKN_B3 = -3.905630492234859e-2;
+const RKN_A1 = 0.245298957184271, RKN_A2 = 0.604872665711080;
+const RKN_B4 = 1 - 2 * (RKN_B1 + RKN_B2 + RKN_B3), RKN_A3 = 1 / 2 - (RKN_A1 + RKN_A2);
+const RKN_K = [RKN_B1, RKN_B2, RKN_B3, RKN_B4, RKN_B3, RKN_B2, RKN_B1];
+const RKN_D = [RKN_A1, RKN_A2, RKN_A3, RKN_A3, RKN_A2, RKN_A1];
+// 軽い step（stepLight）: Yoshida (1990) の 4 次（力の計算 3 回）。打ち切りの誤差は大きいが、1 回が軽いので、
+// 刻みが短い時（探索の 1 時間・2 分刻み）はこちらが速い。位置の更新 c、速度の更新 d
 const W1 = 1 / (2 - Math.cbrt(2));
 const W0 = -Math.cbrt(2) * W1;
 const Y_C = [W1 / 2, (W0 + W1) / 2, (W0 + W1) / 2, W1 / 2];
@@ -305,9 +323,27 @@ export class NBody {
     for (let x = 1; x < 3; x++) for (let k = 0; k < 3; k++) v[idx[x] * 3 + k] += dt * (a[idx[x] * 3 + k] + out[x * 3 + k]);
   }
 
-  /** 1 ステップ進める（dt は負でもよい） */
+  /**
+   * 1 ステップ進める（dt は負でもよい）。Blanes & Moan の 6 段（上の RKN_K・RKN_D）。地球の北極の向きは、
+   * ステップの中点の時刻の値を使う（前へ進めても後ろへ戻しても同じ向きになり、時間対称が崩れない）
+   */
   step(dt) {
-    earthPole(this.t, this.earthPole);
+    earthPole(this.t + 0.5 * dt, this.earthPole);
+    for (let i = 0; i < 6; i++) {
+      this.accel(); this._kick(RKN_K[i] * dt);
+      this._drift(RKN_D[i] * dt);
+    }
+    this.accel(); this._kick(RKN_K[6] * dt);
+    this.t += dt;
+  }
+
+  /**
+   * 1 ステップ進める（軽い版: Yoshida の 4 次、力の計算 3 回）。刻みが短い時（1 時間以下）か、月の位置の精度が
+   * 要らない時（惑星直列の探索）に使う。同じ精度なら step の方が 3 倍ほど速い: 26 年に月が 約 0.9 km ずれるのは、
+   * こちらは刻み 0.025 日、step は 0.25 日（js/sim/events.js の探索の刻みの説明も見る）
+   */
+  stepLight(dt) {
+    earthPole(this.t + 0.5 * dt, this.earthPole);
     this._drift(Y_C[0] * dt);
     this.accel(); this._kick(Y_D[0] * dt);
     this._drift(Y_C[1] * dt);
@@ -359,11 +395,11 @@ export class NBody {
 }
 
 /**
- * 物理積分の 1 ステップの上限 [s]（0.025 日 = 36 分）。
- * いちばん厳しいのは月（1 周 27.3 日）: 0.05 日では、打ち切りの誤差（刻みの 4 乗に比例）で、26 年に月が軌道の上で
- * 約 13 km 遅れた。0.025 日なら 1 km 未満（測った数字は docs/implementation.md の「物理」）
+ * 物理積分（step）の 1 ステップの上限 [s]（0.2 日 = 4.8 時間）。
+ * いちばん厳しいのは月（1 周 27.3 日）: 打ち切りの誤差（刻みの 4 乗に比例）で、26 年に月が軌道の上で、0.4 日なら
+ * 約 6 km、0.2 日なら 約 0.4 km ずれる（測った数字は docs/implementation.md の「物理」）
  */
-export const PHYS_DT = 0.025 * DAY;
+export const PHYS_DT = 0.2 * DAY;
 
 /**
  * 2 体問題の解（ケプラー運動）: 相対位置 r0 [m]・相対速度 v0 [m/s]・中心の GM から、dt 秒後（負なら前）の

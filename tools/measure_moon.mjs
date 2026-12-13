@@ -8,7 +8,7 @@
 //  - 進む向きの差を a T + b T²（T は元期からの世紀）に当てはめた a と b。a は月の公転の速さの違い、b は公転の加速の
 //    違い（潮汐の強さ TIDE_K2_DT は、b が 0 になるように決めた。docs/implementation.md の「物理」）
 //
-// 動かし方（リポジトリの直下で。scripts/test.sh と同じ形の、使い捨てのコンテナ。1 回 約 1 分）:
+// 動かし方（リポジトリの直下で。scripts/test.sh と同じ形の、使い捨てのコンテナ。1 回 約 20 秒）:
 //   . scripts/_images.sh
 //   MSYS_NO_PATHCONV=1 docker run --rm --pull never --network none --label "$DOCKER_LABEL" \
 //     --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
@@ -17,7 +17,8 @@
 // 引数:
 //   名前=値  NBody の実験用の値を上書きする（moonFigure=0 で月の形の引力を切る、tideK2Dt=0 で潮汐を切る、
 //            earthMoonPN=0 で地球と月の 3 体の相対論の項を切る）
-//   fast=1   ±2 世紀までにする（約 20 秒）
+//   dt=日    積分の刻み（既定は PHYS_DT）。刻みを半分にして、打ち切りの誤差がどれだけ効いているかを見る
+//   fast=1   ±2 世紀までにする（約 7 秒）
 //
 // 参照値: NASA/JPL HORIZONS（DE441）の状態ベクトルの位置。問い合わせの形は README の「取得方法」と同じで、
 // COMMAND='399'（地球）・'301'（月）・'10'（太陽）、CENTER='@0'（太陽系重心）、REF_PLANE='ECLIPTIC'（黄道 J2000）、
@@ -70,12 +71,13 @@ const unit = a => { const n = Math.hypot(...a); return a.map(x => x / n); };
 const sub = (a, b) => a.map((x, k) => x - b[k]);
 
 const opts = {};
-let fast = false;
+let fast = false, stepDt = PHYS_DT;
 for (const arg of process.argv.slice(2)) {
   const [k, v] = arg.split('=');
   if (k === 'fast') { fast = v === '1'; continue; }
+  if (k === 'dt' && Number(v) > 0) { stepDt = Number(v) * DAY; continue; }
   if (!['moonFigure', 'tideK2Dt', 'earthMoonPN'].includes(k) || !Number.isFinite(Number(v))) {
-    console.error(`読めない引数: ${arg}（名前=値。名前は moonFigure・tideK2Dt・earthMoonPN、fast）`);
+    console.error(`読めない引数: ${arg}（名前=値。名前は moonFigure・tideK2Dt・earthMoonPN、dt、fast）`);
     process.exit(2);
   }
   opts[k] = k === 'earthMoonPN' ? Number(v) !== 0 : Number(v);
@@ -87,7 +89,7 @@ function run(jds) {
   const sys = newSystem();
   Object.assign(sys, opts);
   for (const jd of jds) {
-    sys.advanceTo((jd - EPOCH_JD) * DAY, PHYS_DT);
+    sys.advanceTo((jd - EPOCH_JD) * DAY, stepDt);
     const P = i => [0, 1, 2].map(k => sys.p[i * 3 + k] / 1000), V = i => [0, 1, 2].map(k => sys.v[i * 3 + k] / 1000);
     const [e, m, s] = REF.get(jd);
     const r = sub(P(MOON), P(EARTH)), v = sub(V(MOON), V(EARTH));
@@ -105,6 +107,7 @@ function run(jds) {
 
 const t0 = performance.now();
 if (Object.keys(opts).length) console.log(`上書き: ${JSON.stringify(opts)}`);
+console.log(`刻み ${(stepDt / DAY).toFixed(4)} 日`);
 run(fast ? [2415019.5, 2378494.5] : [2415019.5, 2378494.5, 2305444.5, 2086294.5]);
 run(fast ? [2461136.5, 2488069.5, 2524594.5] : [2461136.5, 2488069.5, 2524594.5, 2634169.5]);
 // 進む向きの差を a T + b T² に当てはめる（元期では差 0 なので、定数項は置かない。最小二乗）
