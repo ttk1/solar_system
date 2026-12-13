@@ -76,12 +76,30 @@ export class Trails {
       if (k === 0) on = on && this.galaxy;                 // 太陽の軌跡は銀河公転の時だけ
       else if (k === MOON) on = on && this.moonVisible;    // 月は実スケール表示の時だけ（誇張表示では位置を動かして描くため）
       else if (k >= nb) on = on && this.cometsVisible;
+      // 地表から見ている間は、地球と月の軌跡を描かない（setHomeHidden）
+      if (k === EARTH || k === MOON) on = on && !this.homeHidden;
       t.line.visible = on;
     });
   }
   setVisible(on) { this.visible = on; this._applyVisibility(); }
   setMoonVisible(on) { this.moonVisible = on; this._applyVisibility(); }
   setCometsVisible(on) { this.cometsVisible = on; this._applyVisibility(); }
+  /**
+   * 地球と月の軌跡を隠す（地表から見上げている間）。この 2 つは、足元の地球が通ってきた道筋で、地表からは、
+   * 地面の下から空の 1 点へ伸びる筋にしか見えない。ほかの惑星・彗星の軌跡は、空の上の、公転の道筋として見える
+   */
+  setHomeHidden(on) {
+    if (!!this.homeHidden === !!on) return;
+    this.homeHidden = !!on;
+    this.needFill = true;          // 隠していた間は点を打っていないので、出す時に埋め直す
+    this._applyVisibility();
+  }
+  /** 軌跡の濃さ（0〜1）。昼の空では、星と同じように、空の明るさに沈める */
+  setFade(f) {
+    if (f === this._fade) return;
+    this._fade = f;
+    for (const t of this.items) { t.baseOpacity ??= t.line.material.opacity; t.line.material.opacity = t.baseOpacity * f; }
+  }
   setGalaxy(on) {
     this.galaxy = on;
     // 銀河の中を進む速さは地球の公転の 8 倍あまりで、地球が 1 周する間に約 2,500 ユニット進む。

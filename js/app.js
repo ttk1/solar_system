@@ -1128,9 +1128,13 @@ function frame(now) {
     visible: settings.comets, time, pixelRatio: engine.renderer.getPixelRatio(), viewportHeight: engine.height, fov: camera.fov,
     real: settings.real,
   });
-  // 地表から見上げた空に、軌跡の線は描かない（地球のそばを通る線が、空を横切る筋に見える）
-  // ミッションの間も描かない（地球のそばでは長い筋になるだけ。「軌跡」のスイッチは、ミッションの軌道の線を切り替える）
-  trails.group.visible = !S.surface && !S.mission;
+  // 地表から見上げた空にも、惑星・彗星の軌跡を描く（公転面が空のどこを通るかが分かる。「軌跡」のスイッチで消せる）。
+  // 地球と月の軌跡だけは、地表の近くでは描かない（足元の地球が通ってきた道筋で、地面の下から伸びる筋にしか見えない）。
+  // 昼の空では、星と同じように、空の明るさに沈める。
+  // ミッションの間は描かない（「軌跡」のスイッチは、ミッションの軌道の線を切り替える。惑星の軌跡と重なって紛らわしい）
+  trails.group.visible = !S.mission;
+  trails.setHomeHidden(S.surface || (!!approach && apHeight(approach.z) < 1.5e5));
+  trails.setFade((1 - starDim) * (1 - starDim));
   // 時刻を飛ばした後・巻き戻しの間は、軌跡を、いまの位置から過去へ遡った道筋で埋め直す
   if (trails.needFill && trails.group.visible) trails.fill(sys);
   trails.finish();
