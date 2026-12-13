@@ -216,13 +216,15 @@ const BODY_FRAG = /* glsl */`
       float shadow = texture2D(uClouds, cuv + toSun * vec2(0.0016, 0.0032)).r * uHasClouds;
       // 海: 青が勝っていて暗い所。太陽の照り返し（鏡面反射）は海にだけ出る
       float ocean = smoothstep(0.0, 0.07, albedo.b - max(albedo.r, albedo.g)) * (1.0 - cloud);
-      vec3 H = normalize(L + V);
+      vec3 H = normalize(L + V + vec3(1e-6, 0.0, 0.0));     // 太陽の真反対を見ている時に、長さ 0 のベクトルを正規化しない
       float spec = pow(max(dot(N, H), 0.0), 220.0) * 1.3 + pow(max(dot(N, H), 0.0), 28.0) * 0.07;
       vec3 surface = albedo * (1.0 - 0.45 * shadow * (1.0 - cloud));
       surface = mix(surface, vec3(0.96) * cloudShade, cloud * 0.92);
       col = surface * diff * vis + vec3(1.0, 0.95, 0.85) * spec * ocean * step(0.0, ndl) * vis;
       // 大気: 昼の側の縁ほど青く霞む。昼夜の境は橙色（朝焼け・夕焼けの帯）
-      float rim = pow(1.0 - ndv, 2.6);
+      // （累乗の底は 0 以上に切る。法線と視線が同じ向きの所では、内積が丸めで 1 をわずかに超え、底が負になる。
+      //   負の数の累乗は、実機の GPU では NaN になり、光のにじみの計算で四角いブロックに広がって、ちらつく）
+      float rim = pow(max(1.0 - ndv, 0.0), 2.6);
       vec3 airCol = mix(vec3(1.0, 0.42, 0.18), uAtmoColor, smoothstep(-0.02, 0.28, ndl));
       col = mix(col, airCol * smoothstep(-0.12, 0.22, ndl) * vis, clamp(rim * 0.75 + 0.06, 0.0, 1.0) * uAtmo);
       // 夜景: 太陽の裏側ほど強く。雲の下は隠れる
@@ -236,7 +238,7 @@ const BODY_FRAG = /* glsl */`
         col += albedo * vec3(0.55, 0.13, 0.04) * (1.0 - vis) * max(ndl, 0.0) * 0.42;
       #endif
       // 大気のある惑星: 昼の側の縁を、大気の色でほんのり霞ませる
-      float rim = pow(1.0 - ndv, 3.0);
+      float rim = pow(max(1.0 - ndv, 0.0), 3.0);
       col = mix(col, uAtmoColor * smoothstep(-0.05, 0.3, ndl) * vis, rim * 0.5 * uAtmo);
     #endif
     gl_FragColor = vec4(col, 1.0);

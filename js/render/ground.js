@@ -88,7 +88,7 @@ const FRAG = /* glsl */`
     float ndl = max(dot(N, L), 0.0);
     // 太陽の光（日食で欠けたぶん暗くなる）と、空からの明かり。夜はごくわずかに残す
     vec3 lit = col * (ndl * 0.95 * uSun + 0.22 * uDaylight + 0.006);
-    float fres = pow(1.0 - max(dot(N, V), 0.0), 5.0) * gloss;
+    float fres = pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 5.0) * gloss;      // 底は 0〜1 に切る（負の数の累乗は NaN になる）
     float glint = pow(max(dot(reflect(-V, N), L), 0.0), 180.0) * gloss * 5.0 * uSun;
     lit = mix(lit, uHorizon, fres * 0.7) + vec3(1.0, 0.95, 0.85) * glint;
     // 霞: 遠いほど地平線の色へ（大気を切っている時は、霞も無い）

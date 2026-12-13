@@ -25,7 +25,12 @@ const PREFILTER_FRAG = /* glsl */`
   uniform sampler2D tSrc; uniform vec2 uTexel; uniform float uThreshold; uniform float uKnee;
   varying vec2 vUv;
   vec3 pick(vec2 uv) {
-    vec3 c = min(texture2D(tSrc, uv).rgb, vec3(64.0));   // 極端な値（NaN・点のようなぎらつき）を抑える
+    vec3 c = texture2D(tSrc, uv).rgb;
+    // 壊れた値（NaN・無限大）は 0 にする。1 画素でも混じると、縮小を重ねるたびに広がって、四角いブロックが
+    // ちらつく（min・clamp は、NaN を通してしまうことがある。素通しかどうかは GPU による）
+    // （「長さの 2 乗が、ある大きな数より小さい」が成り立たない時、と書く。NaN との比較は必ず偽になるので、NaN も無限大も拾える）
+    if (!(dot(c, c) < 1e30)) c = vec3(0.0);
+    c = clamp(c, vec3(0.0), vec3(64.0));                  // 点のようなぎらつきを抑える
     float br = max(c.r, max(c.g, c.b));
     float soft = clamp(br - uThreshold + uKnee, 0.0, 2.0 * uKnee);
     soft = soft * soft / (4.0 * uKnee + 1e-4);
@@ -78,7 +83,11 @@ const COMPOSITE_FRAG = /* glsl */`
   }
   float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
   void main() {
-    vec3 c = texture2D(tScene, vUv).rgb + texture2D(tBloom, vUv).rgb * uBloom;
+    vec3 scene = texture2D(tScene, vUv).rgb, bloom = texture2D(tBloom, vUv).rgb;
+    // 壊れた値（NaN・無限大）の画素は、黒にする（どこかのシェーダーが出しても、画面に広げない）
+    if (!(dot(scene, scene) < 1e30)) scene = vec3(0.0);
+    if (!(dot(bloom, bloom) < 1e30)) bloom = vec3(0.0);
+    vec3 c = max(scene, vec3(0.0)) + bloom * uBloom;
     c = aces(c * uExposure * 1.6);
     c = mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
     c += (hash(gl_FragCoord.xy) - 0.5) / 255.0;

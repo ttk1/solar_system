@@ -93,7 +93,7 @@ const DUST_VERT = /* glsl */`
       // 広がった雲は薄まる（明るさ ∝ 1/大きさ）。核の近くは濃く、尾の先へなだらかに淡くなる。
       // 放出の強さのゆらぎ（同じ時刻に出た粒が並ぶ筋。大彗星の尾に見える縞）を、ごく弱く入れる
       float striae = 1.0 + 0.16 * sin(aA.x * 31.0 + uComa[i].w * 3.0);
-      vI = d.y / d.z * aA.z * pow(1.0 - aA.x, 0.8) * min(1.0, 3.0 * s0 / sw) * striae * flux;
+      vI = d.y / d.z * aA.z * pow(max(1.0 - aA.x, 0.0), 0.8) * min(1.0, 3.0 * s0 / sw) * striae * flux;
     }
     ${LOGDEPTH_VERT}
   }
@@ -127,7 +127,7 @@ const ION_VERT = /* glsl */`
       float sw = uComa[i].x * 0.12 + len * 0.008 * (0.5 + 1.8 * t);
       float px = 2.0 * sw * uPxScale / dist;
       ${SIZE}
-      vI = e14.w * aB.y * pow(1.0 - t, 1.5) * flux;
+      vI = e14.w * aB.y * pow(max(1.0 - t, 0.0), 1.5) * flux;
     }
     ${LOGDEPTH_VERT}
   }

@@ -947,7 +947,7 @@ const GROUND_FRAG = /* glsl */`
     // 標準の材質（太陽の強さ 3 で、反射率 × 3/π）と明るさがそろうようにする
     vec3 lit = col * (ndl * 0.95 * uDaylight + 0.2 * uDaylight + 0.012);
     float glint = pow(max(dot(reflect(-V, N), L), 0.0), 220.0) * max(sea, inland) * 6.0 * uDaylight;
-    float fres = pow(1.0 - max(dot(N, V), 0.0), 5.0) * max(sea, inland);
+    float fres = pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 5.0) * max(sea, inland);      // 底は 0〜1 に切る（負の数の累乗は NaN になる）
     lit = mix(lit, uHorizon, fres * 0.6) + vec3(1.0, 0.95, 0.85) * glint;
     // 霞: 遠いほど地平線の色へ
     float haze = 1.0 - exp(-length(vView) / 42000.0);

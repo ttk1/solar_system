@@ -85,7 +85,7 @@ const FRAG = /* glsl */`
     float mv = airmass(x);
     float ms = airmass(clamp(hs, 0.0, 1.0));
     // 視線の上の散乱点から太陽までの大気量。高い所を見るほど散乱点は上空にあり、空気は薄く、オゾンは長く通る
-    float pathAir = ms * mix(0.50, 0.045, pow(x, 0.35));
+    float pathAir = ms * mix(0.50, 0.045, pow(max(x, 0.0), 0.35));
     float pathOzone = ms * mix(0.25, 0.42, sx);
     vec3 ext = exp(-tau * pathAir - TAU_O * uDensity * pathOzone);
 
@@ -130,7 +130,7 @@ const FRAG = /* glsl */`
     c += vec3(1.00, 0.56, 0.26) * 0.140 * exp(-x * 8.0) * tot * tot * tot;
 
     // 夜の大気光（ごく淡い。地平線に向かって少し明るい）
-    c += vec3(0.0011, 0.0017, 0.0015) * (1.0 + 1.4 * pow(1.0 - x, 3.0)) * uDensity;
+    c += vec3(0.0011, 0.0017, 0.0015) * (1.0 + 1.4 * pow(max(1.0 - x, 0.0), 3.0)) * uDensity;
 
     // 明るい所をなだらかに抑える（地平線が白く飛びすぎて、ブルームが地面にまでにじむのを防ぐ）
     c /= 1.0 + dot(c, ${v3(K.COMPRESS)});
