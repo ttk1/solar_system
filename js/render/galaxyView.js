@@ -362,7 +362,8 @@ export class GalaxyView {
     }
     // 名前（腕の名前は、測定のある範囲の上に、互いに重ならない方位を選んで置く）
     this._addLabel('銀河中心（いて座 A*）', [0, 0, 0], '#ffe2b0', 14, 1, -18).userData.kind = 'far';
-    this._addLabel('棒', azimuthToXY(BAR.angleDeg, 3.4).concat(0), '#e8c890', 13, 0.9).userData.kind = 'map';
+    // 「棒」だけでは何のことか伝わらないので、言い切った名前にする（中心を貫く、星が細長く集まった部分）
+    this._addLabel('中心の棒状構造（バー）', azimuthToXY(BAR.angleDeg, 3.4).concat(0), '#e8c890', 13, 0.9).userData.kind = 'map';
     const labelBeta = { norma: 10, sctcen: 72, sgrcar: 48, local: 34, perseus: 100, outer: 62 };
     for (const arm of ARMS) {
       const b = labelBeta[arm.id];

@@ -252,7 +252,8 @@ export function focusPosition(out) {
 }
 /** その対象が程よく収まるカメラの距離 */
 function focusDistance(f) {
-  if (f.type === 'comet') return 14;
+  // 彗星は、尾（長さ 0.3〜0.5 AU）の全体が入る距離から見る（近すぎると、頭の光で画面が白く飛ぶ）
+  if (f.type === 'comet') return 42;
   return Math.max(bodies.radius[f.i] * (f.i === SUN ? 5 : 4.2), 1e-5);
 }
 function startFly(toOffset, dur, toTarget = _zero) {
@@ -287,6 +288,18 @@ export function setFocus(type, i, o = {}) {
     const toSun = bodies.position(SUN).clone().sub(center).normalize();
     const side = new THREE.Vector3().crossVectors(toSun, _yUp).normalize();
     dir = toSun.multiplyScalar(0.8).addScaledVector(side, 0.52).addScaledVector(_yUp, 0.3);
+  }
+  // 彗星は、軌道面をほぼ正面から見る向きにする（塵の尾の曲がりと、まっすぐなイオンの尾の違いが分かる）。
+  // 軌道面の法線（角運動量の向き）のうち、黄道の北の側を選ぶ
+  if (!o.from && type === 'comet') {
+    const k = i * 3;
+    const rx = sys.pp[k] - sys.p[0], ry = sys.pp[k + 1] - sys.p[1], rz = sys.pp[k + 2] - sys.p[2];
+    const vx = sys.pv[k] - sys.v[0], vy = sys.pv[k + 1] - sys.v[1], vz = sys.pv[k + 2] - sys.v[2];
+    const h = [ry * vz - rz * vy, rz * vx - rx * vz, rx * vy - ry * vx];
+    vecToScene(h, _w2).normalize();
+    if (_w2.y < 0) _w2.negate();
+    vecToScene([rx, ry, rz], _w3).normalize();
+    dir = _w2.clone().addScaledVector(_w3, 0.3);        // 少しだけ太陽の反対側へ回って、尾を手前へ流す
   }
   if (dir.lengthSq() < 1e-12) dir.set(0, 0.5, 1);
   dir.normalize();
@@ -337,6 +350,41 @@ function updateCamera(realDt) {
   const d = camera.position.distanceTo(controls.target);
   const near = Math.max(1e-8, Math.min(0.05, d * 0.002));
   if (Math.abs(camera.near - near) > near * 0.2) { camera.near = near; camera.updateProjectionMatrix(); }
+}
+
+// ---------------------------------------------------------------------------
+// 視点を 1 つの軸のまわりだけ回す（画面のつまみ・矢印キーから。ドラッグだと左右と上下が一緒に動いて合わせにくい）
+// ---------------------------------------------------------------------------
+const _sph = new THREE.Spherical();
+/**
+ * 視点を回す。dAz: 左右 [rad]、dEl: 上下 [rad]（正で、見下ろす側へ。地表・機内では見上げる側へ）。
+ * どの場面（宇宙・地表・ミッション・銀河）でも同じ呼び方で使える
+ */
+export function rotateView(dAz, dEl) {
+  if (S.surface) {
+    S.yaw += dAz;
+    S.pitch = Math.max(-0.5, Math.min(Math.PI / 2 - 0.001, S.pitch + dEl));
+    return;
+  }
+  if (S.mission?.controlsCamera) { S.mission.rotate?.(dAz, dEl); return; }
+  if (!S.galaxy && fly) return;                       // 視点の移動の演出の間は触らない
+  const cam = S.galaxy ? S.galaxy.camera : camera, ctl = S.galaxy ? S.galaxy.controls : controls;
+  _sph.setFromVector3(_w1.subVectors(cam.position, ctl.target));
+  _sph.theta += dAz;
+  _sph.phi = Math.max(0.02, Math.min(Math.PI - 0.02, _sph.phi - dEl));
+  cam.position.copy(ctl.target).add(_w1.setFromSpherical(_sph));
+  cam.lookAt(ctl.target);
+}
+/**
+ * いまの視点の向き。theta: 基準の面（黄道面・地平面・銀河面）の中での向き、phi: 面の北極から測った角（0 = 真上から、
+ * π/2 = 真横から）、el: 上下の角（つまみの「上」「横」が目標にする値）、kind: 場面
+ */
+export function viewAngles() {
+  if (S.surface) return { theta: -S.yaw, phi: Math.PI / 2 + S.pitch, el: S.pitch, kind: 'surface' };
+  if (S.mission?.controlsCamera && S.mission.angles) return { ...S.mission.angles(), kind: 'mission' };
+  const cam = S.galaxy ? S.galaxy.camera : camera, ctl = S.galaxy ? S.galaxy.controls : controls;
+  _sph.setFromVector3(_w1.subVectors(cam.position, ctl.target));
+  return { theta: _sph.theta, phi: _sph.phi, el: Math.PI / 2 - _sph.phi, kind: S.galaxy ? 'galaxy' : 'space' };
 }
 
 // ---------------------------------------------------------------------------
@@ -613,7 +661,29 @@ export function setGalaxyScale(on) {
 const bodyLabels = BODIES.map((b, i) => labels.add(b.name, '', () => (S.surface ? null : toggleFocus('body', i))));
 const cometLabels = COMETS.map((c, q) => labels.add(c.name, 'comet', () => (S.surface ? null : toggleFocus('comet', q))));
 const compassLabels = ['北', '東', '南', '西'].map(t => labels.add(t, 'compass', null));
-const galaxyDirLabel = labels.add('→ 太陽系が進む向き（はくちょう座の方向）', 'compass', null);
+// 銀河公転の軌跡を出している時の、進む向きの矢印（太陽から、実際の向きへ引く線。名前は矢印の先に置く。
+// 文字の「→」を名前に付けると、画面の上のその向きへ進むように読めてしまう）
+const galaxyDirLabel = labels.add('太陽系が進む向き（はくちょう座の方向）', 'compass', null);
+const GALAXY_ARROW_LEN = 1400;
+const galaxyArrow = new THREE.LineSegments(
+  new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(18), 3)),
+  new THREE.LineBasicMaterial({ color: 0xffe0a0, transparent: true, opacity: 0.85, depthWrite: false }));
+galaxyArrow.frustumCulled = false;
+galaxyArrow.visible = false;
+scene.add(galaxyArrow);
+function updateGalaxyArrow() {
+  const a = galaxyArrow.geometry.attributes.position.array;
+  const sun = bodies.position(SUN);
+  const tip = _w1.copy(sun).addScaledVector(GALAXY_DIR, GALAXY_ARROW_LEN);
+  // 矢じりは、カメラから見て開いて見える向きに広げる
+  const side = _w2.subVectors(camera.position, tip).cross(GALAXY_DIR).normalize();
+  const h = GALAXY_ARROW_LEN * 0.06;
+  const put = (k, v) => { a[k * 3] = v.x; a[k * 3 + 1] = v.y; a[k * 3 + 2] = v.z; };
+  put(0, _w3.copy(sun).addScaledVector(GALAXY_DIR, GALAXY_ARROW_LEN * 0.08)); put(1, tip);
+  put(2, tip); put(3, _w3.copy(tip).addScaledVector(GALAXY_DIR, -h).addScaledVector(side, h * 0.45));
+  put(4, tip); put(5, _w3.copy(tip).addScaledVector(GALAXY_DIR, -h).addScaledVector(side, -h * 0.45));
+  galaxyArrow.geometry.attributes.position.needsUpdate = true;
+}
 const _order = new Array(N_VISIBLE);
 
 function updateLabels() {
@@ -650,8 +720,10 @@ function updateLabels() {
     item.el.classList.toggle('active', focused);
   }
   // 銀河公転の軌跡を出している時: 太陽系が進む向きの目印
-  if (settings.galaxy && settings.labels && !S.surface && !S.mission) {
-    labels.place(galaxyDirLabel, _w1.copy(bodies.position(SUN)).addScaledVector(GALAXY_DIR, 1400), camera, w, h, 0, 0.9);
+  galaxyArrow.visible = settings.galaxy && !S.surface && !S.mission;
+  if (galaxyArrow.visible) updateGalaxyArrow();
+  if (galaxyArrow.visible && settings.labels) {
+    labels.place(galaxyDirLabel, _w1.copy(bodies.position(SUN)).addScaledVector(GALAXY_DIR, GALAXY_ARROW_LEN * 1.03), camera, w, h, 6, 0.9);
   } else {
     labels.hide(galaxyDirLabel);
   }
@@ -710,7 +782,10 @@ function updateViewShift() {
 
 function frame(now) {
   requestAnimationFrame(frame);
-  const realDt = Math.min((now - last) / 1000, 0.1);   // タブに戻った直後に飛びすぎないように
+  // 経過時間は 0〜0.1 秒に収める。上限は、タブに戻った直後に飛びすぎないように。下限は、最初のコマで負になることが
+  // あるため（コマの時刻 now は「そのコマが始まった時刻」で、起動の処理が長いと、直前に読んだ時刻より前になる。
+  // 負のままだと、視点の移動の計算が範囲の外へ出て、カメラの位置が 1 コマだけ NaN になる）
+  const realDt = Math.max(0, Math.min((now - last) / 1000, 0.1));
   last = now;
   const time = now / 1000;
   engine.resize();
@@ -734,7 +809,11 @@ function frame(now) {
   if (S.mission && S.mission.controlsCamera) S.mission.updateCamera(realDt);
   else updateCamera(realDt);
   camera.updateMatrixWorld();
-  bodies.update(sys, camera, { time, hideEarthAtmosphere: S.surface || !!S.mission?.nearGround });
+  bodies.update(sys, camera, {
+    time, hideEarthAtmosphere: S.surface || !!S.mission?.nearGround,
+    // 地表とミッションの表示は、いまの太陽の見え方で調整してあるので、遠くの輝きは足さない
+    sunGlare: !S.surface && !S.mission, viewportHeight: engine.height, pixelRatio: engine.renderer.getPixelRatio(),
+  });
   if (S.mission) S.mission.update(realDt, time);
 
   // 地表モード: 空（大気の散乱）と、それに合わせた星の明るさ
@@ -759,6 +838,7 @@ function frame(now) {
   milkyway.setBrightness((1 - starDim) * (1 - starDim) * stars.brightness / 1.3);
   cometVis.update(sys, camera, {
     visible: settings.comets, time, pixelRatio: engine.renderer.getPixelRatio(), viewportHeight: engine.height, fov: camera.fov,
+    real: settings.real,
   });
   // 地表から見上げた空に、軌跡の線は描かない（地球のそばを通る線が、空を横切る筋に見える）
   trails.group.visible = !S.surface;

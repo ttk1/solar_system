@@ -280,6 +280,22 @@
   <button id="galaxyExit" class="btn" title="太陽系の表示へ戻る（Esc）">太陽系へ戻る</button>
 </nav>
 
+<!-- 視点のつまみ（マウスの端末だけ。js/ui/gizmo.js）: ドラッグを始めた向き（左右か上下）の 1 つの軸だけを回す -->
+<div id="gizmo" class="hidden">
+  <svg id="gizmoDial" viewBox="-50 -50 100 100" width="92" height="92" role="img" aria-label="視点の向き。ドラッグで、左右か上下のどちらか一方だけを回す">
+    <title>ドラッグ: 左右か上下の、どちらか一方だけを回す（Shift で細かく）。矢印キーでも回せます</title>
+    <ellipse id="gizmoDisc" cx="0" cy="0" rx="34" ry="20"/>
+    <line id="gizmoPole" x1="0" y1="0" x2="0" y2="-30"/>
+    <circle id="gizmoHub" cx="0" cy="0" r="2"/>
+    <circle id="gizmoTick" cx="34" cy="0" r="3.2"/>
+    <text id="gizmoMark" x="0" y="0" text-anchor="middle"></text>
+  </svg>
+  <div class="seg" id="gizmoSnaps" role="group" aria-label="視点を寄せる">
+    <button data-snap="top" title="真上から見る（地表では、真上を見上げる）">上</button>
+    <button data-snap="side" title="真横から見る（地表では、水平を見る）">横</button>
+  </div>
+</div>
+
 <!-- 操作を隠している間だけ出る、戻すためのボタン -->
 <button id="uiShow" class="btn hidden" title="操作を表示（H）">操作を表示</button>
 

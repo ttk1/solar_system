@@ -166,6 +166,7 @@ const COMA_VERT = /* glsl */`
   attribute vec2 aA;               // (彗星の番号, 種類: 0 = コマ、1 = 核のまわりの強い光)
   uniform float uMinHalo;
   uniform float uMinCore;
+  uniform float uMinKeep;          // 最小の大きさへ広げた時に、明るさをどこまで落としてよいか
   varying float vKind;
   void main() {
     int i = int(aA.x + 0.5);
@@ -179,9 +180,11 @@ const COMA_VERT = /* glsl */`
       float dist = max(length(mv.xyz), 1e-9);
       float radius = aA.y < 0.5 ? cm.x * 3.0 : cm.x * 0.45;   // 点の縁は、コマの半径の 3 倍まで淡く広がる
       float px = 2.0 * radius * uPxScale / dist;
-      // 遠くから見ても見失わないよう、画面上の最小の大きさを確保する
-      gl_PointSize = clamp(px, aA.y < 0.5 ? uMinHalo : uMinCore, uMaxPx);
-      vI = bright;
+      // 遠くから見ても見失わないよう、画面上の最小の大きさを確保する。そのぶん広がった光は暗くして、
+      // 遠くの彗星が実際より大きく明るい玉に見えないようにする（暗くしすぎると見失うので、下限つき）
+      float pxc = clamp(px, aA.y < 0.5 ? uMinHalo : uMinCore, uMaxPx);
+      gl_PointSize = pxc;
+      vI = bright * clamp((px * px) / (pxc * pxc), uMinKeep, 1.0);
     }
     ${LOGDEPTH_VERT}
   }
@@ -247,7 +250,7 @@ export class CometVisuals {
       uC: { value: vec3s() }, uPush: { value: this._pushTex },
       uDust: { value: vec4s() }, uIonDir: { value: vec4s() }, uIonE1: { value: vec4s() }, uComa: { value: vec4s() },
       uPxScale: { value: 1000 }, uMaxPx: { value: 256 }, uVe: { value: V_EMIT * M2U * DAY }, uTime: { value: 0 },
-      uMinHalo: { value: 14 }, uMinCore: { value: 5 },
+      uMinHalo: { value: 14 }, uMinCore: { value: 5 }, uMinKeep: { value: 1 },
     };
     const material = (vertexShader, fragmentShader, extra) => new THREE.ShaderMaterial({
       uniforms: { ...u, ...extra }, vertexShader, fragmentShader,
@@ -374,8 +377,9 @@ export class CometVisuals {
    * 毎フレーム呼ぶ。
    * @param {object} sys NBody（sys.pp / sys.pv が彗星の位置・速度、sys.p / sys.v の先頭が太陽、sys.sunGM）
    * @param {THREE.Camera} camera
-   * @param {{visible?:boolean, time?:number, pixelRatio?:number, viewportHeight?:number, fov?:number}} opts
-   *   time = 実時間の秒（揺らぎ用）、viewportHeight = 画面の高さ [CSS ピクセル]、fov = 縦の画角 [度]
+   * @param {{visible?:boolean, time?:number, pixelRatio?:number, viewportHeight?:number, fov?:number, real?:boolean}} opts
+   *   time = 実時間の秒（揺らぎ用）、viewportHeight = 画面の高さ [CSS ピクセル]、fov = 縦の画角 [度]、
+   *   real = 実スケール表示か（頭の、画面上の最小の大きさを絞る）
    */
   update(sys, camera, opts = {}) {
     const visible = opts.visible !== false;
@@ -385,8 +389,12 @@ export class CometVisuals {
     const fov = (opts.fov ?? camera.fov ?? 50) * Math.PI / 180;
     u.uPxScale.value = (opts.viewportHeight ?? 800) * pr / (2 * Math.tan(fov / 2));
     u.uMaxPx.value = 220 * pr;
-    u.uMinHalo.value = 14 * pr;
-    u.uMinCore.value = 5 * pr;
+    // 誇張表示（惑星も実際よりずっと大きく描く）では、彗星の頭も見失わない大きさを保つ。
+    // 実スケールでは、最小の大きさを絞り、広げたぶんは暗くする（コマの実際の大きさは半径 10 万〜30 万 km で、
+    // 太陽系全体を見る距離では 1 画素に満たない。大きな明るい玉に見えると、点になった太陽や惑星と釣り合わない）
+    u.uMinHalo.value = (opts.real ? 6 : 14) * pr;
+    u.uMinCore.value = (opts.real ? 3 : 5) * pr;
+    u.uMinKeep.value = opts.real ? 0.12 : 1;
     u.uTime.value = opts.time ?? 0;
 
     const cam = camera.position;

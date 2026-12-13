@@ -13,6 +13,7 @@ import {
   $, toast, fmtDateJST, fmtDuration, fmtRatio, fmtDist, fmtLightTime, fmtSpeed, fmtPeriod, fmtAzimuth,
 } from './dom.js';
 import { ICON } from './icons.js';
+import { gizmoKey } from './gizmo.js';
 
 const stars = app.stars;
 
@@ -333,6 +334,7 @@ const HELP = [
   ['左ドラッグ ／ 1 本指', '視点を回す（地表では見回す）'], ['右ドラッグ ／ 2 本指', '視点を平行に動かす'],
   ['ホイール ／ ピンチ', '寄る・引く（地表では望遠）'], ['天体・名前をクリック', '注目して追う。もう一度で解除'],
   ['キーボード'],
+  ['← → ／ ↑ ↓', '視点を左右・上下に、片方の軸だけ回す（Shift で細かく）。右下のつまみでも同じ'],
   ['Space', '再生・一時停止'], [', ／ .', '遅く・速く'], ['N', '現在の日時へ'], ['0 〜 9', '太陽・水星 … 海王星に注目'],
   ['Esc', '注目をやめる。地表・ミッション・銀河スケールの表示を終える'], ['T ／ L ／ R', '軌跡 ／ 天体名 ／ 実スケール'],
   ['G', '地表から見る'], ['A', '地表で、大気（青空）を描く・描かない'], ['M', 'パネルの表示切替'], ['H', '操作を隠して、絵だけにする'], ['P', '画像を保存'], ['?', 'この一覧'],
@@ -553,6 +555,8 @@ export function initPanel() {
     // ボタン・つまみの上の Space と Enter は、その部品の操作に任せる
     const onControl = t && (t.tagName === 'BUTTON' || t.tagName === 'INPUT');
     if (e.code === 'Space' && onControl && t.type !== 'range') return;
+    // 矢印キー: 視点を 1 つの軸だけ回す（つまみ・タブの上では、その部品の操作に任せる）
+    if (k.startsWith('Arrow')) { if (!onControl && gizmoKey(e)) e.preventDefault(); return; }
     // 銀河スケールの表示の間は、再生・戻る・現在へ、をその表示の操作にする
     if (S.galaxy && !(k === 'Escape' && (uiHidden() || gotoOpen())) && hooks.galaxyKey?.(e)) { e.preventDefault(); return; }
     if (e.code === 'Space') { e.preventDefault(); app.togglePlay(); }

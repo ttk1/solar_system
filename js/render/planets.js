@@ -290,6 +290,34 @@ const CORONA_FRAG = /* glsl */`
   }
 `;
 
+// 遠くの太陽の輝き: 画面上で一定の大きさの点。実スケールでは、太陽系全体を見る距離だと太陽は 1 画素に満たず、
+// 球とコロナだけでは見えなくなる（実際には、どの惑星から見ても太陽はまぶしい点）。球の手前の面のすぐ外に置くので、
+// 手前を横切る天体には隠される
+const GLARE_VERT = /* glsl */`
+  ${LOGDEPTH_VERT_PARS}
+  uniform float uPx;
+  void main() {
+    vec4 mv = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+    float r = length(vec3(modelMatrix[0][0], modelMatrix[0][1], modelMatrix[0][2]));   // 太陽の描画上の半径
+    mv.xyz -= normalize(mv.xyz) * r * 1.02;
+    gl_Position = projectionMatrix * mv;
+    gl_PointSize = uPx;
+    ${LOGDEPTH_VERT}
+  }
+`;
+const GLARE_FRAG = /* glsl */`
+  ${LOGDEPTH_FRAG_PARS}
+  uniform float uGain;
+  void main() {
+    ${LOGDEPTH_FRAG}
+    float d = 2.0 * length(gl_PointCoord - 0.5);
+    if (d >= 1.0) discard;
+    float core = exp(-d * d * 120.0);                 // 鋭い芯（ブルームがにじませる）
+    float halo = pow(1.0 - d, 3.0) * 0.012;           // ごく淡い広がり
+    gl_FragColor = vec4(vec3(1.0, 0.95, 0.86) * (core * 40.0 + halo * 40.0) * uGain, 1.0);
+  }
+`;
+
 // ---------------------------------------------------------------------------
 // 画像の読み込み（読めない時は null。天体は基本色で描く）
 // ---------------------------------------------------------------------------
@@ -358,6 +386,18 @@ export class Bodies {
         corona.renderOrder = 2;
         group.add(corona);
         this._corona = corona;
+        // 遠くから見た太陽の輝き（実スケールで太陽が数画素より小さくなった時に、画面上で一定の大きさの光を足す）
+        const glare = new THREE.Points(
+          new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3)),
+          new THREE.ShaderMaterial({
+            vertexShader: GLARE_VERT, fragmentShader: GLARE_FRAG,
+            uniforms: { uPx: { value: 56 }, uGain: { value: 0 } },
+            transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+          }));
+        glare.frustumCulled = false;
+        glare.renderOrder = 3;
+        group.add(glare);
+        this._glare = glare;
       } else {
         const defines = {};
         if (b.rings) defines.RINGS = 1;
@@ -515,7 +555,8 @@ export class Bodies {
    * 毎フレーム、カメラを動かした後に呼ぶ。sys の状態から、姿勢・照明の uniform を更新する。
    * @param {import('../sim/nbody.js').NBody} sys
    * @param {THREE.Camera} camera
-   * @param {{time:number, hideEarthAtmosphere?:boolean}} opts time は実時間の秒（太陽のゆらぎ）
+   * @param {{time:number, hideEarthAtmosphere?:boolean, sunGlare?:boolean, viewportHeight?:number, pixelRatio?:number}} opts
+   *   time は実時間の秒（太陽のゆらぎ）。sunGlare = false で、遠くの太陽の輝きを出さない（地表・ミッションの表示）
    */
   update(sys, camera, opts) {
     const { groups, _oriented: oriented, _materials: mats, _q: q, _qi: qi, _v: v, _m: m, radius } = this;
@@ -539,6 +580,12 @@ export class Bodies {
         const far = real ? 12 : 2.6;
         u.uGain.value = far + (1.25 - far) * k * k * (3 - 2 * k);
         this._corona.material.uniforms.uGain.value = (real ? 1 : 0.3) * (1 - 0.6 * k);
+        // 遠くの輝き: 太陽の見かけの半径が 2 画素より小さい時に出し、10 画素まででなだらかに消す
+        const rpx = frac * (opts.viewportHeight ?? 800) / 2;
+        const g = opts.sunGlare === false ? 0 : 1 - Math.min(1, Math.max(0, (rpx - 2) / 8));
+        this._glare.material.uniforms.uGain.value = g * g * (3 - 2 * g);
+        this._glare.material.uniforms.uPx.value = 56 * (opts.pixelRatio ?? 1);
+        this._glare.visible = g > 0;
         continue;
       }
       // 太陽（位置は実際の幾何で。誇張表示で動かした月も、照らされる向きは実際の位置から計算する）

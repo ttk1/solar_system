@@ -303,9 +303,12 @@ function update(realDt, time) {
   view.hideLabels = !overview;
 
   // ---- 軌道の線（地球に対する道筋）と、軌道全体の表示での機体の印 ----
-  const earthPos = bodies.position(EARTH);
-  for (const l of [pathLine, doneLine, moonLine]) { l.position.copy(earthPos); l.visible = !inside; }   // 機内からは線を見せない
-  doneLine.geometry.setDrawRange(0, Math.max(2, indexAt(t) + 1));
+  // 線の原点は機体（頂点は機体からの相対位置。rebuildPath）。機内からは線を見せない
+  if (!inside) rebuildPath();
+  // 絵の上では、いま見えている機体（Orion など）は、機体の原点（発射時の全体の根元）から機首の側へ数十 m 離れている。
+  // 線がその絵を通るよう、同じだけずらす（軌道の計算の上では、意味のない差）
+  _a.copy(craftS).addScaledVector(noseS, vehicle.focusY(config) * M2U);
+  for (const l of [pathLine, doneLine, moonLine]) { l.position.copy(_a); l.visible = !inside; }
   marker.position.copy(craftS);
   marker.visible = overview;
   const far = !overview && chase.dist > 3e5;
@@ -318,12 +321,6 @@ function update(realDt, time) {
 function smoothstep(a, b, x) {
   const k = Math.max(0, Math.min(1, (x - a) / (b - a)));
   return k * k * (3 - 2 * k);
-}
-/** 時刻 t までに通った記録の番号 */
-function indexAt(t) {
-  let lo = 0, hi = mission.n - 1;
-  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (mission.t[mid] <= t) lo = mid; else hi = mid; }
-  return lo;
 }
 
 // ---------------------------------------------------------------------------
@@ -425,25 +422,25 @@ function build3d() {
     localScene.add(fallbackSun, new THREE.HemisphereLight(0xbfd4ff, 0x40382c, 0.25));
   }
 
-  // 軌道の線: 地球に対する道筋（描画ユニット）。全体は淡く、通った所は明るく
-  const pts = new Float32Array(mission.n * 3);
-  for (let i = 0; i < mission.n; i++) {
-    pts[i * 3] = mission.y[i * 6] * M2U; pts[i * 3 + 1] = mission.y[i * 6 + 2] * M2U; pts[i * 3 + 2] = -mission.y[i * 6 + 1] * M2U;
-  }
-  const mk = (arr, color, opacity) => {
+  // 軌道の線: 地球に対する道筋。全体は淡く、通った所は明るく。頂点は毎コマ rebuildPath が
+  // 「機体からの相対位置」で作り直す（理由は rebuildPath の説明）。2 本の線は同じ頂点を使い、描く範囲だけが違う
+  pathAttr = new THREE.BufferAttribute(new Float32Array((mission.n + 2 * DENSE_N + 1) * 3), 3);
+  pathAttr.setUsage(THREE.DynamicDrawUsage);
+  moonAttr = new THREE.BufferAttribute(new Float32Array(mission.eph.n * 3), 3);
+  moonAttr.setUsage(THREE.DynamicDrawUsage);
+  const mk = (attr, color, opacity) => {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+    g.setAttribute('position', attr);
     const line = new THREE.Line(g, new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending }));
     line.frustumCulled = false;
     engine.scene.add(line);
     return line;
   };
-  pathLine = mk(pts, 0x5f7896, 0.5);
-  doneLine = mk(pts, 0xffc266, 0.95);
+  pathLine = mk(pathAttr, 0x5f7896, 0.5);
+  doneLine = mk(pathAttr, 0xffc266, 0.95);
   // 月の道筋（同じ期間）
-  const eph = mission.eph, mp = new Float32Array(eph.n * 3);
-  for (let i = 0; i < eph.n; i++) { mp[i * 3] = eph.moon[i * 6] * M2U; mp[i * 3 + 1] = eph.moon[i * 6 + 2] * M2U; mp[i * 3 + 2] = -eph.moon[i * 6 + 1] * M2U; }
-  moonLine = mk(mp, 0x8a8f99, 0.35);
+  moonLine = mk(moonAttr, 0x8a8f99, 0.35);
+  pathBuiltT = NaN;
   // 軌道全体の表示での機体の印（画面上で一定の大きさの光点）
   marker = new THREE.Points(
     new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3)),
@@ -451,6 +448,62 @@ function build3d() {
   marker.frustumCulled = false;
   engine.scene.add(marker);
   craftLabel = labels.add('オリオン', 'craft', () => setCam('chase'));
+}
+
+// 機体のそばで軌道の線を細かく打ち直す時刻の並び: 機体の時刻から ± DENSE_OFFS[j] 秒（0.05 秒から、4% ずつ間隔を広げて
+// 約 30 分先まで）。近くほど細かいので、数十 m まで寄っても折れ線に見えない
+const DENSE_N = 186, DENSE_SPAN = 1800;
+const DENSE_OFFS = Array.from({ length: DENSE_N + 1 }, (_, j) => 0.05 * (Math.pow(1.04, j) - 1) / 0.04);
+let pathAttr = null, moonAttr = null, pathBuiltT = NaN;
+const _ys = new Float64Array(6);
+/**
+ * 軌道の線の頂点を、機体からの相対位置で作り直す（時刻が変わったコマだけ）。
+ *
+ * 頂点を「地球からの位置」のまま持つと、GPU の単精度の計算で、地球から数万 km 離れた機体のそばでは数 km ぶんの
+ * 丸め誤差が出る。機体を数十 m の距離から見ると、線が機体から大きく外れ、カメラが動くたびに誤差の出方が変わって
+ * 線が跳ね回る。機体からの相対位置にすると、機体のそば（= カメラのそば）ほど値が小さく、誤差も小さい。
+ * 線の置き場所（機体の位置）は倍精度で持つ。
+ *
+ * あわせて、機体の前後 30 分ぶんは、記録の点ではなく、補間した位置を細かく打つ（記録の点を直線で結ぶと、
+ * 寄った時に折れ線に見え、弧のふくらみのぶん機体が線から外れる）。
+ */
+function rebuildPath() {
+  const t = sys.t;
+  if (t === pathBuiltT) return;
+  pathBuiltT = t;
+  const a = pathAttr.array, ox = y[0], oy = y[1], oz = y[2];
+  let k = 0;
+  const put = (px, py, pz) => { a[k++] = (px - ox) * M2U; a[k++] = (pz - oz) * M2U; a[k++] = -(py - oy) * M2U; };
+  const T = mission.t, Y = mission.y, n = mission.n;
+  const tc = Math.max(mission.tStart, Math.min(mission.tEnd, t));
+  // 手前: 記録の点 → 細かい点 → 機体
+  let i = 0;
+  for (; i < n && T[i] < tc - DENSE_SPAN; i++) put(Y[i * 6], Y[i * 6 + 1], Y[i * 6 + 2]);
+  for (let j = DENSE_N; j >= 1; j--) {
+    const tt = tc - DENSE_OFFS[j];
+    if (DENSE_OFFS[j] > DENSE_SPAN || tt <= mission.tStart) continue;
+    mission.stateAt(tt, _ys); put(_ys[0], _ys[1], _ys[2]);
+  }
+  mission.stateAt(tc, _ys); put(_ys[0], _ys[1], _ys[2]);
+  const done = k / 3;
+  // 先: 細かい点 → 記録の点
+  for (let j = 1; j <= DENSE_N; j++) {
+    const tt = tc + DENSE_OFFS[j];
+    if (DENSE_OFFS[j] > DENSE_SPAN || tt >= mission.tEnd) break;
+    mission.stateAt(tt, _ys); put(_ys[0], _ys[1], _ys[2]);
+  }
+  while (i < n && T[i] <= tc + DENSE_SPAN) i++;
+  for (; i < n; i++) put(Y[i * 6], Y[i * 6 + 1], Y[i * 6 + 2]);
+  pathAttr.needsUpdate = true;
+  pathLine.geometry.setDrawRange(0, k / 3);
+  doneLine.geometry.setDrawRange(0, Math.max(2, done));
+
+  // 月の道筋も、同じ原点（機体）からの相対位置で
+  const m = moonAttr.array, eph = mission.eph;
+  for (let q = 0; q < eph.n; q++) {
+    m[q * 3] = (eph.moon[q * 6] - ox) * M2U; m[q * 3 + 1] = (eph.moon[q * 6 + 2] - oz) * M2U; m[q * 3 + 2] = -(eph.moon[q * 6 + 1] - oy) * M2U;
+  }
+  moonAttr.needsUpdate = true;
 }
 
 function setLinesVisible(on) {
@@ -604,6 +657,21 @@ function renderSteps() {
 const view = {
   controlsCamera: true, hideLabels: true, nearGround: false, sky: null,
   beforeStep() {}, updateCamera, update, close,
+  /** 視点を 1 つの軸のまわりだけ回す（画面のつまみ・矢印キーから。js/app.js の rotateView が呼ぶ） */
+  rotate(dAz, dEl) {
+    if (cam === 'chase') {
+      chase.az += dAz;
+      chase.el = Math.max(-1.45, Math.min(1.45, chase.el + dEl));
+    } else {
+      head.yaw = Math.max(-1.9, Math.min(1.9, head.yaw - dAz));
+      head.pitch = Math.max(-1.1, Math.min(1.1, head.pitch + dEl));
+    }
+  },
+  /** いまの視点の向き（js/app.js の viewAngles と同じ形） */
+  angles() {
+    return cam === 'chase' ? { theta: chase.az, phi: Math.PI / 2 - chase.el, el: chase.el }
+      : { theta: head.yaw, phi: Math.PI / 2 + head.pitch, el: head.pitch };
+  },
 };
 
 // ---------------------------------------------------------------------------

@@ -64,6 +64,9 @@ const SCENES = [
     check: s => (s.galaxy?.stage === 'galaxy' ? null : `銀河の表示 ${JSON.stringify(s.galaxy)}`) },
   { name: 'galaxy-orbit', what: '銀河スケール: 太陽の軌道（太陽を追う視点、6600 万年前）', query: '?gx=follow&gt=-66', wait: 3000,
     check: s => (s.galaxy?.mode === 'orbit' && Math.abs(s.galaxy.tMyr + 66) < 0.1 ? null : `銀河の表示 ${JSON.stringify(s.galaxy)}`) },
+  { name: 'gizmo-top', what: '視点のつまみ: 「上」を押す → 土星を真上（北極の側）から見る向きへ寄る', query: '?t=2032-05-01T00:00Z&jump=1&real=1&focus=7', wait: 9000,
+    before: () => document.querySelector('#gizmoSnaps button[data-snap=top]').click(),
+    check: s => (s.view.kind === 'space' && s.view.el >= 88 ? null : `視点 ${JSON.stringify(s.view)}`) },
   { name: 'mobile', what: 'スマホの幅（パネルは畳まれる）', query: '', wait: 2500, size: [390, 780] },
 ];
 

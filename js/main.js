@@ -3,6 +3,7 @@ import * as app from './app.js';
 import { initPanel } from './ui/panel.js';
 import { initMission } from './mission/view.js';
 import { initGalaxyPanel } from './ui/galaxyPanel.js';
+import { initGizmo } from './ui/gizmo.js';
 import { BODIES, COMETS } from './sim/bodies.js';
 import { simToUnixMs } from './sim/constants.js';
 
@@ -11,6 +12,7 @@ app.start();
 afterStart();
 const mission = initMission();
 const galaxy = initGalaxyPanel();
+initGizmo();
 
 // 確認用（tools/e2e.mjs と、ブラウザのコンソールから使う）
 window.__app = {
@@ -23,6 +25,7 @@ window.__app = {
     jumping: !!app.S.jump, searching: !!app.S.search,
     look: { yaw: Math.round(app.S.yaw * 180 / Math.PI), pitch: Math.round(app.S.pitch * 180 / Math.PI), fov: app.S.fov, cameraFov: app.engine.camera.fov },
     mission: mission.active,
+    view: (a => ({ el: Math.round(a.el * 180 / Math.PI), kind: a.kind }))(app.viewAngles()),
     galaxy: app.S.galaxy ? { mode: galaxy.mode, view: app.S.galaxy.view, tMyr: app.S.galaxy.tMyr, stage: app.S.galaxy.readout().stageId } : null,
   }),
 };
