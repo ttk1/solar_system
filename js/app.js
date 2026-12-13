@@ -218,8 +218,13 @@ function stepSimulation(realDt) {
       if (S.focus?.type === 'body') trails.rebase(trails.worldOf(sys.p, S.focus.i, _w1));
       else trails.rebase(trails.galaxy ? trails.galaxyDisp : _zero, 200);
     }
+    // 時刻を飛ばしている間・時間を巻き戻している間・とても速い再生の間は、軌跡に点を足さない。巻き戻しで足すと、
+    // 天体の「これから進む側」に線が残り（銀河公転の表示では、らせんが進行方向の前へ伸びる）、速い再生では点がまばらで
+    // 折れ線になる。代わりに、毎コマ、いまの位置から過去へ遡った道筋で埋め直す（trails.fill。frame の中で呼ぶ）
+    const refill = adv < 0 || !!S.jump || steps > 256;
+    if (refill) trails.needFill = true;
     // このフレームで点を打つ回数（早送りでも 64 回まで。ステップ全体へ等間隔に配る）
-    const plots = trails.visible ? Math.min(Math.ceil(steps / 4), 64) : 0;
+    const plots = trails.visible && !refill ? Math.min(Math.ceil(steps / 4), 64) : 0;
     let plotted = 0, done = 0;
     const t0 = performance.now();
     for (let k = 0; k < steps; k++) {
@@ -233,7 +238,7 @@ function stepSimulation(realDt) {
     if (done < steps) {
       S.lagging = true;
       arriving = null;
-      trails.plot(sys);
+      if (!refill) trails.plot(sys);
     }
   }
   if (arriving) {
@@ -1126,6 +1131,8 @@ function frame(now) {
   // 地表から見上げた空に、軌跡の線は描かない（地球のそばを通る線が、空を横切る筋に見える）
   // ミッションの間も描かない（地球のそばでは長い筋になるだけ。「軌跡」のスイッチは、ミッションの軌道の線を切り替える）
   trails.group.visible = !S.surface && !S.mission;
+  // 時刻を飛ばした後・巻き戻しの間は、軌跡を、いまの位置から過去へ遡った道筋で埋め直す
+  if (trails.needFill && trails.group.visible) trails.fill(sys);
   trails.finish();
   updateLabels();
   engine.render();

@@ -262,6 +262,60 @@ export class NBody {
 export const PHYS_DT = 0.05 * DAY;
 
 /**
+ * 2 体問題の解（ケプラー運動）: 相対位置 r0 [m]・相対速度 v0 [m/s]・中心の GM から、dt 秒後（負なら前）の
+ * 位置と速度を out（長さ 6）に入れる。楕円・放物線・双曲線を 1 つの式で扱う（普遍変数の方法）。
+ * ほかの天体の引力は入らないので、長い時間では本物の軌道から離れる。軌跡を過去へ遡って描く用（js/render/trails.js）。
+ * @param {number} [guess] 普遍変数の出発点（前回の戻り値を渡すと、時刻を少しずつ動かす時に速く収束する）
+ * @returns {number} 解いた普遍変数（次の呼び出しの guess に使える）
+ */
+export function keplerState(r0, v0, mu, dt, out, guess = NaN) {
+  const r0m = Math.hypot(r0[0], r0[1], r0[2]);
+  if (!(mu > 0) || !(r0m > 0)) {
+    // 引力が無い（実験で太陽の質量を 0 にした時など）: 等速直線運動
+    for (let k = 0; k < 3; k++) { out[k] = r0[k] + v0[k] * dt; out[3 + k] = v0[k]; }
+    return 0;
+  }
+  const v02 = v0[0] * v0[0] + v0[1] * v0[1] + v0[2] * v0[2];
+  const rv = r0[0] * v0[0] + r0[1] * v0[1] + r0[2] * v0[2];
+  const alpha = 2 / r0m - v02 / mu, sq = Math.sqrt(mu);      // alpha = 1 / 長半径（双曲線では負）
+  let chi = guess;
+  if (!Number.isFinite(chi)) {
+    chi = sq * Math.abs(alpha) * dt;
+    if (alpha < -1e-14 / r0m) {
+      // 双曲線: 遠くまで飛ぶ時に、上の出発点だと発散するので、漸近の形から決める
+      const s = Math.sign(dt) || 1, a = 1 / alpha;
+      const arg = (-2 * mu * alpha * dt) / (rv + s * Math.sqrt(-mu * a) * (1 - r0m * alpha));
+      if (arg > 0) chi = s * Math.sqrt(-a) * Math.log(arg);
+    }
+  }
+  let C = 0.5, S = 1 / 6;
+  for (let it = 0; it < 60; it++) {
+    const z = alpha * chi * chi;
+    if (z > 1e-6) { const q = Math.sqrt(z); C = (1 - Math.cos(q)) / z; S = (q - Math.sin(q)) / (q * z); }
+    else if (z < -1e-6) { const q = Math.sqrt(-z); C = (Math.cosh(q) - 1) / -z; S = (Math.sinh(q) - q) / (q * -z); }
+    else { C = 0.5 - z / 24; S = 1 / 6 - z / 120; }
+    const c2 = chi * chi;
+    const F = rv / sq * c2 * C + (1 - alpha * r0m) * c2 * chi * S + r0m * chi - sq * dt;
+    const dF = rv / sq * chi * (1 - z * S) + (1 - alpha * r0m) * c2 * C + r0m;
+    const step = F / dF;
+    chi -= step;
+    if (Math.abs(step) < 1e-9 * (Math.abs(chi) + 1)) break;
+  }
+  // 最後の chi で、係数を取り直す
+  const z = alpha * chi * chi;
+  if (z > 1e-6) { const q = Math.sqrt(z); C = (1 - Math.cos(q)) / z; S = (q - Math.sin(q)) / (q * z); }
+  else if (z < -1e-6) { const q = Math.sqrt(-z); C = (Math.cosh(q) - 1) / -z; S = (Math.sinh(q) - q) / (q * -z); }
+  else { C = 0.5 - z / 24; S = 1 / 6 - z / 120; }
+  const c2 = chi * chi, f = 1 - c2 / r0m * C, g = dt - c2 * chi * S / sq;
+  const x = f * r0[0] + g * v0[0], y = f * r0[1] + g * v0[1], zz = f * r0[2] + g * v0[2];
+  const rm = Math.hypot(x, y, zz);
+  const fd = sq / (rm * r0m) * (z * S - 1) * chi, gd = 1 - c2 / rm * C;
+  out[3] = fd * r0[0] + gd * v0[0]; out[4] = fd * r0[1] + gd * v0[1]; out[5] = fd * r0[2] + gd * v0[2];
+  out[0] = x; out[1] = y; out[2] = zz;
+  return chi;
+}
+
+/**
  * 相対位置 r [m]・相対速度 v [m/s]・中心の GM から、接触軌道要素を求める（表示用）。
  * @returns {{a:number,e:number,inc:number,period:number,periapsis:number,apoapsis:number}}
  */

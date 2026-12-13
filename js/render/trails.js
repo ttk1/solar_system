@@ -2,6 +2,7 @@
 //
 // 軌跡は「一定の距離を進むごと」に点を打つ（時間ではなく距離。速さを変えても長さがほぼ一定に保たれる）。
 // 明るさは、先端（今の位置）からの道のりで決め、その天体の軌道およそ 1 周ぶんで消える。
+// 時刻を飛ばした時・時間を巻き戻している間は、点を足す代わりに、いまの位置から過去へ遡った道筋で埋め直す（fill）。
 //
 // 浮動原点: 頂点は「世界の座標 − trailRef」を float32 で持つ。基準 trailRef を、注目している天体（注目が無ければ
 // 銀河公転の変位）へ寄せ続けることで、(1) 実スケールで天体に寄った時に軌跡が稲妻のようにがたつく、
@@ -15,8 +16,9 @@
 // （1 周 2 億年あまり）ので、まっすぐ進むものとして扱う。
 
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { BODIES, COMETS, MOON } from '../sim/bodies.js';
+import { BODIES, COMETS, MOON, EARTH } from '../sim/bodies.js';
 import { AU, YEAR } from '../sim/constants.js';
+import { keplerState } from '../sim/nbody.js';
 import { SUN_GALACTIC_MOTION } from '../sim/galaxy.js';
 import { SCALE, M2U } from './coords.js';
 
@@ -26,6 +28,8 @@ const TRAIL_SEG = 0.3;           // 点を打つ間隔 [描画ユニット]
 const GALAXY_SPEED = SUN_GALACTIC_MOTION.speed * 1000 * YEAR * M2U;
 const GALAXY_DIR = new THREE.Vector3(SUN_GALACTIC_MOTION.dirEcliptic[0], SUN_GALACTIC_MOTION.dirEcliptic[2], -SUN_GALACTIC_MOTION.dirEcliptic[1]);
 export { GALAXY_DIR };
+// fill（過去へ遡って埋める）の作業用
+const _r0 = [0, 0, 0], _v0 = [0, 0, 0], _re = [0, 0, 0], _ve = [0, 0, 0], _st = new Float64Array(6), _se = new Float64Array(6);
 
 export class Trails {
   /** @param {THREE.Scene} scene */
@@ -89,6 +93,7 @@ export class Trails {
 
   /** 軌跡を全部消す（時刻を飛ばした時・座標系が変わる時） */
   clear() {
+    this.needFill = true;        // 次のフレームで、過去へ遡った道筋で埋め直す（fill）
     for (const t of this.items) { t.last = null; t.line.geometry.setDrawRange(0, 0); }
     this.galaxyDisp.set(0, 0, 0);
     this.ref.set(0, 0, 0);
@@ -157,6 +162,91 @@ export class Trails {
         const k = q * 3, r2 = (sys.pp[k] - sys.p[0]) ** 2 + (sys.pp[k + 1] - sys.p[1]) ** 2 + (sys.pp[k + 2] - sys.p[2]) ** 2;
         if (r2 > (60 * AU) ** 2) { this.items[nb + q].last = null; this.items[nb + q].line.geometry.setDrawRange(0, 0); continue; }
         this._plotOne(this.items[nb + q], this.worldOf(sys.pp, q, w));
+      }
+    }
+  }
+
+  /**
+   * 軌跡を、いまの位置から過去へ遡った道筋で埋める（時刻を飛ばした後、時間を巻き戻している間）。
+   *
+   * 軌跡は、ふだんは時間が進むのに合わせて点を足していく。時刻を飛ばすと、何も無い所から伸び始める。時間を巻き戻すと、
+   * 天体の「これから進む側」に線が残る（銀河公転の表示では、らせんが進行方向の前へ伸びて見える）。そこで、こういう時は、
+   * いまの位置と速度から、太陽のまわりのケプラー運動（月は、地球のまわりも）で過去へ遡り、その道筋を軌跡にする。
+   * ほかの惑星の引力は入らないので、多体の計算とはわずかに違う（地球‐月の重心を 1 年遡って 約 1,600 km、木星を 4 年
+   * 遡って 約 0.001 AU。tests/kepler.test.mjs。絵では見分けられない）。
+   * 時間が進み始めれば、先端には、いつもどおり多体の計算の位置が足されていく。
+   */
+  fill(sys) {
+    this.needFill = false;
+    if (!this.visible) return;
+    const nb = BODIES.length, gs = this.galaxy ? GALAXY_SPEED : 0;
+    const gmSun = sys.gm[0] * sys.gMul * sys.sunMul;
+    const r0 = _r0, v0 = _v0, re = _re, ve = _ve, st = _st, se = _se;
+    // 相対の位置・速度（中心 c のまわりの i。arr が彗星なら粒子の配列）
+    const rel = (p, v, i, c, r, vv) => {
+      for (let k = 0; k < 3; k++) { r[k] = p[i * 3 + k] - sys.p[c * 3 + k]; vv[k] = v[i * 3 + k] - sys.v[c * 3 + k]; }
+    };
+    const sunX = sys.p[0] * M2U, sunY = sys.p[2] * M2U, sunZ = -sys.p[1] * M2U;
+    // 1 本を埋める。主の軌道 = r0・v0（太陽のまわり、GM は mu）。w2 が 0 でなければ、もう 1 つの軌道
+    // （re・ve。地球から見た月、GM は mu2）を w2 倍して足す（地球と月は、地球‐月の重心を太陽のまわりで遡り、
+    // そこから、互いのまわりの回り込みを足す。地球だけを太陽のまわりの軌道と見ると、月との回り込みの速さ 約 12 m/s が
+    // 軌道の速さに混じって、3 か月で 14 万 km ずれる）
+    const one = (t, mu, w2 = 0, mu2 = 0) => {
+      const viaEarth = w2 !== 0;
+      const arr = t.line.geometry.attributes.position.array;
+      const ox = sunX + this.galaxyDisp.x * (this.galaxy ? 1 : 0) - this.ref.x;
+      const oy = sunY + this.galaxyDisp.y * (this.galaxy ? 1 : 0) - this.ref.y;
+      const oz = sunZ + this.galaxyDisp.z * (this.galaxy ? 1 : 0) - this.ref.z;
+      let tau = 0, chi = NaN, chiE = NaN;
+      st[0] = r0[0]; st[1] = r0[1]; st[2] = r0[2]; st[3] = v0[0]; st[4] = v0[1]; st[5] = v0[2];
+      if (viaEarth) { se[0] = re[0]; se[1] = re[1]; se[2] = re[2]; se[3] = ve[0]; se[4] = ve[1]; se[5] = ve[2]; }
+      for (let k = TRAIL_MAX - 1; k >= 0; k--) {
+        // 太陽から見た位置・速度 [m, m/s]（月は、地球の位置・速度を足す）
+        let px = st[0], py = st[1], pz = st[2], vx = st[3], vy = st[4], vz = st[5];
+        if (viaEarth) { px += w2 * se[0]; py += w2 * se[1]; pz += w2 * se[2]; vx += w2 * se[3]; vy += w2 * se[4]; vz += w2 * se[5]; }
+        const gy = gs * tau / YEAR;
+        arr[k * 3] = ox + px * M2U + GALAXY_DIR.x * gy;
+        arr[k * 3 + 1] = oy + pz * M2U + GALAXY_DIR.y * gy;
+        arr[k * 3 + 2] = oz - py * M2U + GALAXY_DIR.z * gy;
+        if (k === 0) break;
+        // 次の点は、道のりで t.seg だけ手前（その場の速さから、遡る時間を決める）。速さは描画ユニット/年
+        const wx = vx * M2U * YEAR + GALAXY_DIR.x * gs, wy = vz * M2U * YEAR + GALAXY_DIR.y * gs, wz = -vy * M2U * YEAR + GALAXY_DIR.z * gs;
+        tau -= t.seg / Math.max(Math.hypot(wx, wy, wz), 1e-9) * YEAR;
+        chi = keplerState(r0, v0, mu, tau, st, chi);
+        if (viaEarth) chiE = keplerState(re, ve, mu2, tau, se, chiE);
+      }
+      t.last ??= new THREE.Vector3();
+      const e = (TRAIL_MAX - 1) * 3;
+      t.last.set(arr[e] + this.ref.x, arr[e + 1] + this.ref.y, arr[e + 2] + this.ref.z);
+      t.line.geometry.setDrawRange(0, TRAIL_MAX);
+      t.line.geometry.attributes.position.needsUpdate = true;
+    };
+    for (let i = this.galaxy ? 0 : 1; i < nb; i++) {
+      const t = this.items[i];
+      if (!t.line.visible) continue;
+      if (i === 0) {
+        // 太陽: 太陽系の重心のまわりの小さな揺れは無視して、銀河の中をまっすぐ進んできた線にする
+        r0.fill(0); v0.fill(0);
+        one(t, 0);
+      } else if (i === EARTH || i === MOON) {
+        // 主の軌道 = 地球‐月の重心（太陽から見て）。もう 1 つ = 地球から見た月
+        const gmE = sys.gm[EARTH] * sys.gMul, gmM = sys.gm[MOON] * sys.gMul, f = gmM / (gmE + gmM);
+        rel(sys.p, sys.v, EARTH, 0, r0, v0);
+        rel(sys.p, sys.v, MOON, EARTH, re, ve);
+        for (let k = 0; k < 3; k++) { r0[k] += f * re[k]; v0[k] += f * ve[k]; }
+        one(t, gmSun + gmE + gmM, i === EARTH ? -f : 1 - f, gmE + gmM);
+      } else {
+        rel(sys.p, sys.v, i, 0, r0, v0);
+        one(t, gmSun + sys.gm[i] * sys.gMul);
+      }
+    }
+    if (this.cometsVisible) {
+      for (let q = 0; q < sys.np; q++) {
+        const t = this.items[nb + q];
+        rel(sys.pp, sys.pv, q, 0, r0, v0);
+        // 太陽から遠い彗星（60 AU より外）は描かない（plot と同じ決まり）
+        if (r0[0] * r0[0] + r0[1] * r0[1] + r0[2] * r0[2] > (60 * AU) ** 2) { t.last = null; t.line.geometry.setDrawRange(0, 0); continue; }
+        one(t, gmSun);
       }
     }
   }
