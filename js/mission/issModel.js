@@ -79,7 +79,7 @@ const ROSA = {
 const CHANNEL = { 1: [['1A', '3A'], ['1B', '3B']], [-1]: [['2A', '4A'], ['2B', '4B']] };
 
 /** キューポラ（地球を見下ろす窓）の中の、目の位置（モデルの座標） */
-export const CUPOLA_EYE = new THREE.Vector3(UNITY_X, AXIS_Y - 2.7, NODE3_Z);   // 真下の丸い窓の面から 0.8 m 上（円筒の部分の下の端の高さ）
+export const CUPOLA_EYE = new THREE.Vector3(UNITY_X, AXIS_Y - 2.9, NODE3_Z);   // 真下の丸い窓の面から 0.8 m 上（円筒の部分の下の端の高さ）
 /** 与圧モジュールの配置（船内のモデル js/mission/issModules.js が、同じ寸法で中を作る） */
 export const ISS_LAYOUT = {
   axisY: AXIS_Y, unity: X.unity, destiny: X.destiny, harmony: X.harmony, unityX: UNITY_X, harmonyX: HARMONY_X,
@@ -392,9 +392,10 @@ export function createIss() {
     // 布の継ぎ目（周の帯）
     for (const d of [1.0, 2.0, 3.0]) band(S.FB, 'x', a + d, 1.6, Y0, NODE3_Z, 0.025);
   }
-  // キューポラ（地球の側。6 枚の台形の窓と、真下の丸い窓）
+  // キューポラ（地球の側。6 枚の台形の窓と、真下の丸い窓）。高さは、トランクウィリティの外壁から真下の窓まで 1.5 m
+  // （ESA の諸元。円筒の部分 0.75 m ＋ 窓の並ぶ六角錐台 0.75 m。円筒と錐台の割合は写真からの推定）
   {
-    const cx = UNITY_X, cz = NODE3_Z, yTop = Y0 - 2.2, yMid = yTop - 0.55, yBot = yMid - 0.75;
+    const cx = UNITY_X, cz = NODE3_Z, yTop = Y0 - 2.2, yMid = yTop - 0.75, yBot = yMid - 0.75;
     P.add(revolve([[1.2, yMid], [1.48, yMid + 0.1], [1.48, yTop]], { seg: 24 }), axisMatrix('y', cx, cz));
     const frame = new THREE.CylinderGeometry(1.42, 0.78, 0.75, 6, 1, true).toNonIndexed();
     frame.computeVertexNormals();
@@ -420,6 +421,48 @@ export function createIss() {
     }
     GL.add(new THREE.CircleGeometry(0.42, 24), TRS(cx, yBot - 0.02, cz, H, 0, 0));
     T.add(new THREE.RingGeometry(0.42, 0.78, 24), TRS(cx, yBot - 0.01, cz, H, 0, 0));
+    // よろい戸（窓を微小な破片から守る戸）を、開いた状態で。写真（iss028e016246。船外活動から見上げたキューポラ）に寄せた:
+    // 台形の窓の戸は、窓の上の縁（円筒の側）を蝶番にして外へ跳ね上げ、花びらのように斜め上・外向きに開く。
+    // 開いた戸の、窓に向いていた面は黒に近い紺。真下の丸い窓の戸は、丸い板（明るい灰色）で、縁の 1 か所を蝶番にして、
+    // 横へ垂れ下がるように開く。戸の大きさ・開く角度・丸い戸の蝶番の向きは、写真の見た目からの推定
+    {
+      const up = new THREE.Vector3(0, 1, 0);
+      const shutter = (pts, o, ex, ey, ez) => {
+        // 厚み 3 cm の板（縁は明るい灰色の金属）: 窓に向いていた面（ez の側）は、縁を残して黒に近い紺の板、
+        // 裏は白い断熱材。形は、蝶番を y = 0 にした 2 次元の輪郭
+        const shape = new THREE.Shape(pts.map(p => new THREE.Vector2(p[0], p[1])));
+        BX.add(new THREE.ExtrudeGeometry(shape, { depth: 0.03, bevelEnabled: false }), new THREE.Matrix4().makeBasis(ex, ey, ez).setPosition(o.clone().addScaledVector(ez, -0.03)));
+        const cy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+        const inset = new THREE.Shape(pts.map(p => new THREE.Vector2(p[0] * 0.86, cy + (p[1] - cy) * 0.84)));
+        DK.add(new THREE.ShapeGeometry(inset), new THREE.Matrix4().makeBasis(ex, ey, ez).setPosition(o.clone().addScaledVector(ez, 0.002)));
+        W.add(new THREE.ShapeGeometry(shape), new THREE.Matrix4().makeBasis(ex.clone().negate(), ey, ez.clone().negate()).setPosition(o.clone().addScaledVector(ez, -0.031)));
+      };
+      for (let k = 0; k < 6; k++) {
+        const am = (k + 0.5) * Math.PI / 3, nr = new THREE.Vector3(Math.sin(am), 0, Math.cos(am));
+        // 蝶番: 窓の上の縁より少し上（錐台の上の端の近く）、枠の面の外
+        const yh = yMid - 0.04, Rh = (0.78 + 0.64 * (yh - yBot) / 0.75) * Math.cos(Math.PI / 6) + 0.05;
+        const o = new THREE.Vector3(cx, yh, cz).addScaledVector(nr, Rh);
+        // 開いた戸の、水平からの跳ね上げの角度 [rad]（これより大きいと、円筒の部分の裾の広がりに戸が当たる）
+        const phi = 0.3;
+        const ey = nr.clone().multiplyScalar(Math.cos(phi)).addScaledVector(up, Math.sin(phi));          // 蝶番から自由な縁へ
+        const ez = nr.clone().multiplyScalar(Math.sin(phi)).addScaledVector(up, -Math.cos(phi));         // 窓に向いていた面（外・下向き）
+        const ex = new THREE.Vector3().crossVectors(ey, ez);
+        // 台形（蝶番の側が広い）。角を少し落とす
+        shutter([[-0.5, 0], [0.5, 0], [0.33, 0.72], [-0.33, 0.72]], o, ex, ey, ez);
+        // 蝶番の腕（戸の両わきから、枠へ）
+        for (const s of [-0.42, 0.42]) box(T, ...o.clone().addScaledVector(ex, s).addScaledVector(nr, -0.03).toArray(), 0.05, 0.05, 0.05);
+      }
+      // 真下の丸い窓の戸: 縁の 1 か所（後ろ = −X の側。推定）を蝶番に、ほぼ真下へ垂れるように開く（窓の面から 100°）
+      {
+        const dir = new THREE.Vector3(-1, 0, 0), t = new THREE.Vector3(0, 0, 1), beta = 0.17;
+        const hinge = new THREE.Vector3(cx, yBot - 0.04, cz).addScaledVector(dir, 0.62);
+        const e = up.clone().multiplyScalar(-Math.cos(beta)).addScaledVector(dir, Math.sin(beta));       // 蝶番から、戸の中心へ
+        const n = new THREE.Vector3().crossVectors(t, e);
+        const c = hinge.clone().addScaledVector(e, 0.47);
+        BX.add(new THREE.CylinderGeometry(0.47, 0.47, 0.06, 28), new THREE.Matrix4().makeBasis(t, n, e.clone().negate()).setPosition(c));
+        box(T, ...hinge.toArray(), 0.08, 0.08, 0.3);
+      }
+    }
   }
 
   // ---- エアロック「クエスト」（ユニティの右舷。5.5 m）と、高圧ガスのタンク ----

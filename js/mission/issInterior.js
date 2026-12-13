@@ -12,10 +12,10 @@
 
 import * as THREE from '../../vendor/three/three.module.min.js';
 import { Builder, TRS, strut, canvasTexture, rng } from './kit.js';
-import { screenAtlas, buttonPanelTexture, SCREEN_KINDS } from './issModules.js';
+import { screenAtlas, buttonPanelTexture, SCREEN_KINDS, tube, sagPoints } from './issModules.js';
 
 // 外観のモデルのキューポラと同じ寸法 [m]（目から測った高さ。上 = 天頂の側）
-const Z_TOP = 0.5;                // トランクウィリティの外壁
+const Z_TOP = 0.7;                // トランクウィリティの外壁（ここから真下の窓の面まで 1.5 m = 公表の高さ。ESA の諸元）
 const Z_MID = -0.05;              // 円筒の部分と、六角錐台の境目
 const Z_BOT = -0.8;               // 真下の丸い窓の面
 const R_MID = 1.42, R_BOT = 0.78; // 六角錐台の、角までの半径（境目・窓の面）
@@ -32,6 +32,21 @@ function revealTexture() {
       ctx.fillStyle = bands[i][1]; ctx.fillRect(0, y0, w, y1 - y0);
     }
   });
+}
+
+/** ボルトの頭: 底の半径 r の六角形から、高さ h の頂点へすぼまる低い錐（+Y 向き。三角形 6 枚。法線は丸みを帯びた頭に見えるよう傾ける） */
+function boltHead(r = 0.0042, h = 0.0035) {
+  const pos = [0, h, 0], nor = [0, 1, 0], idx = [];
+  for (let i = 0; i < 6; i++) {
+    const a = i / 6 * 2 * Math.PI, c = Math.cos(a), s = Math.sin(a), k = Math.hypot(1, 0.9);
+    pos.push(r * c, 0, r * s); nor.push(c / k, 0.9 / k, s / k);
+    idx.push(0, 1 + (i + 1) % 6, 1 + i);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  return g;
 }
 
 /** 角の丸い四角の輪郭（中心が原点、半分の幅 h、角の丸み r） */
@@ -90,23 +105,24 @@ export function createCupola({ open = false } = {}) {
     const ez = toward.clone().sub(p).normalize(), ex = new THREE.Vector3().crossVectors(V(0, 0, 1), ez).normalize(), ey = new THREE.Vector3().crossVectors(ez, ex);
     return { ex, ey, ez, q: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(ex, ey, ez)) };
   };
+  /** 同じく目のほうを向き、「上」（ey）を地球の側（−Z）に取る置き方（操作卓の機器。写真で、操作卓の上は地球の側） */
+  const facingDown = (p, toward = V(0, 0, 0)) => {
+    const ez = toward.clone().sub(p).normalize(), ex = new THREE.Vector3().crossVectors(V(0, 0, -1), ez).normalize(), ey = new THREE.Vector3().crossVectors(ez, ex);
+    return { ex, ey, ez, q: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(ex, ey, ez)) };
+  };
   const box = (b, p, sx, sy, sz, q) => b.add(new THREE.BoxGeometry(sx, sy, sz), new THREE.Matrix4().compose(p, q, V(1, 1, 1)));
   const screen = (c, ex, ey, w, h, kind) => {
     const u0 = kind / SCREEN_KINDS, u1 = (kind + 1) / SCREEN_KINDS;
     const P = (a, b2) => c.clone().addScaledVector(ex, a * w / 2).addScaledVector(ey, b2 * h / 2).toArray();
     quad(B.display, P(-1, -1), P(1, -1), P(1, 1), P(-1, 1), [u0, 0, u1, 0, u1, 1, u0, 1]);
   };
-  /** たるんだケーブル: p0 から p1 へ、bulge（ベクトル）の向きにふくらんだ弧 */
-  const cable = (b, p0, p1, bulge, r = 0.006, n = 8) => {
-    let prev = p0;
-    for (let i = 1; i <= n; i++) {
-      const t = i / n, p = p0.clone().lerp(p1, t).addScaledVector(bulge, Math.sin(Math.PI * t));
-      b.add(...strut(prev, p, r, 5));
-      prev = p;
-    }
-  };
-  /** 小さなボルト（面から少し出た、銀色の丸い頭）を、点 p に、向き n で置く */
-  const bolt = (p, n) => B.bolt.add(new THREE.CylinderGeometry(0.006, 0.006, 0.01, 6), new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), n), V(1, 1, 1)));
+  /** たるんだケーブル: p0 から p1 へ、bulge（ベクトル）の向きにふくらんだ弧（周 4 角・6 区切りの 1 本の管） */
+  const cable = (b, p0, p1, bulge, r = 0.006, n = 6) => tube(b, sagPoints(p0, p1, bulge, n), r, 4);
+  /**
+   * 小さなボルト（面から少し出た、銀色の頭）を、点 p に、向き n で置く。頭は、六角形の低い錐（三角形 6 枚）。
+   * 写真（iss036e029210）のボルトは、径 1 cm ほどの小さな頭。円柱（ふた付き、24 枚）より軽く、目の位置からは見分けがつかない
+   */
+  const bolt = (p, n) => B.bolt.add(boltHead(), new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), n), V(1, 1, 1)));
 
   // ---- 窓の枠: 六角錐台の 6 つの面と、台形の窓 ----
   for (let k = 0; k < 6; k++) {
@@ -128,7 +144,7 @@ export function createCupola({ open = false } = {}) {
       for (let j = 0; j < m; j++) {
         const p = p0.clone().lerp(p1, (j + 0.5) / m), out = p.clone().sub(cI);
         out.addScaledVector(n, -out.dot(n)).normalize();
-        bolt(p.addScaledVector(out, off).addScaledVector(n, 0.004), n);
+        bolt(p.addScaledVector(out, off).addScaledVector(n, 0.0005), n);
       }
     }
     // 窓と窓の間の柱（角 a0）に、水色の手すり。根元の 2 か所で、柱から浮かせて留める
@@ -147,7 +163,7 @@ export function createCupola({ open = false } = {}) {
     B.reveal.add(new THREE.CylinderGeometry(0.42, 0.42, 0.08, 40, 1, true), TRS(0, 0, Z_BOT - 0.03, -Math.PI / 2, 0, 0));
     for (const [r, m] of [[0.49, 40], [0.56, 44]]) for (let j = 0; j < m; j++) {
       const a = (j + 0.5) / m * 2 * Math.PI;
-      bolt(V(r * Math.cos(a), r * Math.sin(a), Z_BOT + 0.016), V(0, 0, 1));
+      bolt(V(r * Math.cos(a), r * Math.sin(a), Z_BOT + 0.0105), V(0, 0, 1));
     }
   }
   // 円筒の部分（境目から、トランクウィリティの外壁まで）
@@ -169,7 +185,7 @@ export function createCupola({ open = false } = {}) {
     const seal = new THREE.Shape(roundedSquare(PORT + 0.02, PORT_R + 0.01).map(p => new THREE.Vector2(p[0], p[1])));
     seal.holes.push(new THREE.Path(port.map(p => new THREE.Vector2(p[0], p[1]))));
     B.reveal.add(new THREE.ShapeGeometry(seal), TRS(0, 0, Z_TOP - 0.125));
-    for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) bolt(V(x * (PORT + 0.045), y * (PORT + 0.045), Z_TOP - 0.126), V(0, 0, -1));
+    for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) bolt(V(x * (PORT + 0.045), y * (PORT + 0.045), Z_TOP - 0.1255), V(0, 0, -1));
     if (!open) {
       for (let i = 0; i < port.length; i++) { const j = (i + 1) % port.length; quad(B.dark, Bz[i], Bz[j], ringAt(port, Z_TOP + 0.5)[j], ringAt(port, Z_TOP + 0.5)[i]); }
       B.dark.add(new THREE.ShapeGeometry(new THREE.Shape(port.map(p => new THREE.Vector2(p[0], p[1])))), TRS(0, 0, Z_TOP + 0.5));
@@ -184,44 +200,53 @@ export function createCupola({ open = false } = {}) {
   // ---- ロボットアーム（カナダアーム 2）の操作卓: 後ろ（−Y）の側の、円筒の部分に組む ----
   // 写真（iss023e039983・iss036e029229・iss036e029210）の並び: 窓の前に表示器が 3 台、その下にノートパソコン、左に押しボタンの操作盤と
   // 平行に動かす操作桿（銀色の箱）、右に回す操作桿（握り）。どの面の前にあるかは推定（docs/iss.md）
+  // 写真では、操作卓の「上」は地球の側（真下の丸い窓の側）: 表示器が窓の前の高い所に、その下（トランクウィリティの側）に
+  // ノートパソコン、さらに下に、黒い机の板が操作卓の幅いっぱいに張り出し、その上に操作盤・操作桿・ノートパソコンの本体が載る。
+  // 机の下は、機器とケーブルの詰まった台で、円筒の壁へつながる（前の版は、ノートパソコンが黒い台ごと宙に浮いて見えた）
   {
     const A = -Math.PI / 2;
     for (const [i, da] of [-0.42, 0, 0.42].entries()) {
-      const c = pol(A + da, 0.97, -0.2), { ex, ey, ez, q } = facing(c);
+      const c = pol(A + da, 0.97, -0.2), { ex, ey, ez, q } = facingDown(c);
       box(B.dark, c, 0.3, 0.23, 0.05, q);
       screen(c.clone().addScaledVector(ez, 0.0255), ex, ey, 0.24, 0.18, [2, 0, 2][i]);
       B.trim.add(...strut(c.clone().addScaledVector(ez, -0.025), pol(A + da * 0.9, 1.22, 0.02), 0.012, 6));
     }
-    // ノートパソコン（画面は目のほうへ、本体は手前の台の上）
+    // ここから下は、ノートパソコンの画面の中心 c0 と、その向き（ex = 目から見て右、ey = 上 = 地球の側、ez = 目へ向かう向き）で置く
+    const c0 = pol(A, 0.98, 0.1), { ex, ey, ez, q } = facingDown(c0);
+    const at = (x, y, z) => c0.clone().addScaledVector(ex, x).addScaledVector(ey, y).addScaledVector(ez, z);
+    // ノートパソコン（画面と、机の上の本体）
+    box(B.dark, c0, 0.34, 0.23, 0.014, q);
+    screen(at(0, 0, 0.008), ex, ey, 0.3, 0.19, 0);
+    box(B.dark, at(0, -0.125, 0.12), 0.34, 0.016, 0.24, q);
+    box(B.trim, at(0, -0.116, 0.13), 0.3, 0.003, 0.11, q);                    // キーボード
+    // 机の板（黒）と、前の縁の垂れ、縁に並ぶ白い面ファスナーの小片
+    box(B.dark, at(0, -0.148, -0.02), 1.2, 0.03, 0.4, q);
+    box(B.dark, at(0, -0.18, 0.175), 1.2, 0.06, 0.02, q);
+    for (let i = 0; i < 9; i++) box(B.cable, at(-0.52 + i * 0.13, -0.175, 0.187), 0.03, 0.028, 0.004, q);
+    // 机の下の台（壁までつながる箱）と、その前の面の点検口、垂れ下がるケーブル
+    box(B.dark, at(0, -0.34, -0.12), 0.9, 0.34, 0.3, q);
+    for (const x of [-0.25, 0.2]) box(B.trim, at(x, -0.32, 0.032), 0.32, 0.2, 0.01, q);
+    for (const [x0, x1, m] of [[-0.35, -0.05, 'cable'], [0.05, 0.3, 'cable'], [-0.1, 0.4, 'dark']]) cable(B[m], at(x0, -0.165, 0.1), at(x1, -0.3, 0.035), ez.clone().multiplyScalar(0.05).addScaledVector(ey, -0.04), 0.006);
+    // 押しボタンの操作盤（机の左。面を、目と机の上の間の向きへ起こす）
     {
-      const c = pol(A, 0.98, 0.1), { ex, ey, ez, q } = facing(c);
-      box(B.dark, c, 0.34, 0.23, 0.014, q);
-      screen(c.clone().addScaledVector(ez, 0.008), ex, ey, 0.3, 0.19, 0);
-      const base = c.clone().addScaledVector(ey, -0.12).addScaledVector(ez, 0.12);
-      box(B.dark, base, 0.34, 0.016, 0.24, q);
-      box(B.band, base.clone().addScaledVector(ey, -0.03), 0.5, 0.03, 0.3, q);                  // 台
-      B.trim.add(...strut(base.clone().addScaledVector(ey, -0.04), pol(A, 1.24, 0.0), 0.015, 6));
-    }
-    // 押しボタンの操作盤
-    {
-      const c = pol(A - 0.6, 1.0, 0.1), { ex, ey, ez, q } = facing(c);
-      box(B.dark, c, 0.36, 0.2, 0.1, q);
-      const f = c.clone().addScaledVector(ez, 0.051), P = (a, b2) => f.clone().addScaledVector(ex, a * 0.17).addScaledVector(ey, b2 * 0.09).toArray();
+      const nz = ey.clone().multiplyScalar(0.55).addScaledVector(ez, 0.85).normalize(), ny = new THREE.Vector3().crossVectors(nz, ex);
+      const qp = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(ex, ny, nz)), c = at(-0.47, -0.07, 0.03);
+      box(B.dark, c, 0.3, 0.17, 0.1, qp);
+      const f = c.clone().addScaledVector(nz, 0.051), P = (a, b2) => f.clone().addScaledVector(ex, a * 0.14).addScaledVector(ny, b2 * 0.075).toArray();
       quad(B.buttons, P(-1, -1), P(1, -1), P(1, 1), P(-1, 1));
     }
-    // 平行に動かす操作桿（銀色の箱と、T 字のつまみ）
+    // 平行に動かす操作桿（机の上の銀色の箱と、T 字のつまみ）
     {
-      const c = pol(A - 0.32, 0.9, -0.02), { ex, ez, q } = facing(c);
-      box(B.bolt, c, 0.15, 0.13, 0.1, q);
-      const k = c.clone().addScaledVector(ez, 0.05);
-      B.dark.add(...strut(k, k.clone().addScaledVector(ez, 0.06), 0.018, 8));
-      B.dark.add(...strut(k.clone().addScaledVector(ez, 0.06).addScaledVector(ex, -0.05), k.clone().addScaledVector(ez, 0.06).addScaledVector(ex, 0.05), 0.012, 6));
+      const c = at(-0.26, -0.08, 0.1), k = c.clone().addScaledVector(ey, 0.05);
+      box(B.bolt, c, 0.13, 0.1, 0.12, q);
+      B.dark.add(...strut(k, k.clone().addScaledVector(ey, 0.05), 0.016, 8));
+      B.dark.add(...strut(k.clone().addScaledVector(ey, 0.05).addScaledVector(ex, -0.045), k.clone().addScaledVector(ey, 0.05).addScaledVector(ex, 0.045), 0.011, 6));
     }
-    // 回す操作桿（黒い握り）
+    // 回す操作桿（机の右。黒い台から、上へ起きた握り）
     {
-      const c = pol(A + 0.36, 0.9, -0.02), { ey, ez, q } = facing(c);
-      box(B.dark, c, 0.1, 0.08, 0.08, q);
-      B.dark.add(...strut(c.clone().addScaledVector(ez, 0.04), c.clone().addScaledVector(ez, 0.1).addScaledVector(ey, 0.12), 0.022, 8));
+      const c = at(0.3, -0.1, 0.08);
+      box(B.dark, c, 0.09, 0.06, 0.09, q);
+      B.dark.add(...strut(c.clone().addScaledVector(ey, 0.03), c.clone().addScaledVector(ey, 0.16).addScaledVector(ez, 0.03), 0.022, 8));
     }
     // 機器をつなぐケーブル（白と黒）
     for (const [a0, z0, a1, z1, mat] of [[-0.42, -0.1, -0.6, 0.05, 'cable'], [0, -0.1, 0.05, 0.02, 'cable'], [0.42, -0.1, 0.36, -0.05, 'dark'], [-0.32, 0.0, -0.1, 0.25, 'dark'], [0.36, 0.0, 0.5, 0.3, 'cable'], [-0.6, 0.15, -0.8, 0.35, 'cable']]) {

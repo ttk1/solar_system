@@ -180,24 +180,49 @@ function fabricTexture() {
     ctx.fillStyle = 'rgba(240,238,228,0.6)'; ctx.fillRect(w * 0.2, h * 0.55, 36, 12);
   });
 }
-/** ハッチの扉（閉じた状態）: 角の丸い四角の板。まん中に小さな窓、その下に開閉のハンドル、まわりに留め金 */
+/**
+ * ハッチの扉: 角の丸い四角の、灰色の金属の板。写真（KSC-2009-6844。トランクウィリティの結合口のハッチ）に寄せた:
+ * 板は放射状の補強の筋で区切られ、まん中に歯車のような輪に囲まれた丸い窓、そこから四方八方へ留め金の腕が伸び、
+ * 縁の近くの留め金の箱へつながる。上下に金色の取っ手、片側に回すハンドル。文字の札は線で表す
+ */
 function hatchTexture() {
   return canvasTexture(256, 256, (ctx, w, h) => {
-    const r = rng(5);
-    ctx.fillStyle = '#cfcdc4'; ctx.fillRect(0, 0, w, h);
-    mottle(ctx, w, h, r, 40, q => [190 + q() * 40, 188 + q() * 40, 178 + q() * 40], 0.2, 16, 60);
+    const r = rng(5), cx = w / 2, cy = h / 2;
+    ctx.fillStyle = '#b4b7bb'; ctx.fillRect(0, 0, w, h);
+    mottle(ctx, w, h, r, 40, q => [160 + q() * 40, 162 + q() * 40, 166 + q() * 40], 0.2, 16, 60);
+    // 放射状の補強の筋（中心から縁へ）
+    ctx.strokeStyle = 'rgba(70,74,80,0.35)'; ctx.lineWidth = 1.5;
+    for (let i = 0; i < 24; i++) {
+      const a = i / 24 * 2 * Math.PI;
+      ctx.beginPath(); ctx.moveTo(cx + 40 * Math.cos(a), cy + 40 * Math.sin(a)); ctx.lineTo(cx + 140 * Math.cos(a), cy + 140 * Math.sin(a)); ctx.stroke();
+    }
     ctx.strokeStyle = 'rgba(50,52,58,0.6)'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.roundRect(16, 16, w - 32, h - 32, 40); ctx.stroke();
-    ctx.beginPath(); ctx.roundRect(40, 40, w - 80, h - 80, 28); ctx.stroke();
-    ctx.fillStyle = '#0a0d12'; ctx.beginPath(); ctx.arc(w / 2, h / 2 - 22, 17, 0, 7); ctx.fill();
-    ctx.strokeStyle = 'rgba(90,94,102,0.9)'; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(w / 2, h / 2 - 22, 20, 0, 7); ctx.stroke();
-    ctx.strokeStyle = 'rgba(60,64,72,0.95)'; ctx.lineWidth = 7; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(w / 2, h / 2 + 34); ctx.lineTo(w / 2 + 34, h / 2 + 56); ctx.stroke();
-    ctx.fillStyle = 'rgba(60,64,72,0.95)'; ctx.beginPath(); ctx.arc(w / 2, h / 2 + 34, 9, 0, 7); ctx.fill();
-    ctx.fillStyle = 'rgba(70,74,82,0.85)';
-    for (let k = 0; k < 4; k++) for (const t of [0.3, 0.7]) {
-      const p = [[t * w, 26], [w - 26, t * h], [t * w, h - 26], [26, t * h]][k];
-      ctx.fillRect(p[0] - 7, p[1] - 5, 14, 10);
+    ctx.beginPath(); ctx.roundRect(10, 10, w - 20, h - 20, 40); ctx.stroke();
+    // 留め金の腕と、縁の留め金の箱（8 つ）
+    for (let i = 0; i < 8; i++) {
+      const a = (i + 0.5) / 8 * 2 * Math.PI, ex = cx + 98 * Math.cos(a), ey = cy + 98 * Math.sin(a);
+      ctx.strokeStyle = 'rgba(96,100,108,0.95)'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(cx + 34 * Math.cos(a), cy + 34 * Math.sin(a)); ctx.lineTo(ex, ey); ctx.stroke();
+      ctx.save(); ctx.translate(ex, ey); ctx.rotate(a);
+      ctx.fillStyle = '#8d9198'; ctx.fillRect(-6, -10, 22, 20);
+      ctx.strokeStyle = 'rgba(40,42,48,0.8)'; ctx.lineWidth = 1.5; ctx.strokeRect(-6, -10, 22, 20);
+      ctx.restore();
+    }
+    // まん中の輪（暗い灰色、穴の並んだ歯車の形）と、丸い窓
+    ctx.fillStyle = '#5d6168'; ctx.beginPath(); ctx.arc(cx, cy, 36, 0, 7); ctx.fill();
+    ctx.fillStyle = '#9ea2a8';
+    for (let i = 0; i < 14; i++) { const a = i / 14 * 2 * Math.PI; ctx.beginPath(); ctx.arc(cx + 29 * Math.cos(a), cy + 29 * Math.sin(a), 3.2, 0, 7); ctx.fill(); }
+    ctx.fillStyle = '#dcdcd6'; ctx.beginPath(); ctx.arc(cx, cy, 22, 0, 7); ctx.fill();
+    ctx.fillStyle = '#121519'; ctx.beginPath(); ctx.arc(cx, cy, 15, 0, 7); ctx.fill();
+    // 上下の金色の取っ手と、片側の回すハンドル（黄色）
+    ctx.fillStyle = '#b89a48';
+    for (const y of [42, h - 50]) { ctx.fillRect(cx - 32, y, 64, 8); ctx.fillRect(cx - 34, y - 2, 6, 12); ctx.fillRect(cx + 28, y - 2, 6, 12); }
+    ctx.strokeStyle = '#c9a832'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(46, cy - 22); ctx.lineTo(80, cy - 22); ctx.lineTo(92, cy - 10); ctx.stroke();
+    // 手順の札（白い地に、文字の代わりの線）
+    for (const [x, y] of [[44, 26], [w - 92, h - 70]]) {
+      ctx.fillStyle = 'rgba(240,240,236,0.95)'; ctx.fillRect(x, y, 48, 26);
+      ctx.fillStyle = 'rgba(40,40,44,0.7)'; for (let l = 0; l < 4; l++) ctx.fillRect(x + 4, y + 4 + l * 5, 36 * (0.5 + r() * 0.5), 1.5);
     }
   }, { repeat: false });
 }
@@ -319,6 +344,41 @@ const box = (b, p, sx, sy, sz, q = null) => {
   const m = new THREE.Matrix4().compose(p, q ?? new THREE.Quaternion(), V(1, 1, 1));
   b.add(new THREE.BoxGeometry(sx, sy, sz), m);
 };
+/**
+ * 点の並びに沿った細い管（ケーブル・配管・束）。節ごとの輪を前後で共有する 1 本の筒で、端のふたは付けない
+ * （細い棒を節ごとに別々に置くと、ふたと継ぎ目のぶん三角形が 2〜3 倍になる）。radial は周の角数。
+ * 輪の向きは、前の節の向きを次の節の軸に垂直へ写して受け渡す（ねじれない）。材質は両面なので、面の巻きは問わない
+ */
+export function tube(b, pts, r, radial = 4) {
+  const n = pts.length, pos = [], nor = [], idx = [];
+  let N = null;
+  const t = new THREE.Vector3(), Bn = new THREE.Vector3(), d = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    t.subVectors(pts[Math.min(n - 1, i + 1)], pts[Math.max(0, i - 1)]).normalize();
+    if (!N || Math.abs(N.dot(t)) > 0.99) N = Math.abs(t.y) < 0.9 ? V(0, 1, 0) : V(1, 0, 0);
+    N.addScaledVector(t, -N.dot(t)).normalize();
+    Bn.crossVectors(t, N);
+    for (let j = 0; j < radial; j++) {
+      const a = j / radial * 2 * Math.PI;
+      d.copy(N).multiplyScalar(Math.cos(a)).addScaledVector(Bn, Math.sin(a));
+      pos.push(pts[i].x + d.x * r, pts[i].y + d.y * r, pts[i].z + d.z * r);
+      nor.push(d.x, d.y, d.z);
+    }
+  }
+  for (let i = 0; i < n - 1; i++) for (let j = 0; j < radial; j++) {
+    const a = i * radial + j, c = i * radial + (j + 1) % radial;
+    idx.push(a, c, a + radial, c, c + radial, a + radial);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  b.add(g);
+}
+/** たるんだケーブルの点の並び: p0 から p1 へ、bulge（ベクトル）の向きにふくらんだ弧を n 区切りで */
+export function sagPoints(p0, p1, bulge, n = 6) {
+  return Array.from({ length: n + 1 }, (_, i) => p0.clone().lerp(p1, i / n).addScaledVector(bulge, Math.sin(Math.PI * i / n)));
+}
 
 // ---------------------------------------------------------------------------
 // 組み立て
@@ -356,6 +416,7 @@ export function createStationInterior() {
     black: std({ color: 0x0c0d10, roughness: 0.5 }),
     bag: std({ color: 0xe6e3d6, roughness: 0.95 }),
     cable: std({ color: 0xe2e1da, roughness: 0.7 }),
+    hose: std({ color: 0x7c877a, roughness: 0.85 }),            // 編んだ覆いのホース（写真の灰緑色）
     seal: std({ color: 0x8a3a2c, roughness: 0.6 }),
     metal: std({ color: 0x9a9ea6, roughness: 0.4, metalness: 0.6 }),
     gray: std({ color: 0x6d7178, roughness: 0.5, metalness: 0.3 }),
@@ -365,10 +426,14 @@ export function createStationInterior() {
   const B = Object.fromEntries(Object.keys(M).map(k => [k, new Builder()]));
   const rails = [], lamps = [];
   const rand = rng(2026);
+  const rand2 = rng(7019);          // スタンドオフの中の機器と、後から足した小物（rand の並びを変えないよう、別の種）
 
   // ---- 部品 ----
-  /** 通路の壁（八角形の筒）を s0〜s1 に張る。faces は面ごとの中身: 'rack'（既定）・'fabric'・null（張らない。口の区画が自分で張る） */
-  function aisle(F, s0, s1, { racks = null, faces = {}, lights = true, handrails = true, cables = true, bags = true, mess = true } = {}) {
+  /**
+   * 通路の壁（八角形の筒）を s0〜s1 に張る。faces は面ごとの中身: 'rack'（既定）・'fabric'・null（張らない。口の区画が自分で張る）。
+   * bare は、雑然さと袋を置かない面の名前（開いたハッチの扉を畳んで重ねる面）
+   */
+  function aisle(F, s0, s1, { racks = null, faces = {}, lights = true, handrails = true, cables = true, bags = true, mess = true, bare = [], standoffs = true } = {}) {
     const len = s1 - s0, n = racks ? Math.max(1, Math.round(len / BAY)) : 1, ds = len / n;
     for (let f = 0; f < 8; f++) {
       const [a0, b0] = OCT[f], [a1, b1] = OCT[(f + 1) % 8];
@@ -401,26 +466,23 @@ export function createStationInterior() {
         lamps.push(F.at(s, a * 0.9, b * 0.9));
       }
       if (handrails && len > 0.9) for (const f of [1, 7]) {
-        const [a, b] = mid(f, 0.955), h = Math.min(0.28, len * 0.25);
-        B.rail.add(...strut(F.at(s - h, a, b), F.at(s + h, a, b), 0.014, 6));
-        for (const e of [-h, h]) { const [a2, b2] = mid(f, 1.0); B.rail.add(...strut(F.at(s + e, a, b), F.at(s + e, a2, b2), 0.012, 5)); }
+        const [a, b] = mid(f, 0.955), [a2, b2] = mid(f, 1.0), h = Math.min(0.28, len * 0.25);
+        handrail(F.at(s - h, a2, b2), F.at(s - h, a, b), F.at(s + h, a, b), F.at(s + h, a2, b2));
       }
     }
     // 配線の束: 天井の側のスタンドオフの縁に沿って、留め具の間でたるみながら走る
     if (cables && len > 1.2) for (const f of [4, 5]) {
-      const [a, b] = OCT[f], n2 = Math.max(2, Math.round(len / 0.55));
-      let prev = F.at(s0, a * 0.975, b * 0.975);
+      const [a, b] = OCT[f], n2 = Math.max(2, Math.round(len / 0.55)), pts = [F.at(s0, a * 0.975, b * 0.975)];
       for (let i = 1; i <= n2; i++) {
         const k = 0.975 - (i % 2 ? 0.03 + rand() * 0.02 : 0);
-        const p = F.at(s0 + len * i / n2, a * k, b * k);
-        B.dark.add(...strut(prev, p, 0.011, 5));
-        prev = p;
+        pts.push(F.at(s0 + len * i / n2, a * k, b * k));
       }
+      tube(B.dark, pts, 0.011, 4);
     }
     // 面の雑然さ（呼ぶ側が別のもので埋める場所 = 番号が負、と、張らない面は除く。布の壁の短い区画にも置く）
     if (mess && (racks || len >= 0.6)) clutter(F, s0, s1, racks ? n : Math.max(1, Math.round(len / BAY)), (f, k) => {
       const name = Object.keys(FACE).find(q => FACE[q] === f);
-      return (name in faces && faces[name] === null) || (racks?.[name]?.[k] ?? 0) < 0;
+      return (name in faces && faces[name] === null) || (racks?.[name]?.[k] ?? 0) < 0 || bare.includes(name);
     });
     // 天井の側の配線の束（写真では、白いケーブルが束になって、天井の角の留め具の間にたるんでいる）
     if (cables && racks && len > 1.2) for (const f of [3, 5]) {
@@ -428,13 +490,45 @@ export function createStationInterior() {
       for (let i = 0; i < n3; i++) {
         const sa = s0 + len * i / n3, sb = s0 + len * (i + 1) / n3, k0 = 0.93;
         const p0 = F.at(sa, a * k0, b * k0), p1 = F.at(sb, a * k0, b * k0);
-        for (let j = 0; j < 3; j++) cable(B.cable, p0.clone().addScaledVector(F.w, -j * 0.012), p1.clone().addScaledVector(F.w, -j * 0.012), F.at(0, -a, -b).sub(F.o).normalize().multiplyScalar(0.04 + 0.03 * j + rand() * 0.04), 0.006, 6);
+        for (let j = 0; j < 3; j++) cable(B.cable, p0.clone().addScaledVector(F.w, -j * 0.012), p1.clone().addScaledVector(F.w, -j * 0.012), F.at(0, -a, -b).sub(F.o).normalize().multiplyScalar(0.04 + 0.03 * j + rand() * 0.04), 0.006, 4);
       }
     }
     // 端の区画（ラックの無い所）には、留めてある収納の袋
     if (bags && !racks && len >= 0.5) {
-      const f = [0, 2, 4, 6][Math.floor(rand() * 4)];
-      bag(F, s0 + len / 2, f, [Math.min(0.5, len * 0.8), 0.4 + rand() * 0.15, 0.2 + rand() * 0.1], (rand() - 0.5) * 0.6);
+      const f = [0, 2, 4, 6][Math.floor(rand() * 4)], size = [Math.min(0.5, len * 0.8), 0.4 + rand() * 0.15, 0.2 + rand() * 0.1], shift = (rand() - 0.5) * 0.6;
+      if (!bare.includes(Object.keys(FACE).find(q => FACE[q] === f))) bag(F, s0 + len / 2, f, size, shift);
+    }
+    if (standoffs) standoffGear(F, s0, s1, !!racks);
+  }
+  /**
+   * スタンドオフ（四隅の斜めの面）の中の配管と機器。写真（iss039e014696・iss030e032829・iss042e136094）では、
+   * ラックの上下の角に沿って、銀色の配管と、灰緑色の編んだ覆いのホース、白や灰色の機器の箱、ケーブルの束が走り、
+   * ラックの面との境に、青い帯（手すりと同じ色の、細長い取り付けの帯）が通る。1 つずつは実物と対応しない（並べ方は推定）。
+   * 配管は区画の端から端までの 1 本の管、箱は区画ごとに決まった乱数（rand2。雑然さの並びを変えないよう、別の種）で置く
+   */
+  function standoffGear(F, s0, s1, rackBay) {
+    const len = s1 - s0;
+    if (len < 0.3) return;
+    for (const f of [1, 3, 5, 7]) {
+      const { ez } = faceBasis(F, f);
+      // 面の縁寄りに、配管 2 本（銀色の管と、灰緑色のホース）。灯り・手すりのある真ん中は空ける
+      tube(B.metal, [onFace(F, s0, f, -0.82, 0.022), onFace(F, s1, f, -0.82, 0.022)], 0.013, 4);
+      tube(B.hose, [onFace(F, s0, f, 0.8, 0.03), onFace(F, s1, f, 0.8, 0.03)], 0.017, 5);
+      // 機器の箱（区画の 0.7 m ごとに、半分くらい）。灯りの両わき（面の横の位置 ±0.55）に、面に沿わせて置く
+      const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(F.u, new THREE.Vector3().crossVectors(ez, F.u), ez));
+      for (let i = 0, m = Math.max(1, Math.round(len / 0.7)); i < m; i++) {
+        if (rand2() < 0.45) continue;
+        const s = s0 + (i + 0.3 + rand2() * 0.4) * len / m, t = rand2() < 0.5 ? -0.56 : 0.56, l = 0.14 + rand2() * 0.14, d = 0.05 + rand2() * 0.05;
+        const mat = [B.bag, B.gray, B.metal, B.black][Math.floor(rand2() * 4)];
+        box(mat, onFace(F, s, f, t, d / 2 + 0.005), l, 0.07, d, q);
+        // 箱から出る短いケーブル（たるんで、配管へ）
+        if (rand2() < 0.6) cable(rand2() < 0.6 ? B.cable : B.dark, onFace(F, s + l / 2, f, t, d * 0.6), onFace(F, Math.min(s1 - 0.02, s + l / 2 + 0.15 + rand2() * 0.2), f, Math.sign(t) * 0.8, 0.03), ez.clone().multiplyScalar(0.04 + rand2() * 0.05), 0.004);
+      }
+    }
+    // ラックの面との境の青い帯（ラックの並ぶ区画だけ。写真で、ラックの上下の縁に沿って走る）
+    if (rackBay) for (let k = 0; k < 8; k++) {
+      const [a, b] = OCT[k], n = Math.hypot(a, b), sc = (n - 0.018) / n;
+      tube(B.rail, [F.at(s0, a * sc, b * sc), F.at(s1, a * sc, b * sc)], 0.014, 4);
     }
   }
   /** 通路の端の壁（軸に垂直）。hatch: 'open'（口だけ）・'closed'（閉じた扉）・null（口なし）。dir: 通路のある側（+1 = 軸の向き） */
@@ -446,18 +540,18 @@ export function createStationInterior() {
     // 口の両わきの手すり（くぐる時につかむ）
     for (const a of [-(HATCH + 0.2), HATCH + 0.2]) {
       const p0 = F.at(s + dir * 0.06, a, -0.3), p1 = F.at(s + dir * 0.06, a, 0.3);
-      B.rail.add(...strut(p0, p1, 0.014, 6));
-      for (const p of [p0, p1]) B.rail.add(...strut(p, p.clone().addScaledVector(F.u, -dir * 0.06), 0.012, 5));
+      handrail(p0.clone().addScaledVector(F.u, -dir * 0.06), p0, p1, p1.clone().addScaledVector(F.u, -dir * 0.06));
     }
   }
   /** ハッチの枠（口のまわりの金属の縁）。closed なら、扉でふさぐ */
   function hatchFrame(o, ex, ey, closed, blue = false) {
     const ez = new THREE.Vector3().crossVectors(ex, ey);
-    const outer = roundedSquare(HATCH + 0.09, HATCH_R + 0.05);
+    // 外側の輪郭は、角の丸みを 4 区切りに（口の側の輪郭 HATCH_PTS は、通り道とそろえて 6 区切りのまま）
+    const outer = roundedSquare(HATCH + 0.09, HATCH_R + 0.05, 3);
     for (const d of [-0.012, 0.012]) plate(B.frame, o.clone().addScaledVector(ez, d), ex, ey, outer, HATCH_PTS);
     // 写真の口のまわり: 内側の縁に赤茶の封じの線。モジュールの端の壁の口（blue）は、外側に青い縁取りの帯
     // （デスティニーの前の端の写真 iss039e014696・iss030e032829 で見えるもの。結合部の横の口では確かめていないので付けない）
-    const seal = roundedSquare(HATCH + 0.018, HATCH_R + 0.01), blueIn = roundedSquare(HATCH + 0.095, HATCH_R + 0.05), blueOut = roundedSquare(HATCH + 0.12, HATCH_R + 0.065);
+    const seal = roundedSquare(HATCH + 0.018, HATCH_R + 0.01, 3), blueIn = roundedSquare(HATCH + 0.095, HATCH_R + 0.05, 3), blueOut = roundedSquare(HATCH + 0.12, HATCH_R + 0.065, 3);
     for (const d of [-0.02, 0.02]) {
       plate(B.seal, o.clone().addScaledVector(ez, d), ex, ey, seal, HATCH_PTS);
       if (blue) plate(B.rail, o.clone().addScaledVector(ez, d * 0.6), ex, ey, blueOut, blueIn);
@@ -483,13 +577,50 @@ export function createStationInterior() {
    * 四方に口のある区画（結合部）。ports は面ごとの中身: 'open'（隣へ続く口）・'closed'（閉じたハッチ）・'wall'（布の壁）。
    * 戻り値は、面ごとの口の中心（通り道をつなぐのに使う）
    */
-  function portBay(F, s0, s1, ports) {
+  function portBay(F, s0, s1, ports, doors = {}) {
     const centers = {};
     for (const name of Object.keys(FACE)) centers[name] = facePanel(F, s0, s1, name, ports[name] ?? 'wall');
     aisle(F, s0, s1, { faces: { deck: null, plus: null, overhead: null, minus: null }, handrails: false, bags: false, mess: false });
     // 口の無い面（布の壁）には、ほかの面と同じ雑然さ
     clutter(F, s0, s1, 1, f => (ports[Object.keys(FACE).find(q => FACE[q] === f)] ?? 'wall') !== 'wall');
+    // 開いた口の扉: 口のわきへ畳んで、隣の面に重ねる（doors の値は、畳む側。軸に沿って +1 か −1）
+    for (const [name, dir] of Object.entries(doors)) if (ports[name] === 'open') openDoor(F, centers[name], dir);
+    // 口の区画のまわりの雑然さ（写真 iss042e136109: 口と口の間の角に、ケーブルの輪と、留めた袋・札）。
+    // 斜めの面（スタンドオフ）から出て、となりの斜めの面へ渡る、たるんだケーブル
+    for (const f of [1, 3, 5, 7]) {
+      const { ez } = faceBasis(F, f);
+      for (let i = 0, m = 1 + Math.floor(rand2() * 2); i < m; i++) {
+        const sa = s0 + (0.15 + rand2() * 0.7) * (s1 - s0), sb = s0 + (0.15 + rand2() * 0.7) * (s1 - s0);
+        cable(rand2() < 0.7 ? B.cable : B.dark, onFace(F, sa, f, -0.6, 0.03), onFace(F, sb, f, 0.6, 0.03), ez.clone().multiplyScalar(0.06 + rand2() * 0.1), 0.005);
+      }
+      if (rand2() < 0.5) paper(F, s0 + (0.2 + rand2() * 0.6) * (s1 - s0), f, (rand2() - 0.5) * 0.6, 0.08, 0.08, (rand2() - 0.5) * 0.3, 2 + Math.floor(rand2() * 2));
+    }
     return centers;
+  }
+  /**
+   * 開いたハッチの扉。写真（iss042e136109: ハーモニーの横の口。開いた扉が、口のわきの面に平らに畳んである。
+   * KSC-2009-6844: 扉の形）に寄せて、口の縁を蝶番にして 180° 開き、同じ面の、口のわき（軸に沿って dir の側）に重ねる。
+   * どちらの側へ畳むかは推定。扉は厚み 5 cm の、角の丸い四角の板（表に、閉じた扉と同じ模様）
+   */
+  function openDoor(F, c, dir) {
+    // 面から軸へ向かう向き（通路の側）: 口の中心から、軸の上のいちばん近い点へ
+    const inn = c.o.clone().sub(F.o).projectOnVector(F.u).add(F.o).sub(c.o).normalize();
+    const hw = HATCH + 0.03, hinge = HATCH + 0.09;
+    const center = c.o.clone().addScaledVector(c.ex, dir * (hinge + hw + 0.01));
+    // 面の中の向き（ex = 軸の向き、ey = 断面の辺の向き）と、通路の側。右手系にそろえる
+    let ex = c.ex.clone(), ey = c.ey.clone();
+    if (new THREE.Vector3().crossVectors(ex, ey).dot(inn) < 0) ex.negate();
+    const pts = roundedSquare(hw, HATCH_R + 0.02);
+    const ring = d => pts.map(q => center.clone().addScaledVector(ex, q[0]).addScaledVector(ey, q[1]).addScaledVector(inn, d));
+    loft(B.frame, ring(0.012), ring(0.06));                    // 扉の縁（厚み）
+    const g = new THREE.ShapeGeometry(new THREE.Shape(pts.map(p => new THREE.Vector2(p[0], p[1]))));
+    const uv = g.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / (2 * hw) + 0.5, uv.getY(i) / (2 * hw) + 0.5);
+    B.hatch.add(g, new THREE.Matrix4().makeBasis(ex, ey, inn).setPosition(center.clone().addScaledVector(inn, 0.06)));
+    // 蝶番（口の縁と扉の縁をつなぐ、2 つの金具）と、扉を留めておく帯
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(ex, ey, inn));
+    for (const t of [-0.4, 0.4]) box(B.metal, c.o.clone().addScaledVector(c.ex, dir * (hinge + 0.005)).addScaledVector(ey, t).addScaledVector(inn, 0.035), 0.06, 0.1, 0.05, q);
+    box(B.rail, center.clone().addScaledVector(c.ex, dir * (hw - 0.08)).addScaledVector(inn, 0.064), 0.04, 2 * hw - 0.1, 0.006, q);     // 自由な側の縁の近く
   }
   /** 通路の 1 つの面（s0〜s1）を、布の壁で張る。kind: 'open'（ハッチの口）・'closed'（閉じたハッチ）・'wall' */
   function facePanel(F, s0, s1, name, kind) {
@@ -553,14 +684,19 @@ export function createStationInterior() {
     const u0 = kind / PAPER_KINDS, u1 = (kind + 1) / PAPER_KINDS;
     quad(B.paper, P(-1, -1), P(1, -1), P(1, 1), P(-1, 1), [u0, 0, u1, 0, u1, 1, u0, 1]);
   }
-  /** たるんだケーブル: p0 から p1 へ、bulge（ベクトル）の向きにふくらんだ弧を、細い棒をつないで描く */
-  function cable(b, p0, p1, bulge, r = 0.006, n = 8) {
-    let prev = p0;
-    for (let i = 1; i <= n; i++) {
-      const t = i / n, p = p0.clone().lerp(p1, t).addScaledVector(bulge, Math.sin(Math.PI * t));
-      b.add(...strut(prev, p, r, 5));
-      prev = p;
-    }
+  /**
+   * たるんだケーブル: p0 から p1 へ、bulge（ベクトル）の向きにふくらんだ弧。長さ方向 3〜6 区切りの 1 本の管で、周は
+   * 細いもの（半径 7 mm 未満）が 3 角、太いものが 4 角（画面の上では数画素の太さで、法線をなめらかにしてあるので、
+   * 角数を増やしても見た目は変わらない。前は周 5 角の棒を 8 本つないでいて、船内の三角形の大半がケーブルだった）
+   */
+  function cable(b, p0, p1, bulge, r = 0.006, n = null) {
+    // 区切りの数は、弧の長さの目安から（短い輪は 3、長くたるんだものは 6 まで）
+    n ??= Math.max(3, Math.min(6, Math.round((p0.distanceTo(p1) + 2 * bulge.length()) / 0.16)));
+    tube(b, sagPoints(p0, p1, bulge, n), r, r >= 0.007 ? 4 : 3);
+  }
+  /** 手すり: 壁から浮かせた棒と、両端の脚（a0・a1 = 壁の上の脚の根元、b0・b1 = 棒の両端）を、1 本の管で */
+  function handrail(a0, b0, b1, a1, r = 0.014) {
+    tube(B.rail, [a0, b0, b1, a1], r, 5);
   }
   /**
    * 雑然さ（写真 iss042e136109・iss042e136094 の、ラックの前の様子）: ラックの面ごとに、決まった乱数で、
@@ -593,14 +729,14 @@ export function createStationInterior() {
   {
     const s0 = L.unity[0] + END, s1 = L.unity[1] - END;
     bulkhead(FX, s0, 'closed', 1);
-    aisle(FX, s0, ux - 0.8, { faces: { deck: 'fabric', plus: 'fabric', overhead: 'fabric', minus: 'fabric' } });
-    const c = portBay(FX, ux - 0.8, ux + 0.8, { minus: 'open', plus: 'closed', overhead: 'closed', deck: 'closed' });
+    aisle(FX, s0, ux - 0.8, { faces: { deck: 'fabric', plus: 'fabric', overhead: 'fabric', minus: 'fabric' }, bare: ['minus'] });
+    const c = portBay(FX, ux - 0.8, ux + 0.8, { minus: 'open', plus: 'closed', overhead: 'closed', deck: 'closed' }, { minus: -1 });
     aisle(FX, ux + 0.8, ux + 0.8 + BAY, { racks: { deck: [5], plus: [0], overhead: [2], minus: [4] } });
     aisle(FX, ux + 0.8 + BAY, s1, {});
     bulkhead(FX, s1, 'open', -1);
     // 左舷の口 → トランクウィリティ
     tunnel(c.minus.o, V(ux, Y0, L.node3[1] - END), c.minus.ex, c.minus.ey);
-    for (const s of [s0 + 0.45, s0 + 0.9]) bag(FX, s, 6, [0.5, 0.45, 0.28], -0.25);
+    for (const s of [s0 + 0.45, s0 + 0.9]) bag(FX, s, 0, [0.5, 0.45, 0.28], -0.25);       // 左舷の面は、開いた扉が畳んである
     bag(FX, s0 + 0.6, 4, [0.6, 0.5, 0.25]);
     // 食卓（ギャレーのテーブル）: 右舷の面から、通路へ張り出した板
     box(B.standoff, FX.at(s0 + 0.75, HW - 0.42, -0.1), 0.8, 0.03, 0.62);
@@ -646,8 +782,8 @@ export function createStationInterior() {
     // 個室（クルークォーター）: 4 面に 1 つずつ。戸のある白い箱
     aisle(FX, r0 + BAY, r0 + 2 * BAY, { racks: { deck: [-1], plus: [-1], overhead: [-1], minus: [-1] } });
     for (const f of [0, 2, 4, 6]) crewQuarter(FX, r0 + 1.5 * BAY, f);
-    aisle(FX, r0 + 2 * BAY, hx - 0.8, {});
-    const c = portBay(FX, hx - 0.8, hx + 0.8, { minus: 'open', plus: 'open', overhead: 'closed', deck: 'closed' });
+    aisle(FX, r0 + 2 * BAY, hx - 0.8, { bare: ['minus', 'plus'] });
+    const c = portBay(FX, hx - 0.8, hx + 0.8, { minus: 'open', plus: 'open', overhead: 'closed', deck: 'closed' }, { minus: -1, plus: -1 });
     aisle(FX, hx + 0.8, s1, {});
     bulkhead(FX, s1, 'closed', -1);
     tunnel(c.minus.o, V(hx, Y0, L.kibo[1] - END), c.minus.ex, c.minus.ey);
@@ -713,7 +849,9 @@ export function createStationInterior() {
   }
   /**
    * 自転車こぎの運動器具（CEVIS）。デスティニーの床に据える。写真（iss030e032829・iss039e014696）の形に寄せた:
-   * 白い布で覆った箱（こぐ時の負荷を作る本体）の両わきにペダル、手前に灰色の柱と握り。座る所は無い（体を帯で留めて、こぐ）
+   * 白い布で覆った箱（こぐ時の負荷を作る本体）の両わきにペダル、手前に灰色の柱と握り。座る所は無い（体を帯で留めて、こぐ）。
+   * 柱は、写真では左舷のラックのそばに立つ角柱 1 本で、中ほどから黒い握りが 2 本、こぐ人の側へ斜めに突き出す
+   * （前の版は、柱 2 本を横木でつないでいて、通路に立つ「門」に見えた）。柱の下の方に、白い当て物の筒。
    */
   function cevis(F, s) {
     const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(F.u, F.w, F.v));
@@ -729,14 +867,21 @@ export function createStationInterior() {
       B.metal.add(...strut(hub, end, 0.012, 6));
       box(B.black, end.clone().addScaledVector(F.v, side * 0.05), 0.1, 0.025, 0.08, q);
     }
-    // 手前の柱と握り、小さな表示器
-    for (const a of [-0.36, 0.06]) B.gray.add(...strut(P(-0.42, a, 0.02), P(-0.42, a, 0.6), 0.02, 8));
-    B.gray.add(...strut(P(-0.42, -0.36, 0.6), P(-0.42, 0.06, 0.6), 0.018, 8));
-    for (const a of [-0.36, 0.06]) B.black.add(...strut(P(-0.42, a, 0.55), P(-0.32, a, 0.55), 0.018, 8));
-    box(B.black, P(-0.42, -0.15, 0.66), 0.05, 0.1, 0.17, q);
-    screenQuad(P(-0.392, -0.15, 0.66), F.v, F.w, 0.14, 0.07, 0);
+    // 手前の柱（左舷の壁寄りに 1 本の角柱。床の取り付け台から立ち上がる）、握り、当て物、小さな表示器
+    const pa = -0.6, ph = 0.95;
+    box(B.gray, P(-0.42, pa, 0.02 + ph / 2), 0.05, ph, 0.05, q);
+    box(B.gray, P(-0.42, pa, 0.03), 0.16, 0.04, 0.14, q);                 // 柱の根元の金具
+    for (const h of [0.5, 0.58]) {
+      // 握り: 柱の留め金から、こぐ人の側（右舷・後ろ寄り）へ斜め上に突き出す黒い棒
+      box(B.metal, P(-0.42, pa + 0.035, h), 0.06, 0.04, 0.04, q);
+      tube(B.black, [P(-0.42, pa + 0.05, h), P(-0.37, pa + 0.2, h + 0.08), P(-0.34, pa + 0.25, h + 0.16)], 0.016, 8);
+    }
+    B.bag.add(new THREE.CylinderGeometry(0.035, 0.035, 0.22, 12), new THREE.Matrix4().compose(P(-0.42, pa + 0.065, 0.3), new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), F.w), V(1, 1, 1)));
+    for (const h of [0.21, 0.39]) box(B.gray, P(-0.42, pa + 0.065, h), 0.075, 0.015, 0.075, q);   // 当て物を留める帯
+    box(B.black, P(-0.42, pa, ph + 0.06), 0.05, 0.1, 0.17, q);
+    screenQuad(P(-0.392, pa, ph + 0.06), F.v, F.w, 0.14, 0.07, 0);
     cable(B.dark, P(0.3, -0.05, 0.1), P(0.5, 0.3, 0.005), F.w.clone().multiplyScalar(0.08), 0.007);
-    cable(B.cable, P(-0.42, 0.08, 0.6), P(-0.2, 0.45, 0.005), F.u.clone().multiplyScalar(0.12), 0.005);
+    cable(B.cable, P(-0.42, pa + 0.03, ph), P(-0.2, 0.45, 0.005), F.u.clone().multiplyScalar(0.12), 0.005);
   }
 
   // ---- トランクウィリティ（第 3 結合部。ユニティの左舷。軸は −Z）----
@@ -749,9 +894,9 @@ export function createStationInterior() {
     aisle(FN, s0 + 0.25, s0 + 0.25 + 2 * BAY, { racks: { deck: [1, 4], plus: [1, -1], overhead: [4, 2], minus: [1, -1] } });
     toilet(FN, s0 + 0.25 + 1.5 * BAY);
     treadmill(FN, s0 + 0.25 + 1.5 * BAY);
-    aisle(FN, s0 + 0.25 + 2 * BAY, nz - 0.8, {});
+    aisle(FN, s0 + 0.25 + 2 * BAY, nz - 0.8, { bare: ['deck'] });
     exerciser(FN, (s0 + 0.25 + 2 * BAY + nz - 0.8) / 2);
-    const c = portBay(FN, nz - 0.8, nz + 0.8, { deck: 'open', plus: 'closed', minus: 'closed', overhead: 'wall' });
+    const c = portBay(FN, nz - 0.8, nz + 0.8, { deck: 'open', plus: 'closed', minus: 'closed', overhead: 'wall' }, { deck: -1 });
     aisle(FN, nz + 0.8, s1, {});
     bulkhead(FN, s1, 'closed', -1);
     // 床の口 → キューポラ（外板まで。その先は、近景のシーンのキューポラの中）
