@@ -79,7 +79,47 @@ const BODY_FRAG = /* glsl */`
   #endif
   #ifdef EARTH
     uniform sampler2D uNight; uniform float uHasNight;
-    uniform sampler2D uClouds; uniform float uHasClouds; uniform float uCloudShift;
+    uniform sampler2D uClouds; uniform float uHasClouds; uniform float uCloudShift; uniform float uCloudDetail;
+    // 雲の細部（低い軌道から見下ろす時だけ）。雲の画像は 1 画素が 約 20 km で、高度 400 km から見ると輪郭の無い
+    // 白いにじみになる。そこで、画像の濃さを、細かい模様（数 km〜数十 km の値ノイズの重ね合わせ）で削って、
+    // 雲の縁とすき間を作る。どこに雲があるかは画像のまま。細かい形は見せかけで、実際の雲の形ではない
+    float hash31(vec3 p) {
+      p = fract(p * 0.1031);
+      p += dot(p, p.yzx + 33.33);
+      return fract((p.x + p.y) * p.z);
+    }
+    float vnoise(vec3 p) {
+      vec3 i = floor(p), f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(
+        mix(mix(hash31(i), hash31(i + vec3(1.0, 0.0, 0.0)), f.x), mix(hash31(i + vec3(0.0, 1.0, 0.0)), hash31(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+        mix(mix(hash31(i + vec3(0.0, 0.0, 1.0)), hash31(i + vec3(1.0, 0.0, 1.0)), f.x), mix(hash31(i + vec3(0.0, 1.0, 1.0)), hash31(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
+        f.z);
+    }
+    // footprint: 1 画素が、いちばん粗い模様の何個ぶんに当たるか。画素より細かくなった段は、平均の値（0.5）に置き換える
+    // （そのままだと、遠い所・地平線の近くで、模様がちらつく）
+    // 戻り値: x = 5 段の重ね合わせ（0〜1、平均 0.5）、y = 粗い 3 段だけ、z = 消さずに残った段の割合（0〜1）
+    // 細かい段ほど弱くする割合は 0.58（半分ずつより細部が残り、雲の縁がちぎれて見える）
+    vec3 cloudNoise(vec3 p, float footprint) {
+      float a = 1.0, total = 0.0, s = 0.0, s3 = 0.0, kept = 0.0;
+      for (int k = 0; k < 5; k++) {
+        float keep = 1.0 - smoothstep(0.3, 0.8, footprint);
+        s += a * mix(0.5, vnoise(p), keep);
+        kept += a * keep; total += a;
+        if (k == 2) s3 = s / total;
+        p = p * 2.07 + 13.7; footprint *= 2.07; a *= 0.58;
+      }
+      return vec3(s / total, s3, kept / total);
+    }
+    float cloudNoise3(vec3 p, float footprint) {
+      float a = 1.0, total = 0.0, s = 0.0;
+      for (int k = 0; k < 3; k++) {
+        s += a * mix(0.5, vnoise(p), 1.0 - smoothstep(0.3, 0.8, footprint));
+        total += a;
+        p = p * 2.07 + 13.7; footprint *= 2.07; a *= 0.58;
+      }
+      return s / total;
+    }
   #endif
   #ifdef MOON
     uniform float uBump;
@@ -141,13 +181,28 @@ const BODY_FRAG = /* glsl */`
       vec3 east = normalize(cross(vec3(0.0, 1.0, 0.0), N) + vec3(1e-6, 0.0, 0.0));
       vec3 north = cross(N, east);
       vec2 toSun = vec2(dot(L, east), dot(L, north));
+      vec3 q = normalize(vP) * 200.0;                 // いちばん粗い模様の 1 つが 約 32 km（いちばん細かい段は 約 1.7 km）
+      float footprint = length(fwidth(q));            // 画面の上の微分は、分岐の外で取る
+      float cloudShade = 1.0;
+      if (uCloudDetail > 0.0 && cloud > 0.004) {
+        vec3 n = cloudNoise(q, footprint);
+        float w = uCloudDetail * n.z;                 // 模様が画素より細かい所（遠く・地平線の近く）では、元の画像のまま
+        // 画像の濃さを「その場所が雲に覆われる割合」と読む: 模様の値が濃さより小さい所だけに雲を置く
+        // （淡い所はちぎれた小さな雲に、濃い所はすき間のある厚い雲になり、ならした量は元の画像とほぼ同じ）
+        float nn = clamp((n.x - 0.5) * 2.6 + 0.5, 0.0, 1.0);
+        float c2 = smoothstep(-0.12, 0.28, cloud * 1.2 - nn) * mix(0.8, 1.0, cloud);
+        // 雲の上の明暗: 太陽の側へ少しずらした所の模様と比べて、盛り上がりの太陽の側を明るく、反対の側を暗くする
+        float nb = cloudNoise3(q + (east * toSun.x + north * toSun.y) * 0.5, footprint);
+        cloudShade = mix(1.0, clamp(1.0 + (n.y - nb) * 3.5, 0.62, 1.12), w);
+        cloud = mix(cloud, c2, w);
+      }
       float shadow = texture2D(uClouds, cuv + toSun * vec2(0.0016, 0.0032)).r * uHasClouds;
       // 海: 青が勝っていて暗い所。太陽の照り返し（鏡面反射）は海にだけ出る
       float ocean = smoothstep(0.0, 0.07, albedo.b - max(albedo.r, albedo.g)) * (1.0 - cloud);
       vec3 H = normalize(L + V);
       float spec = pow(max(dot(N, H), 0.0), 220.0) * 1.3 + pow(max(dot(N, H), 0.0), 28.0) * 0.07;
       vec3 surface = albedo * (1.0 - 0.45 * shadow * (1.0 - cloud));
-      surface = mix(surface, vec3(0.96), cloud * 0.92);
+      surface = mix(surface, vec3(0.96) * cloudShade, cloud * 0.92);
       col = surface * diff * vis + vec3(1.0, 0.95, 0.85) * spec * ocean * step(0.0, ndl) * vis;
       // 大気: 昼の側の縁ほど青く霞む。昼夜の境は橙色（朝焼け・夕焼けの帯）
       float rim = pow(1.0 - ndv, 2.6);
@@ -185,8 +240,10 @@ const ATMO_FRAG = /* glsl */`
     float tca = -dot(C, dir);
     if (tca <= 0.0) discard;                       // 天体が視線の後ろ
     float d = sqrt(max(dot(C, C) - tca * tca, 0.0));
-    float h = d - 1.0;                              // 視線が地表からどれだけ離れて通るか
-    if (h < 0.0) discard;                           // 本体の手前（本体の側で縁の霞を描く）
+    // 視線が地表からどれだけ離れて通るか。0 より下（視線が本体に当たる）は 0 として描く: そこは本体の絵が手前に
+    // あって隠すが、本体は多角形なので、縁では計算上の球よりわずかに内側になる。捨てると、その隙間に背景の黒が
+    // のぞいて、縁に沿った破線に見える（低い軌道から地平線を見ると目立つ）
+    float h = max(d - 1.0, 0.0);
     float glow = exp(-h / (uHeight * 0.28)) * (1.0 - smoothstep(uHeight * 0.6, uHeight, h));
     vec3 Q = normalize(C + dir * tca);              // 視線が最も近づく点（縁）
     float sun = dot(Q, normalize(uSunDir * s));
@@ -421,7 +478,7 @@ export class Bodies {
             uAtmoColor: { value: new THREE.Vector3(...(a ? a.color : [0, 0, 0])) }, uAtmo: { value: a ? a.strength : 0 },
             uRingMap: { value: BLACK }, uHasRing: { value: 0 },
             uRingInner: { value: b.rings ? b.rings.inner : 1 }, uRingOuter: { value: b.rings ? b.rings.outer : 2 },
-            uNight: { value: BLACK }, uHasNight: { value: 0 }, uClouds: { value: BLACK }, uHasClouds: { value: 0 }, uCloudShift: { value: 0 },
+            uNight: { value: BLACK }, uHasNight: { value: 0 }, uClouds: { value: BLACK }, uHasClouds: { value: 0 }, uCloudShift: { value: 0 }, uCloudDetail: { value: 0 },
             uBump: { value: 2.2 },
           },
         });
@@ -483,9 +540,16 @@ export class Bodies {
       }
 
       // 画像を読み込む（読めるまでは基本色）
-      if (b.texture) this._load(b.texture).then(tex => { if (tex && !(this.hiRes && b.textureHi)) this._setMap(i, tex); });
-      if (b.night) this._load(b.night).then(tex => { if (tex && !this.hiRes) { material.uniforms.uNight.value = tex; material.uniforms.uHasNight.value = 1; } });
-      if (b.clouds) this._load(b.clouds).then(tex => { if (tex) { material.uniforms.uClouds.value = tex; material.uniforms.uHasClouds.value = 1; } });
+      // （8K を先に頼まれていたら、後から読み終えた 2K で上書きしない）
+      const wantsHi = () => this.hiRes || (i === EARTH && !!this.earthDetail);
+      if (b.texture) this._load(b.texture).then(tex => { if (tex && !(wantsHi() && b.textureHi)) this._setMap(i, tex); });
+      if (b.night) this._load(b.night).then(tex => { if (tex && !wantsHi()) { material.uniforms.uNight.value = tex; material.uniforms.uHasNight.value = 1; } });
+      if (b.clouds) this._load(b.clouds).then(tex => {
+        if (!tex) return;
+        material.uniforms.uClouds.value = tex;
+        this._cloudsLoaded = true;
+        material.uniforms.uHasClouds.value = this.cloudsOn === false ? 0 : 1;
+      });
       if (b.rings) this._load(b.rings.texture).then(tex => {
         if (!tex) return;
         tex.wrapS = THREE.ClampToEdgeWrapping;
@@ -531,15 +595,34 @@ export class Bodies {
     }
   }
 
+  /** 地球の雲を描く・描かない（雲の画像は、ある日の雲の様子で、表示している日時の天気ではない） */
+  setClouds(on) {
+    this.cloudsOn = !!on;
+    if (this._cloudsLoaded) this._materials[EARTH].uniforms.uHasClouds.value = on ? 1 : 0;
+  }
+
   /** 高画質: 地球（昼・夜）と月を 8K に差し替える。読み終えたら解決する（読めなければ false） */
-  async setHiRes(on) {
+  setHiRes(on) {
     this.hiRes = on;
-    const pick = (b, key) => (on && b[key + 'Hi']) || b[key];
+    return this._applyResolution();
+  }
+  /**
+   * 地球だけを 8K にする（「高画質」の設定とは別に。低い軌道から地球を見下ろす ISS の表示が、出している間だけ入れる。
+   * 2K の画像は 1 画素が 約 20 km で、高度 400 km からは海岸線がにじむ）。読み終えたら解決する
+   */
+  setEarthDetail(on) {
+    this.earthDetail = on;
+    return this._applyResolution();
+  }
+  async _applyResolution() {
+    const hi = this.hiRes, earthHi = hi || !!this.earthDetail;
+    const ticket = this._resTicket = (this._resTicket ?? 0) + 1;
     const earth = BODIES[EARTH], moon = BODIES[MOON];
+    const pick = key => (earthHi && earth[key + 'Hi']) || earth[key];
     const [day, night, moonTex] = await Promise.all([
-      this._load(pick(earth, 'texture')), this._load(pick(earth, 'night')), this._load(on ? 'textures/8k_moon.jpg' : moon.texture),
+      this._load(pick('texture')), this._load(pick('night')), this._load(hi ? 'textures/8k_moon.jpg' : moon.texture),
     ]);
-    if (this.hiRes !== on) return true;   // 読んでいる間に切り替えられた
+    if (ticket !== this._resTicket) return true;   // 読んでいる間に切り替えられた
     if (day) this._setMap(EARTH, day);
     if (night) { const u = this._materials[EARTH].uniforms; u.uNight.value = night; u.uHasNight.value = 1; }
     if (moonTex) this._setMap(MOON, moonTex);
@@ -632,7 +715,13 @@ export class Bodies {
           u.uOcc.value.w = 0;
         }
       }
-      if (i === EARTH) u.uCloudShift.value = (sys.t / DAY * 0.02) % 1;
+      if (i === EARTH) {
+        u.uCloudShift.value = (sys.t / DAY * 0.02) % 1;
+        // 雲の細部は、低い所から見る時だけ（地心から 1.15 半径より近くで全部、1.6 半径より遠くでは無し）
+        const d = u.uCamPos.value.length();
+        const k = Math.max(0, Math.min(1, (1.6 - d) / 0.45));
+        u.uCloudDetail.value = k * k * (3 - 2 * k);
+      }
       if (this._atmos[i]) this._atmos[i].shell.visible = !(i === EARTH && opts.hideEarthAtmosphere);
     }
     this._corona.material.uniforms.uTime.value = opts.time;

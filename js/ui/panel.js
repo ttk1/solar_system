@@ -23,7 +23,7 @@ const TOGGLES = [
   ['hiRes', 'optHiRes', 'hires', false], ['stars', 'optStars', 'stars', true], ['milkyway', 'optMilkyWay', 'mw', true],
   ['constLines', 'optConst', 'const', false], ['asterisms', 'optAster', 'aster', false],
   ['comets', 'optComets', 'comets', true], ['galaxy', 'optGalaxy', 'galaxy', false],
-  ['sky', 'optSky', 'air', true],
+  ['sky', 'optSky', 'air', true], ['clouds', 'optClouds', 'clouds', true],
 ];
 // 観測地点の候補: [名前, 緯度, 経度, その土地の標準時（IANA のタイムゾーン名。現地時刻の表示に使う）]
 const CITIES = [
@@ -38,6 +38,11 @@ const CITIES = [
 ];
 /** いまの観測地点が、候補のどれか（番号。どれでもなければ −1） */
 const cityIndex = () => CITIES.findIndex(c => Math.abs(c[1] - S.lat) < 0.06 && Math.abs(c[2] - S.lon) < 0.06);
+/** いまの観測地点の呼び名（候補の都市ならその名前、そうでなければ「指定の地点」） */
+export function placeName() {
+  const k = cityIndex();
+  return k >= 0 ? CITIES[k][0] : '指定の地点';
+}
 
 const _tzFormat = new Map();
 /**
@@ -81,7 +86,7 @@ function setCollapsed(c) {
   $('panelToggle').innerHTML = c ? ICON.panelClosed : ICON.panelOpen;
   $('panelToggle').setAttribute('aria-expanded', String(!c));
   // 狭い画面でシートを開いた時は、上のカード（天体の情報・ミッションの計器）を見出しだけに畳む（重なるため）
-  if (!c && narrow.matches) for (const id of ['info', 'mission']) $(id).classList.add('compact');
+  if (!c && narrow.matches) for (const id of ['info', 'mission', 'iss']) $(id).classList.add('compact');
 }
 const isCollapsed = () => $('panel').classList.contains('collapsed');
 /** 狭い画面では、選んだ後に絵が見えるよう、シートを畳む */
@@ -276,6 +281,11 @@ function buildShareUrl() {
   if (S.surface) {
     qp.set('surface', '1');
     qp.set('yaw', (S.yaw / DEG).toFixed(1)); qp.set('pitch', (S.pitch / DEG).toFixed(1)); qp.set('fov', S.fov.toFixed(1));
+  } else if (S.mission?.share) {
+    // ISS の表示: 視点を載せる（読むのは js/mission/issView.js）。秒まで載せる（1 分で 460 km 進む）
+    qp.set('t', new Date(simToUnixMs(sys.t)).toISOString().slice(0, 19) + 'Z');
+    qp.delete('real');
+    S.mission.share(qp);
   } else if (S.focus) {
     qp.set(S.focus.type === 'body' ? 'focus' : 'comet', String(S.focus.i));
   }
@@ -322,6 +332,8 @@ function applyUrl() {
   if (fov != null) S.fov = Math.max(1.5, Math.min(110, fov));
 
   return () => {
+    // ISS の表示から始めるリンク（iss=1）は、js/mission/issView.js が日時も視点も合わせる
+    if (qp.get('iss') === '1') return;
     const after = () => {
       if (qp.get('surface') === '1') {
         app.setSurface(true);
@@ -576,7 +588,7 @@ export function initPanel() {
   $('uiShow').addEventListener('click', () => setUiHidden(false));
 
   // 狭い画面では、情報カード・計器の見出しを押すと、数値の並びを畳める
-  for (const id of ['info', 'mission']) {
+  for (const id of ['info', 'mission', 'iss']) {
     document.getElementById(id).querySelector('header > div').addEventListener('click', () => {
       if (narrow.matches) document.getElementById(id).classList.toggle('compact');
     });

@@ -190,9 +190,11 @@ select { display: block; width: 100%; margin-top: 4px; }
 .list > button.active { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
 .list > button .meta { color: var(--text-2); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .list > button .sub2 { flex: 0 0 100%; color: var(--text-2); font-size: 11.5px; text-wrap: pretty; }
-#missionStart { margin-top: 12px; }
-#missionSteps { margin-top: 12px; }
+#missionStart, #issStart { margin-top: 12px; }
+#missionSteps, #issSteps { margin-top: 12px; }
 #missionSteps:empty { display: none; }
+#issData { margin-top: 10px; }
+#issData:empty { display: none; }
 
 .ev-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; }
 .ev-row + .ev-row { border-top: 1px solid var(--line); }
@@ -239,11 +241,11 @@ select { display: block; width: 100%; margin-top: 4px; }
 dl { margin: 10px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; }
 dt { color: var(--text-2); white-space: nowrap; }
 dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-#mission { width: 296px; }
-#mission .seg.wide { margin-top: 12px; }
+#mission, #iss { width: 296px; }
+#mission .seg.wide, #iss .seg.wide { margin-top: 12px; }
 .look-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
-#missionNote { margin-top: 10px; }
-#missionNote:empty { display: none; }
+#missionNote, #issNote { margin-top: 10px; text-wrap: pretty; }
+#missionNote:empty, #issNote:empty { display: none; }
 
 /* ---- 下の再生バー ---- */
 #transport {
@@ -354,7 +356,7 @@ body.ui-hidden #panel, body.ui-hidden .card, body.ui-hidden #transport, body.ui-
   .card header > div { cursor: pointer; flex: 1; }
   .card.compact > :not(header) { display: none; }
   #uiHide { display: none; }
-  #mission { width: auto; }
+  #mission, #iss { width: auto; }
   #transport { left: 8px; right: 8px; transform: none; bottom: calc(8px + var(--safe-b)); gap: 4px; padding: 6px 8px; max-width: none; }
   #galaxyBar { left: 8px; right: 8px; transform: none; bottom: calc(8px + var(--safe-b)); gap: 6px; padding: 6px 8px; max-width: none; }
   #galaxyRuler { min-width: 0; flex: 1 1 auto; }

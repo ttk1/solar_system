@@ -76,6 +76,19 @@ const SCENES = [
     check: s => (s.mission && s.focus?.type === 'body' && s.focus.i === 4 ? null : `ミッション ${s.mission}・注目 ${JSON.stringify(s.focus)}`) },
   { name: 'mission-earthset', what: 'アルテミス II: 地球の入り（月の縁に沈む地球。時刻は軌道から計算）', query: '?mission=earthset&mdt=150&mpause=1', wait: 9000,
     check: s => (s.mission ? null : 'ミッションが始まっていない') },
+  // ISS（軌道のデータとモデルは、始めた時に読む）。日時は、軌道のデータのうち実績の部分
+  { name: 'iss-chase', what: 'ISS: 外から（昼の側。機体・太陽電池パドルの向き・影、地球の縁）', query: '?iss=1&t=2026-06-21T03:44:00Z', wait: 12000,
+    check: s => (s.iss?.camera === 'chase' && /日なた/.test(s.iss.telemetry) && /実績/.test(s.iss.telemetry) && !s.running
+      ? null : `ISS の表示 ${JSON.stringify(s.iss)}・再生 ${s.running}`) },
+  { name: 'iss-cupola', what: 'ISS: キューポラから見下ろす（窓枠・地表・雲の細部）', query: '?iss=1&t=2026-06-21T03:47:00Z&icam=cupola&iel=0.6', wait: 12000,
+    check: s => (s.iss?.camera === 'cupola' && s.view.kind === 'mission' ? null : `ISS の表示 ${JSON.stringify(s.iss)}・視点 ${JSON.stringify(s.view)}`) },
+  { name: 'iss-sunrise', what: 'ISS:「次の日の出」→ 地球の影から出る 40 秒前へ移り、キューポラで太陽の出る向きを見る', query: '?iss=1&t=2026-06-21T03:00:00Z&igo=rise&ipause=1', wait: 12000,
+    check: s => (s.iss?.camera === 'cupola' && /地球の影 ・ 日の出まで 0:[0-4]\d/.test(s.iss.telemetry) && s.time > '2026-06-21T03:05'
+      ? null : `ISS の表示 ${JSON.stringify(s.iss)}・日時 ${s.time}`) },
+  { name: 'iss-pass', what: 'ISS:「東京の上空」→ 東京の近くを通る時を探して、その 70 秒前へ移る', query: '?iss=1&t=2026-06-21T03:00:00Z&igo=pass&ipause=1', wait: 14000,
+    check: s => (s.iss?.camera === 'cupola' && s.time > '2026-06-21T03:30' && s.time < '2026-07-05' ? null : `ISS の表示 ${JSON.stringify(s.iss)}・日時 ${s.time}`) },
+  { name: 'iss-orbit', what: 'ISS: 軌道（地球を見渡す。前後 半周ずつの道筋と、機体の印）', query: '?iss=1&t=2026-06-21T03:00:00Z&icam=orbit', wait: 12000,
+    check: s => (s.iss?.camera === 'orbit' && s.focus?.type === 'body' && s.focus.i === 3 ? null : `ISS の表示 ${JSON.stringify(s.iss)}・注目 ${JSON.stringify(s.focus)}`) },
   { name: 'galaxy-helio', what: '銀河スケール: 太陽圏とボイジャー（縮尺の物差しつき）', query: '?gx=scale&gstage=helio', wait: 3000,
     check: s => (s.galaxy?.mode === 'scale' && s.galaxy.stage === 'helio' ? null : `銀河の表示 ${JSON.stringify(s.galaxy)}`) },
   { name: 'galaxy-journey', what: '銀河スケール: 「天の川銀河」を押す → 惑星の軌道から銀河全体まで引く', query: '?gx=scale', wait: 25000,

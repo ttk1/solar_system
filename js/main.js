@@ -2,6 +2,7 @@
 import * as app from './app.js';
 import { initPanel } from './ui/panel.js';
 import { initMission } from './mission/view.js';
+import { initIss } from './mission/issView.js';
 import { initGalaxyPanel } from './ui/galaxyPanel.js';
 import { initGizmo } from './ui/gizmo.js';
 import { BODIES, COMETS } from './sim/bodies.js';
@@ -11,12 +12,13 @@ const afterStart = initPanel();
 app.start();
 afterStart();
 const mission = initMission();
+const iss = initIss();
 const galaxy = initGalaxyPanel();
 initGizmo();
 
 // 確認用（tools/e2e.mjs と、ブラウザのコンソールから使う）
 window.__app = {
-  app, mission,
+  app, mission, iss,
   /** いまの状態の要約 */
   state: () => ({
     bodies: BODIES.length, comets: COMETS.length,
@@ -25,6 +27,7 @@ window.__app = {
     jumping: !!app.S.jump, searching: !!app.S.search,
     look: { yaw: Math.round(app.S.yaw * 180 / Math.PI), pitch: Math.round(app.S.pitch * 180 / Math.PI), fov: app.S.fov, cameraFov: app.engine.camera.fov },
     mission: mission.active,
+    iss: iss.active ? { camera: iss.camera, telemetry: document.getElementById('issTelemetry').textContent } : null,
     milkyway: app.milkyway.mesh.visible,
     approach: app.approachState(),
     view: (a => ({ el: Math.round(a.el * 180 / Math.PI), kind: a.kind }))(app.viewAngles()),

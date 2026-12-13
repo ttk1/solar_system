@@ -202,6 +202,39 @@ git commit -q --allow-empty -m "review: 定期レビュー（指摘なし）"
 out=$(REMIND_NOW=$((now + 80 * 86400)) bash .claude/hooks/doc_reminder.sh remind </dev/null)
 printf '%s' "$out" | grep -q 'repo-review' && echo "NG   review: のコミットの後なのに知らせた" || echo "OK   review: のコミットで時計が戻る"
 
+echo "== doc_reminder (ISS の軌道データの古さ)"
+# データを作った日（ファイルの中の revisedJd。ユリウス日）から数える。$1 = 何日前に作ったデータにするか（空なら値を壊す）
+iss_data() {
+  mkdir -p js/mission
+  if [ -n "$1" ]; then
+    awk -v now="$now" -v d="$1" 'BEGIN { printf "export const ISS_ANCHORS = {\n  jd0: 2455774.5, stepDays: 1, revisedJd: %.1f, count: 0,\n  data: [],\n};\n", now / 86400 + 2440587.5 - d }' > js/mission/issData.js
+  else
+    printf 'export const ISS_ANCHORS = {\n  jd0: 2455774.5, stepDays: 1, revisedJd: abc, count: 0,\n};\n' > js/mission/issData.js
+  fi
+}
+out=$(bash .claude/hooks/doc_reminder.sh remind </dev/null 2>&1)
+printf '%s' "$out" | grep -q -E 'update-iss-data|awk:|No such file' && echo "NG   ISS のデータが無いのに知らせた（か、エラーを出した）" || echo "OK   ISS のデータが無ければ黙る"
+iss_data 10
+out=$(bash .claude/hooks/doc_reminder.sh remind </dev/null 2>&1)
+printf '%s' "$out" | grep -q 'update-iss-data' && echo "NG   作って 10 日のデータで知らせた" || echo "OK   作って 10 日のデータでは知らせない"
+iss_data 15
+out=$(bash .claude/hooks/doc_reminder.sh remind </dev/null 2>&1)
+printf '%s' "$out" | grep -q 'update-iss-data' && echo "OK   作って 15 日のデータで、取り直しを知らせる" || echo "NG   作って 15 日のデータで知らせない"
+iss_data 10
+out=$(REMIND_NOW=$((now + 5 * 86400)) bash .claude/hooks/doc_reminder.sh remind </dev/null 2>&1)
+printf '%s' "$out" | grep -q 'update-iss-data' && echo "OK   日がたてば知らせる（作って 10 日 + 5 日後）" || echo "NG   日がたっても知らせない"
+iss_data ''
+out=$(bash .claude/hooks/doc_reminder.sh remind </dev/null 2>&1)
+printf '%s' "$out" | grep -q -E 'update-iss-data|awk:|syntax error|integer expression' && echo "NG   作った日を読めないデータで知らせた（か、エラーを出した）" || echo "OK   作った日を読めなければ黙る"
+rm -f js/mission/issData.js
+if [ -f "$REPO/js/mission/issData.js" ]; then
+  # 本物のデータから、作った日を読めること（生成の道具 tools/make_iss.mjs が書く形と、hook の読み方が合っている）
+  cp "$REPO/js/mission/issData.js" js/mission/issData.js
+  out=$(REMIND_NOW=$((now + 3650 * 86400)) bash .claude/hooks/doc_reminder.sh remind </dev/null 2>&1)
+  printf '%s' "$out" | grep -q 'update-iss-data' && echo "OK   本物のデータから、作った日を読める" || echo "NG   本物のデータから、作った日を読めない（生成の道具の書く形が変わった?）"
+  rm -f js/mission/issData.js
+fi
+
 echo "== doc_reminder (署名の無いコミット)"
 out=$(bash .claude/hooks/doc_reminder.sh remind </dev/null)
 printf '%s' "$out" | grep -q '署名がありません' && echo "NG   署名しない設定なのに知らせた" || echo "OK   署名しない設定なら知らせない"
@@ -213,7 +246,7 @@ git config commit.gpgsign false
 
 # scripts/*.sh がコンテナを起動する形（オプションが抜けたら NG。隔離を弱める変更に気付くため）
 echo "== scripts のコンテナの起動の形"
-for f in test e2e serve; do
+for f in test e2e serve update-iss; do
   # 行の継続をつないで、コンテナを起動する行を取り出す
   line=$(sed -e ':a' -e '/\\$/{N;s/\\\n/ /;ba}' "$REPO/scripts/$f.sh" | grep -E '(^|[[:space:]])docker run ')
   [ -n "$line" ] || { echo "NG   scripts/$f.sh にコンテナの起動が見つからない"; continue; }

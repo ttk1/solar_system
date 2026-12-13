@@ -3,6 +3,7 @@
 #
 #   doc_reminder.sh start : SessionStart で、開始時の HEAD と、その時点の変更を記録する。
 #                           コミット前の検査フックが無効なら警告し、定期の見直しの時期なら知らせ、
+#                           ISS の軌道データが古くなっていれば知らせ、
 #                           署名の無い、まだ push していないコミットがあれば知らせ、
 #                           このリポジトリの停止済みのコンテナが残っていれば知らせる
 #                           （出力は Claude の文脈に入る。止めはしない）
@@ -19,6 +20,11 @@ set -u
 # 定期の見直しの間隔（日）。変えたら CLAUDE.md の「改善の進め方」も直す
 DEPS_DAYS=30
 REVIEW_DAYS=90
+# ISS の軌道データ（js/mission/issData.js）を取り直す間隔（日）。データを作った日（ファイルの中の revisedJd）から数える。
+# 取得元（HORIZONS）が持つのは、作った日の 約 4 週間先までの予報で、それを過ぎると「いまの ISS」がデータの外になる。
+# 予報は数日を超えると精度が落ちる。変えたら update-iss-data スキルと CLAUDE.md も直す
+ISS_DATA_DAYS=14
+ISS_DATA=js/mission/issData.js
 # scripts/*.sh がコンテナに付けるラベル（docker run --label solar_system=1）。変えたら scripts/ と test-hooks.sh も直す
 CONTAINER_LABEL=solar_system
 
@@ -97,6 +103,18 @@ remind() {
   [ -n "$last" ] || last=$(added_time .claude/skills/repo-review/SKILL.md)
   if [ -n "$last" ] && [ $(((now - last) / 86400)) -ge "$REVIEW_DAYS" ]; then
     echo "お知らせ: 最後の定期レビューから ${REVIEW_DAYS} 日以上たっています。repo-review スキルで、サプライチェーン・個人情報・文書と実体のずれ・クレジットとライセンスを見直してください。"
+  fi
+
+  # ISS の軌道データの古さ。コミットの日ではなく、データそのものが持つ「作った日」（ユリウス日）から数える
+  # （ファイルが無い・値を読めない時は黙る）
+  local jd days
+  jd=$(head -n 20 "$ISS_DATA" 2>/dev/null | sed -n 's/.*revisedJd: *\([0-9][0-9]*\(\.[0-9]*\)\{0,1\}\),.*/\1/p' | head -n 1)
+  if [ -n "$jd" ]; then
+    days=$(awk -v now="$now" -v jd="$jd" 'BEGIN { printf "%d", now / 86400 + 2440587.5 - jd }' 2>/dev/null)
+    case "$days" in ''|*[!0-9-]*) days= ;; esac
+    if [ -n "$days" ] && [ "$days" -ge "$ISS_DATA_DAYS" ]; then
+      echo "お知らせ: ISS の軌道データ（${ISS_DATA}）は、作られた日から ${days} 日たっています（${ISS_DATA_DAYS} 日以上）。update-iss-data スキルで取り直してください（取得元が持つのは作った日の 約 4 週間先までの予報で、それを過ぎると「いまの ISS」の位置が目安になる）。"
+    fi
   fi
 
   # 署名する設定なのに署名の無い、まだどのリモートにも無いコミット（署名の認証で止まった時に、署名なしで作ったもの。

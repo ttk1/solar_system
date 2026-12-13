@@ -67,6 +67,7 @@ export const settings = {
   trails: true, labels: true, real: false, hiRes: false, stars: true, milkyway: true,
   constLines: false, asterisms: false, comets: true, galaxy: false,
   sky: true,                 // 地表モードで、大気（空の色・星のまたたき）を描く
+  clouds: true,              // 地球の雲
 };
 /** 画面の部品が登録する、状態が変わった時の知らせ先 */
 export const hooks = {
@@ -112,6 +113,7 @@ function applySetting(key) {
       break;
     case 'stars': stars.setVisible(v); break;
     case 'milkyway': break;      // 毎コマの明るさの更新（frame）が、この設定を見て表示・非表示を決める
+    case 'clouds': bodies.setClouds(v); break;
     case 'constLines': stars.constellations.visible = v; break;
     case 'asterisms': stars.asterisms.visible = v; break;
     case 'comets': trails.setCometsVisible(v); if (!v && S.focus?.type === 'comet') clearFocus(); break;
@@ -995,7 +997,7 @@ function updateLabels() {
 // ---------------------------------------------------------------------------
 // メインループ
 // ---------------------------------------------------------------------------
-/** ミッション（アルテミス II）の部品。js/mission/view.js が入れる */
+/** ミッションの表示の部品。アルテミス II（js/mission/view.js）か ISS（js/mission/issView.js）が、出している間だけ入れる */
 S.mission = null;
 /** 毎フレームの最後に呼ぶもの（画面の部品の更新など） */
 export const tickers = [];
@@ -1016,7 +1018,7 @@ function updateViewShift() {
     if (w >= 900) {
       const p = $('panel').getBoundingClientRect();
       if (p.width > 0 && p.height > 200) left = p.right;
-      for (const id of ['info', 'mission']) {
+      for (const id of ['info', 'mission', 'iss']) {
         const r = $(id).getBoundingClientRect();
         if (r.width > 0) right = Math.max(right, w - r.left);
       }

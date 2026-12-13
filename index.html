@@ -72,6 +72,7 @@
           <label class="tgl" title="天体名のラベル（L）"><span>天体名</span><input type="checkbox" id="optLabels" checked><i></i></label>
           <label class="tgl" title="天体を実際の半径比で描く（R）。ほぼ点になるので、天体を選んで寄って見る"><span>実スケール</span><input type="checkbox" id="optReal"><i></i></label>
           <label class="tgl" title="実在の彗星（ハレー・ヘール・ボップなど）"><span>彗星</span><input type="checkbox" id="optComets" checked><i></i></label>
+          <label class="tgl" title="地球の雲（ある日の雲の画像で、その日時の天気ではありません）"><span>地球の雲</span><input type="checkbox" id="optClouds" checked><i></i></label>
         </div>
         <h3 class="group">星空</h3>
         <div class="grid2">
@@ -181,6 +182,17 @@
         <p class="caption">2026 年 4 月の有人月周回飛行。打ち上げから着水までの 10 日間を、推力と重力の計算で再現します。</p>
         <button id="missionStart" class="btn primary">打ち上げを見る</button>
         <div id="missionSteps" class="list"></div>
+
+        <h3 class="group">国際宇宙ステーション（ISS）</h3>
+        <p class="caption">高度 約 400 km を 約 93 分で 1 周する ISS を、その日時の位置で見ます。位置は、公表されている軌道のデータから計算します。</p>
+        <button id="issStart" class="btn primary">ISS を見る</button>
+        <div id="issSteps" class="list">
+          <button data-go="now">いまの ISS<span class="sub2">現在の日時へ移る</span></button>
+          <button data-go="rise">次の日の出<span class="sub2">地球の影から出る時を、キューポラから</span></button>
+          <button data-go="set">次の日の入り<span class="sub2">地球の影に入る時を、キューポラから</span></button>
+          <button data-go="pass"><span><span id="issPassName">東京</span> の上空</span><span class="sub2">「地表」タブの観測地点の近くを通る時</span></button>
+        </div>
+        <p class="caption" id="issData"></p>
       </section>
 
       <!-- 実験 -->
@@ -242,6 +254,26 @@
   </div>
   <label class="tgl hidden" id="missionLampRow" title="機内灯を消すと、窓の外の星や月と、表示装置の光が引き立つ"><span>機内灯</span><input type="checkbox" id="missionLamp" checked><i></i></label>
   <div id="missionNote" class="caption"></div>
+</aside>
+
+<!-- ISS の計器（ISS の表示の間だけ。js/mission/issView.js） -->
+<aside id="iss" class="card hidden" aria-label="ISS の計器">
+  <header>
+    <div>
+      <div class="card-kicker">ISS の真下の地点</div>
+      <div id="issPlace" class="card-figure"></div>
+    </div>
+    <button id="issClose" class="icon-btn" title="ISS の表示を終える（Esc）" aria-label="ISS の表示を終える">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </header>
+  <dl id="issTelemetry"></dl>
+  <div class="seg wide" id="issCams" role="group" aria-label="視点">
+    <button data-cam="chase" title="ISS を外から見る">外から</button>
+    <button data-cam="cupola" title="キューポラ（地球を見下ろす観測用の出窓）の中から見る">キューポラ</button>
+    <button data-cam="orbit" title="地球を見渡して、軌道を見る">軌道</button>
+  </div>
+  <div id="issNote" class="caption"></div>
 </aside>
 
 <!-- 下: 再生の操作 -->

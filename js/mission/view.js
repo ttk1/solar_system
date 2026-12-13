@@ -632,11 +632,14 @@ function goEvent(id) {
 
 function activate(eventId) {
   if (active) { goEvent(eventId); return; }
+  if (S.mission && S.mission !== view) S.mission.close();      // ISS の表示（js/mission/issView.js）を出していたら、終える
   if (S.surface) app.setSurface(false);
   if (S.galaxy) app.setGalaxyScale(false);
   app.cancelApproach();
   saved = { real: settings.real, speedLog: S.speedLog, fov: camera.fov };
   if (!vehicle) build3d();
+  // 近景の光は、出している間だけ点ける（近景のシーンは ISS の表示も使い、そちらも自分の光を持つ）
+  (lighting?.group ?? fallbackSun).visible = true;
   active = true;
   S.mission = view;
   S.focus = null; app.hooks.onFocus();
@@ -667,6 +670,7 @@ function close() {
   engine.localActive = false;
   // 近景のシーンは地表モードの地面も使うので、機体・発射台・機内は隠しておく
   for (const o of [vehicle, site, cockpit]) if (o) o.group.visible = false;
+  (lighting?.group ?? fallbackSun).visible = false;
   sky.mesh.visible = false;
   setLinesVisible(false);
   labels.hide(craftLabel);
