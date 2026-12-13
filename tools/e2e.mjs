@@ -72,7 +72,9 @@ const SCENES = [
     check: s => (s.mission ? null : 'ミッションが始まっていない') },
   { name: 'mission-orbit', what: 'アルテミス II: 軌道の全体', query: '?mission=flyby&mcam=orbit&mpause=1', wait: 9000 },
   { name: 'mission-focus-moon', what: 'アルテミス II: 「外から」の視点から、月に注目する（ミッションは続いたまま、月の視点へ移る。天体名が出ている）', query: '?mission=flyby&mcam=chase&mpause=1', wait: 12000,
-    before: () => window.__app.app.setFocus('body', 4),
+    // ミッションは、軌道の計算が済んでから始まる（始まる時に注目を外す）。始まったのを見てから注目する
+    // （すぐ注目すると、計算の速さしだいで、始まる時に外されて落ちる）
+    before: () => { const t = setInterval(() => { if (window.__app.mission.active) { clearInterval(t); window.__app.app.setFocus('body', 4); } }, 200); },
     check: s => (s.mission && s.focus?.type === 'body' && s.focus.i === 4 ? null : `ミッション ${s.mission}・注目 ${JSON.stringify(s.focus)}`) },
   { name: 'mission-earthset', what: 'アルテミス II: 地球の入り（月の縁に沈む地球。時刻は軌道から計算）', query: '?mission=earthset&mdt=150&mpause=1', wait: 9000,
     check: s => (s.mission ? null : 'ミッションが始まっていない') },
@@ -81,12 +83,26 @@ const SCENES = [
     check: s => (s.iss?.camera === 'chase' && /日なた/.test(s.iss.telemetry) && /実績/.test(s.iss.telemetry) && !s.running
       ? null : `ISS の表示 ${JSON.stringify(s.iss)}・再生 ${s.running}`) },
   { name: 'iss-cupola', what: 'ISS: キューポラから見下ろす（窓枠・地表・雲の細部）', query: '?iss=1&t=2026-06-21T03:47:00Z&icam=cupola&iel=0.6', wait: 12000,
-    check: s => (s.iss?.camera === 'cupola' && s.view.kind === 'mission' ? null : `ISS の表示 ${JSON.stringify(s.iss)}・視点 ${JSON.stringify(s.view)}`) },
+    check: s => (s.iss?.camera === 'inside' && s.iss.place === 'cupola' && s.view.kind === 'mission' ? null : `ISS の表示 ${JSON.stringify(s.iss)}・視点 ${JSON.stringify(s.view)}`) },
   { name: 'iss-sunrise', what: 'ISS:「次の日の出」→ 地球の影から出る 40 秒前へ移り、キューポラで太陽の出る向きを見る', query: '?iss=1&t=2026-06-21T03:00:00Z&igo=rise&ipause=1', wait: 12000,
-    check: s => (s.iss?.camera === 'cupola' && /地球の影 ・ 日の出まで 0:[0-4]\d/.test(s.iss.telemetry) && s.time > '2026-06-21T03:05'
+    check: s => (s.iss?.place === 'cupola' && /地球の影 ・ 日の出まで 0:[0-4]\d/.test(s.iss.telemetry) && s.time > '2026-06-21T03:05'
       ? null : `ISS の表示 ${JSON.stringify(s.iss)}・日時 ${s.time}`) },
   { name: 'iss-pass', what: 'ISS:「東京の上空」→ 東京の近くを通る時を探して、その 70 秒前へ移る', query: '?iss=1&t=2026-06-21T03:00:00Z&igo=pass&ipause=1', wait: 14000,
-    check: s => (s.iss?.camera === 'cupola' && s.time > '2026-06-21T03:30' && s.time < '2026-07-05' ? null : `ISS の表示 ${JSON.stringify(s.iss)}・日時 ${s.time}`) },
+    check: s => (s.iss?.place === 'cupola' && s.time > '2026-06-21T03:30' && s.time < '2026-07-05' ? null : `ISS の表示 ${JSON.stringify(s.iss)}・日時 ${s.time}`) },
+  // 船内（モジュールの中は、自分の灯りだけで照らす別のシーン。窓と口の向こうに、外の機体と地球が見える）
+  { name: 'iss-lab', what: 'ISS 船内: デスティニー（ラックの並んだ通路。奥にハッチとハーモニー）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&iplace=lab', wait: 12000,
+    check: s => (s.iss?.camera === 'inside' && s.iss.place === 'lab' ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
+  { name: 'iss-lab-window', what: 'ISS 船内: デスティニーの床の窓から、地球を見下ろす', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&ieye=0.22,-5,0&iel=0.12&izoom=60', wait: 12000,
+    check: s => (s.iss?.place === 'lab' && Math.abs(s.iss.eye[0] - 0.22) < 0.02 ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
+  { name: 'iss-node3', what: 'ISS 船内: トランクウィリティの床の口から、キューポラを見下ろす（その先に地球）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&ieye=-6.45,-5,-8&iaz=0&iel=0.2', wait: 12000,
+    check: s => (s.iss?.camera === 'inside' && Math.abs(s.iss.eye[2] + 8) < 0.02 ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
+  { name: 'iss-walk', what: 'ISS 船内: ユニティから「進む」→ 見ている向き（前）へ、道筋の上を進む', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&iplace=node1', wait: 16000,
+    // ISS の表示は、データを読んでから始まる。場所に着いたのを見てから、進む入力を入れる
+    before: () => { const t = setInterval(() => { if (window.__app.iss.place === 'node1') { clearInterval(t); window.__app.iss.walk(1); } }, 200); },
+    check: s => (s.iss?.camera === 'inside' && s.iss.eye[0] > -7.0 && Math.abs(s.iss.eye[1] + 5) < 1e-6 && Math.abs(s.iss.eye[2]) < 1e-6
+      ? null : `進んでいない・道筋から外れた: ${JSON.stringify(s.iss)}`) },
+  { name: 'iss-kibo', what: 'ISS 船内: きぼう（奥の壁に、エアロックと 2 つの窓）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&iplace=jem', wait: 12000,
+    check: s => (s.iss?.place === 'jem' ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
   { name: 'iss-orbit', what: 'ISS: 軌道（地球を見渡す。前後 半周ずつの道筋と、機体の印）', query: '?iss=1&t=2026-06-21T03:00:00Z&icam=orbit', wait: 12000,
     check: s => (s.iss?.camera === 'orbit' && s.focus?.type === 'body' && s.focus.i === 3 ? null : `ISS の表示 ${JSON.stringify(s.iss)}・注目 ${JSON.stringify(s.focus)}`) },
   { name: 'galaxy-helio', what: '銀河スケール: 太陽圏とボイジャー（縮尺の物差しつき）', query: '?gx=scale&gstage=helio', wait: 3000,

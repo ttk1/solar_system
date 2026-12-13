@@ -647,7 +647,7 @@ export function initPanel() {
   const updateHint = () => {
     const text = coarse ? '' : app.inApproach() ? 'ホイールで昇り降り ・ ドラッグで地点を選ぶ'
       : S.surface ? 'ドラッグで見回す ・ 引ききると上空へ'
-      : S.mission ? 'ドラッグで見回す ・ Esc で終える'
+      : S.mission ? (S.mission.hint?.() ?? 'ドラッグで見回す ・ Esc で終える')
         : S.focus?.type === 'body' && S.focus.i === EARTH ? 'ホイールで寄っていくと、地表まで降りる'
           : '天体をクリックで注目 ・ ? で操作の一覧';
     if (text !== hintShown) { hintShown = text; $('hint').textContent = text; }

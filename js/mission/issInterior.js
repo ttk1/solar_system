@@ -24,7 +24,7 @@ const WALL = 0.05;                // 壁の厚み（内側の面は、このぶ�
  *   group は、目を原点にして置く（−Z を地球の向き、+Y を進行方向に合わせる）。外観のモデルは、
  *   createIss().cupola.eye が同じ点に来るように置く。
  */
-export function createCupola() {
+export function createCupola({ open = false } = {}) {
   const group = new THREE.Group();
   const std = o => new THREE.MeshStandardMaterial({ roughness: 0.75, metalness: 0, side: THREE.DoubleSide, ...o });
   const wall = new Builder(), trim = new Builder(), dark = new Builder(), rail = new Builder();
@@ -69,8 +69,12 @@ export function createCupola() {
   // 円筒の部分（境目から、トランクウィリティの外壁まで）と、背中の側（船内へ続く開口のまわり）
   wall.add(new THREE.CylinderGeometry(R_MID - WALL, R_MID * Math.cos(Math.PI / 6), Z_TOP - Z_MID, 36, 1, true), TRS(0, 0, (Z_TOP + Z_MID) / 2, Math.PI / 2, 0, 0));
   wall.add(new THREE.RingGeometry(0.62, R_MID - WALL, 36, 1), TRS(0, 0, Z_TOP));
-  dark.add(new THREE.CylinderGeometry(0.62, 0.62, 0.5, 32, 1, true), TRS(0, 0, Z_TOP + 0.25, Math.PI / 2, 0, 0));
-  dark.add(new THREE.CircleGeometry(0.62, 32), TRS(0, 0, Z_TOP + 0.5));
+  // 背中の側: open なら、トランクウィリティへ続く口を開けたままにする（その先は js/mission/issModules.js が作る）。
+  // そうでなければ、暗い筒でふさぐ
+  if (!open) {
+    dark.add(new THREE.CylinderGeometry(0.62, 0.62, 0.5, 32, 1, true), TRS(0, 0, Z_TOP + 0.25, Math.PI / 2, 0, 0));
+    dark.add(new THREE.CircleGeometry(0.62, 32), TRS(0, 0, Z_TOP + 0.5));
+  }
   // 円筒の部分の手すり（輪）と、機器の箱
   rail.add(new THREE.TorusGeometry(R_MID - WALL - 0.06, 0.016, 6, 48), TRS(0, 0, Z_MID + 0.14));
   for (const a of [0.5, 2.6, 4.2]) {

@@ -1,11 +1,15 @@
-// 描画の土台: レンダラー、2 つのシーン（宇宙と近景）、HDR の描画先、ブルーム、トーンマッピング。
+// 描画の土台: レンダラー、3 つのシーン（宇宙・近景・船内）、HDR の描画先、ブルーム、トーンマッピング。
 //
-// シーンは 2 つある。
+// シーンは 3 つある。
 //   scene      … 宇宙（天体・星・軌跡）。単位は「描画ユニット」（1 AU = 48）。対数深度バッファで、手元から天球まで描く。
 //   localScene … 近景（宇宙船・発射台）。単位はメートルで、原点は注目している機体。宇宙の単位のままだと、
 //                数メートルの機体は float32 の精度でも深度の精度でも潰れるので、宇宙を描いた後に深度だけ消して、
 //                同じ向き・同じ画角のカメラ（localCamera）で上から重ねる。
-// どちらも線形の HDR（half float）の描画先に描き、明るい所をにじませて（ブルーム）、最後にトーンマッピングして画面へ出す。
+//   innerScene … 船内（ISS のモジュールの中）。近景と同じカメラ・同じ深度のまま、近景の後に続けて描く。シーンを分けるのは、
+//                光を分けるため（Three.js の光は、シーンの中の全部の材質に当たる。船内を近景に置くと、太陽の光が壁を
+//                すり抜けて船内を照らす。影で防ぐには、機体の全体を覆う細かい影の地図が要る）。船内は自分の灯りだけで照らし、
+//                窓や開口の向こうには、先に描いた近景（機体の外観）と宇宙が、そのまま見える。
+// どれも線形の HDR（half float）の描画先に描き、明るい所をにじませて（ブルーム）、最後にトーンマッピングして画面へ出す。
 // 太陽や噴射炎は 1 を大きく超える明るさで描くので、光って見える。
 
 import * as THREE from '../../vendor/three/three.module.min.js';
@@ -111,6 +115,9 @@ export class Engine {
     this.localCamera = new THREE.PerspectiveCamera(50, 1, 0.05, 2e6);
     /** 近景を描くか（機体が見える時だけ真にする） */
     this.localActive = false;
+    this.innerScene = new THREE.Scene();
+    /** 船内を描くか（近景を描いている時だけ効く） */
+    this.innerActive = false;
 
     /** ブルームの強さ（0 で切る）と露出 */
     this.bloom = 0.9;
@@ -191,6 +198,8 @@ export class Engine {
       if (lc.fov !== this.camera.fov) { lc.fov = this.camera.fov; lc.updateProjectionMatrix(); }
       renderer.clearDepth();
       renderer.render(this.localScene, lc);
+      // 船内は、近景の深度を残したまま続けて描く（船内の壁が、その向こうの機体を隠す。開口の向こうは、先に描いた絵が見える）
+      if (this.innerActive) renderer.render(this.innerScene, lc);
     }
 
     const bloomOn = this.bloom > 0;

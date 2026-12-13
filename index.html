@@ -270,8 +270,15 @@
   <dl id="issTelemetry"></dl>
   <div class="seg wide" id="issCams" role="group" aria-label="視点">
     <button data-cam="chase" title="ISS を外から見る">外から</button>
-    <button data-cam="cupola" title="キューポラ（地球を見下ろす観測用の出窓）の中から見る">キューポラ</button>
+    <button data-cam="inside" title="船内から見る（キューポラと、米国側・日本・欧州のモジュール）">船内</button>
     <button data-cam="orbit" title="地球を見渡して、軌道を見る">軌道</button>
+  </div>
+  <div id="issInside" class="hidden">
+    <div id="issPlaces" role="group" aria-label="船内の場所"></div>
+    <div class="seg wide" id="issWalk" role="group" aria-label="船内を移動する">
+      <button data-walk="-1" title="押している間、見ている向きの反対へ下がる（S）">下がる</button>
+      <button data-walk="1" title="押している間、見ている向きへ進む（W。Shift で速く）">進む</button>
+    </div>
   </div>
   <div id="issNote" class="caption"></div>
 </aside>

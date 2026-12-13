@@ -27,7 +27,7 @@ window.__app = {
     jumping: !!app.S.jump, searching: !!app.S.search,
     look: { yaw: Math.round(app.S.yaw * 180 / Math.PI), pitch: Math.round(app.S.pitch * 180 / Math.PI), fov: app.S.fov, cameraFov: app.engine.camera.fov },
     mission: mission.active,
-    iss: iss.active ? { camera: iss.camera, telemetry: document.getElementById('issTelemetry').textContent } : null,
+    iss: iss.active ? { camera: iss.camera, place: iss.place, eye: iss.eye, telemetry: document.getElementById('issTelemetry').textContent } : null,
     milkyway: app.milkyway.mesh.visible,
     approach: app.approachState(),
     view: (a => ({ el: Math.round(a.el * 180 / Math.PI), kind: a.kind }))(app.viewAngles()),

@@ -33,11 +33,27 @@ const X = {
   harmony: [5.2, 12.4],           // ハーモニー（第 2 結合部、7.2 m）
   pma2: [12.4, 14.9],             // 前のドッキング口
 };
-const HARMONY_X = (X.harmony[0] + X.harmony[1]) / 2, UNITY_X = (X.unity[0] + X.unity[1]) / 2;
-const NODE3_Z = -8.0;             // トランクウィリティ（第 3 結合部）の外側の端の近く（キューポラ・PMM・BEAM が付く所）
+// 結合部の、四方に口のある所: ユニティはまん中、ハーモニーは前の端の近く（きぼう・コロンバス・天頂の口が付く所）、
+// トランクウィリティは外側の端の近く（キューポラ・PMM・BEAM が付く所）
+const HARMONY_X = X.harmony[1] - 1.8, UNITY_X = (X.unity[0] + X.unity[1]) / 2;
+const NODE3_Z = -8.0;
+// 横向きのモジュールの、左右（Z）の範囲
+const Z = {
+  kibo: [-13.6, -2.4],            // きぼうの船内実験室（11.2 m）
+  columbus: [2.4, 9.3],           // コロンバス（6.9 m）
+  node3: [-9.6, -2.3],            // トランクウィリティ（第 3 結合部。図面の長さ 6.7 m より少し長い）
+};
+/** きぼうの船内保管室が付く所（ハーモニーの軸から、左舷へ測った距離）。船内の天井の、ラック 5 台の先 */
+const ELM_S = 9.4;
 
 /** キューポラ（地球を見下ろす窓）の中の、目の位置（モデルの座標） */
 export const CUPOLA_EYE = new THREE.Vector3(UNITY_X, AXIS_Y - 2.7, NODE3_Z);   // 真下の丸い窓の面から 0.8 m 上（円筒の部分の下の端の高さ）
+/** 与圧モジュールの配置（船内のモデル js/mission/issModules.js が、同じ寸法で中を作る） */
+export const ISS_LAYOUT = {
+  axisY: AXIS_Y, unity: X.unity, destiny: X.destiny, harmony: X.harmony, unityX: UNITY_X, harmonyX: HARMONY_X,
+  node3: Z.node3, node3Z: NODE3_Z, kibo: Z.kibo, columbus: Z.columbus, cupolaEye: CUPOLA_EYE,
+  elmS: ELM_S,
+};
 
 // ---------------------------------------------------------------------------
 // 材質
@@ -117,7 +133,9 @@ function materials() {
   });
   return {
     white: std({ map: blanket, roughness: 0.85 }),
-    panel: std({ map: panel, color: 0xb8b8b8, roughness: 0.5, metalness: 0.3 }),
+    // 影は、外板の両面で落とす。既定（裏の面だけ）だと、太陽の側の壁は影を落とさず、反対の側の壁が落とす。
+    // 結合部の口（キューポラの上など）は反対の側の壁に開いているので、そこから太陽の光が中へ素通りしてしまう
+    panel: std({ map: panel, color: 0xb8b8b8, roughness: 0.5, metalness: 0.3, shadowSide: THREE.DoubleSide }),
     russian: std({ map: blanket, color: 0xdad8d1, roughness: 0.8 }),   // ロシア側の断熱材は、米国側よりわずかに黄みのある白
     fabric: std({ color: 0xe8e6de, roughness: 0.95 }),            // 膨らませたモジュール（BEAM）の布
     truss: std({ color: 0x6e7176, roughness: 0.6, metalness: 0.3 }),
@@ -144,11 +162,54 @@ function axisMatrix(axis, c1, c2) {
   return TRS(c1, 0, c2);                                       // 高さ → Y。c1 = x、c2 = z
 }
 /** 両端がすぼまった円筒（与圧モジュール）。a0 < a1 は軸に沿った範囲、r は半径、end は端の半径、cone はすぼまりの長さ */
-function pod(b, axis, a0, a1, r, c1, c2, { end0 = 1.1, end1 = 1.1, cone = 0.7, tile = 2.4 } = {}) {
-  const m = axisMatrix(axis, c1, c2);
-  b.add(revolve([[0, a0], [end0, a0]], { seg: 28 }), m);
-  b.add(revolve([[end0, a0], [r, a0 + cone], [r, a1 - cone], [end1, a1]], { seg: 28, tile }), m);
-  b.add(revolve([[end1, a1], [0, a1]], { seg: 28 }), m);
+//   cap0・cap1: 端のふた。隣のモジュールとつながる端は、ふたを付けない（船内から見た時に、ハッチの向こうをふさぐ。
+//               外からは、結合部の輪に隠れて見えない）
+//   holes:      胴の横の口（結合部の、横向きに付くモジュールへの口）。[{ h: 軸に沿った位置, th: 向き [rad] }]。
+//               向きは、軸が X のモジュールでは 0 = 地球の側、π/2 = 右舷、π = 天頂、3π/2 = 左舷。
+//               軸が Z のモジュールでは 0 = 前、π/2 = 地球の側、π = 後ろ、3π/2 = 天頂
+function pod(b, axis, a0, a1, r, c1, c2, { end0 = 1.1, end1 = 1.1, cone = 0.7, tile = 2.4, cap0 = true, cap1 = true, holes = null } = {}) {
+  const m = axisMatrix(axis, c1, c2), seg = holes ? 56 : 28;
+  if (cap0) b.add(revolve([[0, a0], [end0, a0]], { seg }), m);
+  if (!holes) b.add(revolve([[end0, a0], [r, a0 + cone], [r, a1 - cone], [end1, a1]], { seg, tile }), m);
+  else {
+    b.add(revolve([[end0, a0], [r, a0 + cone]], { seg, tile }), m);
+    b.add(holedCylinder(r, a0 + cone, a1 - cone, seg, tile, holes), m);
+    b.add(revolve([[r, a1 - cone], [end1, a1]], { seg, tile }), m);
+  }
+  if (cap1) b.add(revolve([[end1, a1], [0, a1]], { seg }), m);
+}
+/** 口の半径 [m]。ハッチの通り道（角までの距離 約 0.8 m）より大きく、付いているモジュールの端（半径 1.1 m）より小さい */
+const HOLE_R = 0.93;
+/** 横に口の開いた円筒（軸は Y）。細かい格子で作り、口の中に入る面を抜く（縁のぎざぎざは、内外とも隠れる） */
+function holedCylinder(r, y0, y1, seg, tile, holes) {
+  const rows = Math.max(1, Math.ceil((y1 - y0) / 0.12)), uRep = Math.max(1, Math.round(r * 2 * Math.PI / tile));
+  const pos = [], nor = [], uv = [], idx = [];
+  for (let i = 0; i <= rows; i++) {
+    const y = y0 + (y1 - y0) * i / rows;
+    for (let j = 0; j <= seg; j++) {
+      const th = 2 * Math.PI * j / seg, c = Math.cos(th), s = Math.sin(th);
+      pos.push(r * c, y, r * s); nor.push(c, 0, s); uv.push(j / seg * uRep, (y - y0) / tile);
+    }
+  }
+  for (let i = 0; i < rows; i++) {
+    const y = y0 + (y1 - y0) * (i + 0.5) / rows;
+    for (let j = 0; j < seg; j++) {
+      const th = 2 * Math.PI * (j + 0.5) / seg;
+      const inHole = holes.some(o => {
+        const d = Math.atan2(Math.sin(th - o.th), Math.cos(th - o.th));
+        return Math.abs(d) < Math.PI / 2 && Math.hypot(y - o.h, r * Math.sin(d)) < HOLE_R;
+      });
+      if (inHole) continue;
+      const a = i * (seg + 1) + j, b2 = a + 1, c = a + seg + 1, d = c + 1;
+      idx.push(a, c, b2, b2, c, d);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
 }
 /** モジュールのまわりの輪（結合部のフランジ・補強の帯） */
 function band(b, axis, a, r, c1, c2, t = 0.07) {
@@ -209,9 +270,11 @@ export function createIss() {
   const Y0 = AXIS_Y;
 
   // ---- 米国側の与圧モジュール（前後の列）----
-  pod(P, 'x', ...X.destiny, 2.15, Y0, 0);                                    // デスティニー
-  pod(P, 'x', ...X.harmony, 2.2, Y0, 0);                                     // ハーモニー
-  pod(P, 'x', ...X.unity, 2.15, Y0, 0, { cone: 0.6 });                       // ユニティ
+  // （隣とつながる端はふたを付けず、横に付くモジュールへの口を開ける。船内から、ハッチの向こうが見えるように）
+  const PORT = 1.5 * Math.PI, STBD = 0.5 * Math.PI;
+  pod(P, 'x', ...X.destiny, 2.15, Y0, 0, { cap0: false, cap1: false });      // デスティニー
+  pod(P, 'x', ...X.harmony, 2.2, Y0, 0, { cap0: false, holes: [{ h: HARMONY_X, th: PORT }, { h: HARMONY_X, th: STBD }] });   // ハーモニー
+  pod(P, 'x', ...X.unity, 2.15, Y0, 0, { cone: 0.6, cap1: false, holes: [{ h: UNITY_X, th: PORT }] });                       // ユニティ
   for (const x of [X.destiny[0], X.destiny[1], X.harmony[0], X.harmony[1], X.unity[0], X.unity[1]]) band(DK, 'x', x, 1.12, Y0, 0, 0.1);
   for (const x of [-1.2, 2.7]) band(T, 'x', x, 2.17, Y0, 0, 0.04);
   // 結合アダプター（PMA。黒い円錐）と、前のドッキング口
@@ -222,9 +285,9 @@ export function createIss() {
   DK.add(revolve([[1.1, Y0 + 2.2], [0.75, Y0 + 3.9], [0.85, Y0 + 4.5]], { seg: 20 }), axisMatrix('y', HARMONY_X, 0));
 
   // ---- 日本の実験棟「きぼう」（ハーモニーの左舷）----
-  pod(P, 'z', -13.6, -2.4, 2.2, HARMONY_X, Y0, { cone: 0.6 });               // 船内実験室（11.2 m）
+  pod(P, 'z', ...Z.kibo, 2.2, HARMONY_X, Y0, { cone: 0.6, cap1: false });    // 船内実験室（11.2 m）
   band(DK, 'z', -2.4, 1.12, HARMONY_X, Y0, 0.1);
-  pod(P, 'y', Y0 + 2.2, Y0 + 6.2, 2.2, HARMONY_X, -10.4, { cone: 0.5 });     // 船内保管室（天頂の側。4.2 m）
+  pod(P, 'y', Y0 + 2.2, Y0 + 6.2, 2.2, HARMONY_X, -ELM_S, { cone: 0.5 });    // 船内保管室（天頂の側。4.2 m）
   // 船外実験プラットフォームと、その上の実験装置の箱
   box(BX, HARMONY_X + 0.4, Y0 - 0.3, -16.6, 5.0, 1.0, 5.4);
   box(T, HARMONY_X + 0.4, Y0 - 0.3, -13.75, 1.4, 1.4, 0.5);
@@ -240,13 +303,13 @@ export function createIss() {
   T.add(...strut(V(HARMONY_X + 2.6, Y0 + 2.4, -16.5), V(HARMONY_X + 1.2, Y0 + 1.3, -19.6), 0.1, 8));
 
   // ---- 欧州の実験棟「コロンバス」（ハーモニーの右舷。6.9 m）----
-  pod(P, 'z', 2.4, 9.3, 2.24, HARMONY_X, Y0, { cone: 0.9, end1: 1.5 });
+  pod(P, 'z', ...Z.columbus, 2.24, HARMONY_X, Y0, { cone: 0.9, end1: 1.5, cap0: false });
   band(DK, 'z', 2.4, 1.12, HARMONY_X, Y0, 0.1);
   for (const sx of [-1, 1]) box(BX, HARMONY_X + sx * 1.1, Y0 + 1.6, 10.1, 1.1, 1.5, 1.3);   // 船外の実験装置
   box(BX, HARMONY_X, Y0 - 2.5, 8.2, 1.4, 1.2, 1.6);
 
   // ---- トランクウィリティ（ユニティの左舷。6.7 m）と、そこに付くもの ----
-  pod(P, 'z', -9.6, -2.3, 2.24, UNITY_X, Y0, { cone: 0.6 });
+  pod(P, 'z', ...Z.node3, 2.24, UNITY_X, Y0, { cone: 0.6, cap1: false, holes: [{ h: NODE3_Z, th: 0.5 * Math.PI }] });   // 地球の側の口 = キューポラ
   band(DK, 'z', -2.3, 1.12, UNITY_X, Y0, 0.1);
   // 民間のエアロック「ビショップ」（トランクウィリティの外側の端。釣り鐘の形）
   W.add(revolve([[0, -11.5], [0.75, -11.45], [1.0, -11.0], [1.03, -9.6]], { seg: 24, smooth: true }), axisMatrix('z', UNITY_X, Y0));

@@ -79,7 +79,7 @@ const BODY_FRAG = /* glsl */`
   #endif
   #ifdef EARTH
     uniform sampler2D uNight; uniform float uHasNight;
-    uniform sampler2D uClouds; uniform float uHasClouds; uniform float uCloudShift; uniform float uCloudDetail;
+    uniform sampler2D uClouds; uniform float uHasClouds; uniform float uCloudShift; uniform float uCloudDetail; uniform vec2 uCloudClock;
     // 雲の細部（低い軌道から見下ろす時だけ）。雲の画像は 1 画素が 約 20 km で、高度 400 km から見ると輪郭の無い
     // 白いにじみになる。そこで、画像の濃さを、細かい模様（数 km〜数十 km の値ノイズの重ね合わせ）で削って、
     // 雲の縁とすき間を作る。どこに雲があるかは画像のまま。細かい形は見せかけで、実際の雲の形ではない
@@ -100,25 +100,40 @@ const BODY_FRAG = /* glsl */`
     // （そのままだと、遠い所・地平線の近くで、模様がちらつく）
     // 戻り値: x = 5 段の重ね合わせ（0〜1、平均 0.5）、y = 粗い 3 段だけ、z = 消さずに残った段の割合（0〜1）
     // 細かい段ほど弱くする割合は 0.58（半分ずつより細部が残り、雲の縁がちぎれて見える）
+    //
+    // 時間とともに変わる: 模様を引く場所を、段ごとに違う向き・違う速さで、時刻に比例してずらす（uCloudClock.x = 時間）。
+    // 粗い段は 1 時間に 約 1 個ぶん（雲のかたまりが流れる速さ）、細かい段ほど速く動くので、雲は流れながら、
+    // 縁から湧いたり消えたりして形を変える。乱数を毎回引くのではなく、時刻から決まる模様なので、同じ日時なら同じ雲になる
     vec3 cloudNoise(vec3 p, float footprint) {
-      float a = 1.0, total = 0.0, s = 0.0, s3 = 0.0, kept = 0.0;
+      float a = 1.0, total = 0.0, s = 0.0, s3 = 0.0, kept = 0.0, rate = 1.1;
+      vec3 dir = vec3(0.8, 0.27, 0.53);
       for (int k = 0; k < 5; k++) {
         float keep = 1.0 - smoothstep(0.3, 0.8, footprint);
-        s += a * mix(0.5, vnoise(p), keep);
+        s += a * mix(0.5, vnoise(p + dir * (uCloudClock.x * rate)), keep);
         kept += a * keep; total += a;
         if (k == 2) s3 = s / total;
         p = p * 2.07 + 13.7; footprint *= 2.07; a *= 0.58;
+        dir = dir.yzx * vec3(1.0, -1.0, 1.0); rate *= 1.5;
       }
       return vec3(s / total, s3, kept / total);
     }
     float cloudNoise3(vec3 p, float footprint) {
-      float a = 1.0, total = 0.0, s = 0.0;
+      float a = 1.0, total = 0.0, s = 0.0, rate = 1.1;
+      vec3 dir = vec3(0.8, 0.27, 0.53);
       for (int k = 0; k < 3; k++) {
-        s += a * mix(0.5, vnoise(p), 1.0 - smoothstep(0.3, 0.8, footprint));
+        s += a * mix(0.5, vnoise(p + dir * (uCloudClock.x * rate)), 1.0 - smoothstep(0.3, 0.8, footprint));
         total += a;
         p = p * 2.07 + 13.7; footprint *= 2.07; a *= 0.58;
+        dir = dir.yzx * vec3(1.0, -1.0, 1.0); rate *= 1.5;
       }
       return s / total;
+    }
+    // 雲の量の、大きなむら（1,500 km ほどの広がりで、数日かけて入れ替わる。uCloudClock.y = 日）。雲の画像は 1 枚きりなので、
+    // そのままだと、何日たっても同じ所に同じ雲がある。場所ごとに、雲の濃さを 0.65〜1.35 倍の間でゆっくり増減させる
+    float cloudWeather(vec3 n) {
+      vec3 drift = vec3(0.6, 0.2, -0.45) * (uCloudClock.y * 0.16);
+      float big = 0.65 * vnoise(n * 4.0 + drift) + 0.35 * vnoise(n * 9.0 + 7.3 - drift.zxy * 1.7);
+      return 0.3 + 1.4 * big;
     }
   #endif
   #ifdef MOON
@@ -181,7 +196,9 @@ const BODY_FRAG = /* glsl */`
       vec3 east = normalize(cross(vec3(0.0, 1.0, 0.0), N) + vec3(1e-6, 0.0, 0.0));
       vec3 north = cross(N, east);
       vec2 toSun = vec2(dot(L, east), dot(L, north));
-      vec3 q = normalize(vP) * 200.0;                 // いちばん粗い模様の 1 つが 約 32 km（いちばん細かい段は 約 1.7 km）
+      vec3 nP = normalize(vP);
+      if (cloud > 0.004) cloud = min(1.0, cloud * cloudWeather(nP));
+      vec3 q = nP * 200.0;                            // いちばん粗い模様の 1 つが 約 32 km（いちばん細かい段は 約 1.7 km）
       float footprint = length(fwidth(q));            // 画面の上の微分は、分岐の外で取る
       float cloudShade = 1.0;
       if (uCloudDetail > 0.0 && cloud > 0.004) {
@@ -478,7 +495,7 @@ export class Bodies {
             uAtmoColor: { value: new THREE.Vector3(...(a ? a.color : [0, 0, 0])) }, uAtmo: { value: a ? a.strength : 0 },
             uRingMap: { value: BLACK }, uHasRing: { value: 0 },
             uRingInner: { value: b.rings ? b.rings.inner : 1 }, uRingOuter: { value: b.rings ? b.rings.outer : 2 },
-            uNight: { value: BLACK }, uHasNight: { value: 0 }, uClouds: { value: BLACK }, uHasClouds: { value: 0 }, uCloudShift: { value: 0 }, uCloudDetail: { value: 0 },
+            uNight: { value: BLACK }, uHasNight: { value: 0 }, uClouds: { value: BLACK }, uHasClouds: { value: 0 }, uCloudShift: { value: 0 }, uCloudDetail: { value: 0 }, uCloudClock: { value: new THREE.Vector2() },
             uBump: { value: 2.2 },
           },
         });
@@ -717,6 +734,9 @@ export class Bodies {
       }
       if (i === EARTH) {
         u.uCloudShift.value = (sys.t / DAY * 0.02) % 1;
+        // 雲の模様の時計（時間と日）。単精度で細かさを保てるよう、一巡させる（1,024 時間・4,096 日に 1 回、模様が入れ替わる）
+        const wrap = (x, m) => ((x % m) + m) % m;
+        u.uCloudClock.value.set(wrap(sys.t / 3600, 1024), wrap(sys.t / DAY, 4096));
         // 雲の細部は、低い所から見る時だけ（地心から 1.15 半径より近くで全部、1.6 半径より遠くでは無し）
         const d = u.uCamPos.value.length();
         const k = Math.max(0, Math.min(1, (1.6 - d) / 0.45));

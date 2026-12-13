@@ -30,9 +30,15 @@ const PERIOD = 5580;                 // 1 周のおよその長さ [s]（探索�
 let mod = null;              // 読み込んだ部品（iss.js の公開しているもの ＋ createIss・createCupola）
 let loading = null;
 let active = false;
-let cam = 'chase';           // 'chase'（外から）| 'cupola'（キューポラの中）| 'orbit'（地球を見渡す）
+let cam = 'chase';           // 'chase'（外から）| 'inside'（船内）| 'orbit'（地球を見渡す）
 let saved = null;            // 始める前の設定（終える時に戻す）
 let station = null, cupola = null, lighting = null;
+// 船内（js/mission/issModules.js）: モジュールの中のモデルと、目が動ける道筋（線分の集まり）、移動先の一覧
+let inner = null, rails = [], places = [];
+const eyeM = new THREE.Vector3();              // 船内の目の位置（機体の座標）
+// 船内の移動: 道筋のどの線分の、どこにいるか。input は、進む（+1）・下がる（−1）の入力
+const walk = { seg: 0, s: 0, v: 0, input: 0, fast: false };
+const WALK_SPEED = 0.9, WALK_FAST = 2.4;       // 進む速さ [m/s]（無重量の船内を、手で伝って進むくらいの速さ）
 let orbitAttr = null, pastLine = null, aheadLine = null, marker = null, craftLabel = null, placeLabel = null;
 
 // このフレームの機体の状態
@@ -49,8 +55,8 @@ let telemetryTimer = 0, shadowEvent = null;
 // カメラの操作量
 // 外から: 機体のまわり（方位は天頂の軸のまわり、0 = 右舷の側から。仰角は水平面から上へ）。距離は m
 const chase = { az: 0.72, el: 0.3, dist: 170 };
-// キューポラ: 真下（地球）からの傾き tilt と、天頂の軸のまわりの向き az（0 = 進行方向、右舷の側へ正）。
-// 真下を向いたまま az を変えると、その場で体を回すように景色が回る
+// 船内: 真下（地球）からの傾き tilt（0 = 真下、90° = 水平、180° = 天頂）と、天頂の軸のまわりの向き az（0 = 進行方向、
+// 右舷の側へ正）。真下を向いたまま az を変えると、その場で体を回すように景色が回る（キューポラで地球を見下ろす時）
 const HEAD_FOV = 74, HEAD_TILT = 0.92;
 const head = { az: 0, tilt: HEAD_TILT, fov: HEAD_FOV };
 
@@ -63,8 +69,11 @@ const Q_INTERIOR = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix
   new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0)));
 
 function load() {
-  loading ??= Promise.all([import('./iss.js'), import('./issModel.js'), import('./issInterior.js')])
-    .then(([orbit, model, interior]) => { mod = { ...orbit, createIss: model.createIss, createCupola: interior.createCupola }; return mod; });
+  loading ??= Promise.all([import('./iss.js'), import('./issModel.js'), import('./issInterior.js'), import('./issModules.js')])
+    .then(([orbit, model, interior, modules]) => {
+      mod = { ...orbit, createIss: model.createIss, createCupola: interior.createCupola, createStationInterior: modules.createStationInterior };
+      return mod;
+    });
   return loading;
 }
 
@@ -111,11 +120,11 @@ function updateCamera() {
     camera.up.copy(upS);
     camera.lookAt(_c.copy(craftS).addScaledVector(focus, M2U));
     setFov(50);
-  } else if (cam === 'cupola') {
+  } else if (cam === 'inside') {
     baseQ.setFromRotationMatrix(_m4.makeBasis(rightS, fwdS, upS));
     camera.quaternion.copy(baseQ).multiply(_q.setFromAxisAngle(_AZ, -head.az)).multiply(_q2.setFromAxisAngle(_AX, head.tilt));
-    // 目の位置（キューポラの中央）。機体の原点（トラスの中央）から 10 m ほど
-    _a.copy(station.cupola.eye).applyQuaternion(attitude);
+    // 目の位置（船内の道筋の上）。機体の原点（トラスの中央）から 10 m ほど
+    _a.copy(eyeM).applyQuaternion(attitude);
     camera.position.copy(craftS).addScaledVector(_a, M2U);
     localCamera.position.set(0, 0, 0);
     setFov(head.fov);
@@ -131,19 +140,25 @@ function setFov(f) {
 // ---------------------------------------------------------------------------
 function update(realDt, time) {
   compute();
-  const inside = cam === 'cupola', overview = cam === 'orbit';
+  const inside = cam === 'inside', overview = cam === 'orbit';
+  if (inside) stepWalk(realDt);
   engine.localActive = !overview;
+  engine.innerActive = inside;
   station.group.visible = !overview;
   station.group.quaternion.copy(attitude);
-  // 機内は、目を近景の原点にして置く。外観のモデルは、目の位置が原点に来るようにずらす
-  if (inside) station.group.position.copy(station.cupola.eye).applyQuaternion(attitude).negate();
+  // 船内は、目を近景の原点にして置く。外観のモデル・キューポラの中・モジュールの中は、目の位置が原点に来るようにずらす
+  if (inside) station.group.position.copy(eyeM).applyQuaternion(attitude).negate();
   else station.group.position.set(0, 0, 0);
   cupola.group.visible = inside;
   cupola.group.quaternion.copy(attitude).multiply(Q_INTERIOR);
+  cupola.group.position.copy(station.cupola.eye).sub(eyeM).applyQuaternion(attitude);
+  inner.group.quaternion.copy(attitude);
+  inner.group.position.copy(station.group.position);
   // 太陽電池パドルを太陽へ向ける（機体の座標での太陽の向きを渡す）
   station.setSunDirection(_a.copy(sunDirS).applyQuaternion(_q.copy(attitude).invert()));
   station.update(realDt, time);
   cupola.update(realDt, time);
+  const inCupola = inside && eyeM.distanceToSquared(station.cupola.eye) < 1.5 * 1.5;
 
   // ---- 光: 太陽（地球の影に入ると消える）と、地球照 ----
   const sunLight = mod.sunlight(y, sunEcl);
@@ -151,9 +166,11 @@ function update(realDt, time) {
   const r = altitude + R_EARTH;
   const earthLight = Math.min(1, 1.2 * R_EARTH * R_EARTH / (r * r)) * (0.04 + 0.96 * daySide);
   cupola.setEarthLight(daySide);
+  inner.update(realDt, time, { daySide, sunLight });
+  // 影を作る範囲: キューポラの中は目のまわりだけ（窓枠の影）。モジュールの中からは、窓の外の機体が入る広さ
   lighting.update({
     sunDir: sunDirS, sunLight, earthDir: earthDirS, earthLight, ambient: 0,
-    center: inside ? _a.set(0, 0, 0) : _a.copy(station.focus).applyQuaternion(attitude), radius: inside ? 4 : station.radius,
+    center: inside ? _a.set(0, 0, 0) : _a.copy(station.focus).applyQuaternion(attitude), radius: inCupola ? 4 : inside ? 14 : station.radius,
   });
 
   view.hideLabels = inside;
@@ -167,8 +184,9 @@ function update(realDt, time) {
   marker.visible = far;
   if (far && settings.labels) labels.place(craftLabel, craftS, camera, engine.width, engine.height, 10, 1); else labels.hide(craftLabel);
   // 観測地点（「地表」タブで選んだ場所）の名前を、地表に出す。地球の向こう側にある時は出さない。
-  // キューポラの中でも出す（上空を通る時に、どこがその場所かが分かるように。窓枠に重なることはある）
-  if (settings.labels) {
+  // キューポラの中でも出す（上空を通る時に、どこがその場所かが分かるように。窓枠に重なることはある）。
+  // モジュールの中では出さない（壁の向こうの地表の名前が、手前に浮いて見える）
+  if (settings.labels && (!inside || inCupola)) {
     surfaceDirection(earthMatrix(sys.t, _M), S.lat, S.lon, _v3);
     const earthPos = bodies.position(EARTH), R = bodies.radius[EARTH];
     _b.set(_v3[0], _v3[2], -_v3[1]);
@@ -201,6 +219,83 @@ function rebuildOrbit() {
     a[i * 3] = (_ys[0] - y[0]) * M2U; a[i * 3 + 1] = (_ys[2] - y[2]) * M2U; a[i * 3 + 2] = -(_ys[1] - y[1]) * M2U;
   }
   orbitAttr.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------------------
+// 船内の移動
+// ---------------------------------------------------------------------------
+// 目は、決まった道筋（モジュールの軸と、ハッチをくぐる線。線分の集まり）の上だけを動く。進む向きは、見ている向きで決める:
+// いまいる線分の 2 つの向きのうち、視線に近い方へ進む。線分の端（分かれ道）では、そこから出ている線分のうち、
+// 視線にいちばん近いものへ乗り移る。真横を見ている時は、進まない（壁へは入れない）
+const _look = new THREE.Vector3(), _out = new THREE.Vector3();
+const TURN_MIN = 0.3;                // 進める向きと認める、視線との向きの近さ（内積。約 73° より内側）
+function stepWalk(dt) {
+  const target = walk.input * (walk.fast ? WALK_FAST : WALK_SPEED);
+  walk.v += (target - walk.v) * Math.min(1, dt * 7);
+  if (Math.abs(walk.v) < 0.004) { walk.v = 0; return; }
+  // 視線（機体の座標）。下がる時は、その反対を「進む向き」とする
+  _look.set(0, 0, -1).applyQuaternion(camera.quaternion).applyQuaternion(_q.copy(attitude).invert());
+  if (walk.v < 0) _look.negate();
+  let rem = Math.abs(walk.v) * dt;
+  for (let it = 0; it < 4 && rem > 1e-6; it++) {
+    let r = rails[walk.seg], sgn;
+    const atA = walk.s <= 1e-6, atB = walk.s >= r.len - 1e-6;
+    if (atA || atB) {
+      // 分かれ道: ここから出ている線分のうち、視線にいちばん近いものへ
+      const v = atA ? r.a : r.b;
+      let best = -1, bestEnd = 0, bestDot = TURN_MIN;
+      for (let k = 0; k < rails.length; k++) {
+        for (let end = 0; end < 2; end++) {
+          const q = rails[k];
+          if ((end ? q.b : q.a).distanceToSquared(v) > 1e-6) continue;
+          const d = _out.copy(q.dir).multiplyScalar(end ? -1 : 1).dot(_look);
+          if (d > bestDot) { bestDot = d; best = k; bestEnd = end; }
+        }
+      }
+      if (best < 0) { walk.v = 0; break; }
+      walk.seg = best; r = rails[best];
+      walk.s = bestEnd ? r.len : 0;
+      sgn = bestEnd ? -1 : 1;
+    } else {
+      const d = r.dir.dot(_look);
+      if (Math.abs(d) < TURN_MIN) { walk.v = 0; break; }
+      sgn = d > 0 ? 1 : -1;
+    }
+    const room = sgn > 0 ? r.len - walk.s : walk.s, step = Math.min(rem, room);
+    walk.s += sgn * step;
+    rem -= step;
+  }
+  const r = rails[walk.seg];
+  eyeM.copy(r.a).addScaledVector(r.dir, walk.s);
+}
+/** 目を、点 p にいちばん近い道筋の上の点へ置く */
+function snapToRail(p) {
+  let best = Infinity;
+  for (let k = 0; k < rails.length; k++) {
+    const r = rails[k], s = Math.max(0, Math.min(r.len, _out.subVectors(p, r.a).dot(r.dir)));
+    const d = _out.copy(r.a).addScaledVector(r.dir, s).distanceToSquared(p);
+    if (d < best) { best = d; walk.seg = k; walk.s = s; }
+  }
+  const r = rails[walk.seg];
+  eyeM.copy(r.a).addScaledVector(r.dir, walk.s);
+  walk.v = 0;
+}
+/** 船内の場所（places の id）へ移る。向きと画角も、その場所の既定に合わせる */
+function goPlace(id) {
+  const p = places.find(x => x.id === id) ?? places[0];
+  snapToRail(p.eye);
+  head.az = p.az; head.tilt = p.tilt; head.fov = HEAD_FOV;
+  markPlace();
+}
+/** いまいる場所（目にいちばん近い場所）。一覧の選択表示と、計器に使う */
+function currentPlace() {
+  let best = places[0], bd = Infinity;
+  for (const p of places) { const d = p.eye.distanceToSquared(eyeM); if (d < bd) { bd = d; best = p; } }
+  return best;
+}
+function markPlace() {
+  const id = currentPlace().id;
+  for (const b of $('issPlaces').children) b.classList.toggle('active', b.dataset.place === id);
 }
 
 // ---------------------------------------------------------------------------
@@ -290,6 +385,7 @@ function updateHud() {
   const R = mod.ISS_RANGE;
   row('軌道', !info.inRange ? '目安（データの範囲の外）' : info.predicted ? '予報' : '実績');
   $('issTelemetry').innerHTML = rows.join('');
+  if (cam === 'inside') markPlace();
   $('issNote').textContent = !info.inRange
     ? `この日時は、軌道のデータの範囲（${fmtDay(R.start)} 〜 ${fmtDay(R.end)}）の外です。高度と軌道の傾きはそれらしいですが、軌道の上のどこにいるかは目安です。`
     : info.predicted ? `軌道のデータを作った日（${fmtDay(R.predictedFrom)}）より先の予報です。先の日付ほど、実際の位置とのずれが大きくなります。`
@@ -304,12 +400,25 @@ function updateHud() {
 // ---------------------------------------------------------------------------
 function build3d() {
   station = mod.createIss();
-  cupola = mod.createCupola();
+  cupola = mod.createCupola({ open: true });       // 背中の側は、トランクウィリティへ続く開口
   cupola.group.visible = false;
   lighting = createLocalLighting();
   // タッチ端末（スマホ・タブレット）では影を切る（描画が倍近く重くなるため）
   if (coarse) lighting.setShadows(false);
   localScene.add(station.group, cupola.group, lighting.group);
+  // モジュールの中は、船内のシーンに置く（自分の灯りだけで照らす。js/render/engine.js の innerScene）
+  inner = mod.createStationInterior();
+  engine.innerScene.add(inner.group);
+  rails = inner.rails.map(r => ({ a: r.a.clone(), b: r.b.clone(), len: r.a.distanceTo(r.b), dir: r.b.clone().sub(r.a).normalize() }));
+  places = inner.places;
+  for (const p of places) {
+    const b = document.createElement('button');
+    b.dataset.place = p.id;
+    b.textContent = p.name;
+    b.addEventListener('click', () => goPlace(p.id));
+    $('issPlaces').appendChild(b);
+  }
+  goPlace('cupola');
 
   // 軌道の線: 通った側は明るく、これから通る側は淡く。2 本の線は同じ頂点を使い、描く範囲だけが違う
   const n = ORBIT_OFFS.length;
@@ -341,6 +450,8 @@ function build3d() {
 function setCam(name) {
   cam = name;
   for (const b of $('issCams').querySelectorAll('button')) b.classList.toggle('active', b.dataset.cam === name);
+  $('issInside').classList.toggle('hidden', name !== 'inside');
+  walk.input = 0; walk.v = 0;
   if (!active) return;
   view.controlsCamera = name !== 'orbit';
   controls.enabled = name === 'orbit';
@@ -378,7 +489,8 @@ function go(what) {
     app.setRunning(true, 1);
     bodies.place(sys);
     compute(true);
-    setCam('cupola');
+    setCam('inside');
+    goPlace('cupola');
     head.az = Math.atan2(sunDirS.dot(rightS), sunDirS.dot(fwdS));
     head.tilt = 1.08; head.fov = 60;
   } else if (what === 'pass') {
@@ -393,7 +505,8 @@ function go(what) {
     app.jumpTo(p.t - 70, { instant: true });
     app.setSpeedLog(SPEED_REAL);
     app.setRunning(true, 1);
-    setCam('cupola');
+    setCam('inside');
+    goPlace('cupola');
     head.az = 0; head.tilt = 0.75; head.fov = HEAD_FOV;
     toast(`${name} から ${Math.round(p.distance / 1000)} km の所を通ります（70 秒後）`, 6000);
   }
@@ -436,7 +549,9 @@ function activate(o = {}) {
   app.setRunning(!o.pause, 1);
   bodies.place(sys);
   compute(true);
-  setCam(['chase', 'cupola', 'orbit'].includes(o.cam) ? o.cam : 'chase');
+  // 'cupola' は、船内がキューポラだけだった時の呼び名（古い共有リンク）
+  setCam(o.cam === 'cupola' ? 'inside' : ['chase', 'inside', 'orbit'].includes(o.cam) ? o.cam : 'chase');
+  if (o.cam === 'cupola') goPlace('cupola');
   if (o.go) go(o.go);
 }
 
@@ -445,6 +560,8 @@ function close() {
   active = false;
   S.mission = null;
   engine.localActive = false;
+  engine.innerActive = false;
+  walk.input = 0; walk.v = 0;
   // 近景のシーンは、地表モードの地面とアルテミス II も使うので、隠しておく
   for (const o of [station, cupola, lighting]) o.group.visible = false;
   for (const o of [pastLine, aheadLine, marker]) o.visible = false;
@@ -485,6 +602,8 @@ const view = {
   freeCamera() {
     cam = 'orbit';
     for (const b of $('issCams').querySelectorAll('button')) b.classList.toggle('active', b.dataset.cam === 'orbit');
+    $('issInside').classList.add('hidden');
+    walk.input = 0; walk.v = 0;
     view.controlsCamera = false;
     controls.enabled = true;
     camera.up.set(0, 1, 0);
@@ -511,11 +630,18 @@ const view = {
     qp.set('iss', '1');
     qp.set('icam', cam);
     if (cam === 'chase') { qp.set('iaz', chase.az.toFixed(2)); qp.set('iel', chase.el.toFixed(2)); qp.set('izoom', chase.dist.toFixed(0)); }
-    else if (cam === 'cupola') { qp.set('iaz', head.az.toFixed(2)); qp.set('iel', head.tilt.toFixed(2)); qp.set('izoom', head.fov.toFixed(0)); }
+    else if (cam === 'inside') {
+      qp.set('iaz', head.az.toFixed(2)); qp.set('iel', head.tilt.toFixed(2)); qp.set('izoom', head.fov.toFixed(0));
+      qp.set('ieye', [eyeM.x, eyeM.y, eyeM.z].map(v => v.toFixed(2)).join(','));
+    }
+  },
+  /** 右下の一言（いまの視点でできる操作。js/ui/panel.js が読む） */
+  hint() {
+    return cam === 'inside' ? 'W・S で進む・下がる ・ ドラッグで見回す' : null;
   },
 };
-/** キューポラの中で、真下から見上げられる角度の上限（水平より少し上まで。それより上は、機体の腹） */
-const TILT_MAX = 1.85;
+/** 船内で、真下から見上げられる角度の上限（真上の少し手前まで） */
+const TILT_MAX = Math.PI - 0.12;
 const DIST_MIN = 25, DIST_MAX = 3e5;
 
 // ---------------------------------------------------------------------------
@@ -527,7 +653,28 @@ export function initIss() {
   for (const b of $('issCams').querySelectorAll('button')) b.addEventListener('click', () => setCam(b.dataset.cam));
   for (const b of $('issSteps').querySelectorAll('button')) b.addEventListener('click', () => start({ go: b.dataset.go, keepTime: true }));
 
-  // 視点の操作（外から: ドラッグで回す・ホイールで距離。キューポラ: ドラッグで見回す・ホイールで画角）
+  // 船内の移動: W・S のキーか、「進む」「下がる」のボタンを押している間だけ動く（離すと止まる）
+  const walking = () => active && cam === 'inside';
+  const typing = t => t && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || (t.tagName === 'INPUT' && t.type !== 'range' && t.type !== 'checkbox'));
+  window.addEventListener('keydown', e => {
+    if (!walking() || typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === 'w' || k === 's') { walk.input = k === 'w' ? 1 : -1; walk.fast = e.shiftKey; e.preventDefault(); }
+  });
+  window.addEventListener('keyup', e => {
+    const k = e.key.toLowerCase();
+    if (k === 'w' || k === 's') walk.input = 0;
+  });
+  window.addEventListener('blur', () => { walk.input = 0; });
+  for (const b of $('issWalk').querySelectorAll('button')) {
+    const stop = () => { walk.input = 0; };
+    b.addEventListener('pointerdown', e => { if (!walking()) return; walk.input = Number(b.dataset.walk); walk.fast = e.shiftKey; b.setPointerCapture(e.pointerId); });
+    b.addEventListener('pointerup', stop);
+    b.addEventListener('pointercancel', stop);
+    b.addEventListener('lostpointercapture', stop);
+  }
+
+  // 視点の操作（外から: ドラッグで回す・ホイールで距離。船内: ドラッグで見回す・ホイールで画角）
   const cv = engine.renderer.domElement;
   const pointers = new Map();
   let lastX = 0, lastY = 0, pinch = 0;
@@ -582,7 +729,8 @@ export function initIss() {
 
   setCam('chase');
   // 共有リンク・確認用: iss=1 で、ISS の表示から始める。t=日時（無ければ現在）、icam=視点、iaz・iel・izoom=視点の向きと寄り、
-  // igo=rise / set / pass（その出来事へ移る）、play=1（止めずに進める）。値は、数・決まった候補としてだけ読む
+  // ieye=x,y,z（船内の目の位置。機体の座標 [m]）か iplace=場所の名前、igo=rise / set / pass（その出来事へ移る）、
+  // play=1（止めずに進める）。値は、数・決まった候補としてだけ読む
   const qp = new URLSearchParams(location.search);
   if (qp.get('iss') === '1') {
     const num = (k, lo, hi) => { const v = parseFloat(qp.get(k)); return qp.has(k) && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : null; };
@@ -596,7 +744,12 @@ export function initIss() {
         if (az != null) chase.az = az;
         if (el != null) chase.el = Math.min(1.45, el);
         if (z != null) chase.dist = Math.max(DIST_MIN, z);
-      } else if (cam === 'cupola') {
+      } else if (cam === 'inside') {
+        // 目の位置（機体の座標）。道筋の上の、いちばん近い点へ寄せる
+        const eye = (qp.get('ieye') ?? '').split(',').map(Number);
+        if (eye.length === 3 && eye.every(v => Number.isFinite(v) && Math.abs(v) < 200)) { snapToRail(_c.set(eye[0], eye[1], eye[2])); markPlace(); }
+        const place = qp.get('iplace');
+        if (place && places.some(p => p.id === place)) goPlace(place);
         if (az != null) head.az = az;
         if (el != null) head.tilt = Math.max(0, el);
         if (z != null) head.fov = Math.min(95, z);
@@ -604,5 +757,13 @@ export function initIss() {
       if (qp.get('ipause') === '1') app.setRunning(false);
     });
   }
-  return { start, close, setCam, go, get active() { return active; }, get camera() { return cam; } };
+  return {
+    start, close, setCam, go, goPlace,
+    get active() { return active; }, get camera() { return cam; },
+    /** 船内の、いまいる場所の名前と、目の位置（機体の座標 [m]）。確認用 */
+    get place() { return inner && cam === 'inside' ? currentPlace().id : null; },
+    get eye() { return [eyeM.x, eyeM.y, eyeM.z].map(v => Math.round(v * 100) / 100); },
+    /** 確認用: 進む（+1）・下がる（−1）・止まる（0）の入力を入れる */
+    walk(input) { walk.input = Math.sign(input); },
+  };
 }
