@@ -29,7 +29,9 @@ export function initCompass() {
       strip.appendChild(label);
     }
   }
-  let shown = false, lastText = '', lastX = NaN, lastLeft = NaN;
+  // 帯は、画面のまん中に置く（css/style.css）。地表モードでは、絵の中心も画面のまん中（js/app.js の updateViewShift）
+  // なので、まん中の印は、画面のまん中に見えている方位を指す
+  let shown = false, lastText = '', lastX = NaN;
   app.tickers.push(() => {
     const on = S.surface && !S.galaxy;
     if (on !== shown) { shown = on; $('compass').classList.toggle('hidden', !on); }
@@ -41,8 +43,5 @@ export function initCompass() {
     // 「仰角」= 視線が地平線から何度上を向いているか（天体の「高度」と同じ角度だが、地面からの高さと紛らわしいので、こう書く）
     const text = `${fmtAzimuth(yaw)} ${Math.round(yaw) % 360}°　仰角 ${Math.round(pitch)}°`;
     if (text !== lastText) { lastText = text; $('compassRead').textContent = text; }
-    // パネルやカードに隠れていない領域のまん中に置く（絵の中心と同じ寄せ方）
-    const left = Math.round(app.viewShiftX());
-    if (left !== lastLeft) { lastLeft = left; $('compass').style.left = `calc(50% + ${left}px)`; }
   });
 }

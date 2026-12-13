@@ -1058,8 +1058,6 @@ let frames = 0;
 // 画面の中央ではなく、空いている所の中央に来る）。投影をずらすだけなので、ラベルもつつく判定もそのまま合う
 // 縦も同じ: 下の再生バーのぶん、中心を少し上へ寄せる
 let viewShift = 0, viewShiftTarget = 0, viewShiftY = 0, viewShiftYTarget = 0, viewShiftW = 0, viewShiftH = 0;
-/** 絵の中心を、画面のまん中から右へ何 px ずらしているか（画面の部品を、同じ所に置くのに使う） */
-export const viewShiftX = () => viewShift;
 function updateViewShift() {
   const w = engine.width, h = engine.height;
   if (frames % 15 === 0) {
@@ -1076,7 +1074,9 @@ function updateViewShift() {
         if (r.height > 0) bottom = Math.max(bottom, h - r.top);
       }
     }
-    viewShiftTarget = (left - right) / 2;
+    // 地表モードでは、左右には寄せない（絵の中心 = 画面のまん中）。見回す視点なので、注目している物がパネルに
+    // 隠れる心配が無く、上の方位の帯の印（視線の方位）を、画面のまん中に置ける
+    viewShiftTarget = S.surface ? 0 : (left - right) / 2;
     viewShiftYTarget = bottom / 2;
   }
   const d = viewShiftTarget - viewShift, dy = viewShiftYTarget - viewShiftY;
