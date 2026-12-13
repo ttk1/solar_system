@@ -145,9 +145,11 @@ function updateCamera(realDt) {
 
   if (cam === 'chase') {
     // 基準の向き: 地球の近くでは局所水平（上 = 地心の反対）、遠くでは黄道の系
+    // 2 つの基準は、高度に応じて少しずつ混ぜる（nearWeight）。1 つの高度で切り替えると、そこを通る時に
+    // カメラが機体のまわりを一気に回り込み、機体が進行方向の軸で回ったように見える
     const near = altitude < 3.0e6;
     _q.setFromRotationMatrix(_m4.makeBasis(eastS, upS, _a.copy(northS).multiplyScalar(-1)));
-    if (!near) _q.identity();
+    _q.slerpQuaternions(_qId, _q, nearWeight(altitude));
     if (jumped) frameQ.copy(_q); else frameQ.slerp(_q, Math.min(1, realDt * 0.8));
     // 形態に合った距離へ（ユーザーが自分で変えていない間だけ）
     const want = CHASE_DIST[phase.config] ?? 100;
@@ -173,7 +175,6 @@ function updateCamera(realDt) {
       mode = phase.id === 'outbound' || phase.id === 'flyby' ? 'moon' : phase.id === 'return' ? 'earth' : dMoon < 6e7 ? 'moon' : 'horizon';
     }
     const fwd = _a;
-    const nearEarth = altitude < 4.0e6;
     if (mode === 'moon') fwd.copy(moonDirS);
     else if (mode === 'earth') fwd.copy(earthDirS);
     else if (mode === 'forward') fwd.copy(noseS);
@@ -186,7 +187,9 @@ function updateCamera(realDt) {
       if (phase.id === 'pad' || phase.id === 'ignition' || (phase.id === 'ascent' && sys.t - T0 < 60)) fwd.copy(noseS);
     }
     fwd.normalize();
-    const up = _b.copy(nearEarth ? upS : _c.set(0, 1, 0));
+    // 機内の「上」: 地球の近くでは地球の反対（地平線が水平に見える）、遠くでは黄道の北。高度に応じて少しずつ混ぜる
+    // （1 つの高度で切り替えると、そこを通る時に、視線の軸のまわりに機内ごと回って見える）
+    const up = _b.set(0, 1, 0).lerp(upS, nearWeight(altitude));
     up.addScaledVector(fwd, -up.dot(fwd));
     if (up.lengthSq() < 1e-6) up.copy(northS);
     up.normalize();
@@ -200,6 +203,11 @@ function updateCamera(realDt) {
     setFov(head.fov);
   }
   if (camera.near !== 1e-9) { camera.near = 1e-9; camera.updateProjectionMatrix(); }
+}
+const _qId = new THREE.Quaternion();
+/** 地球の近さ（1 = 近い、0 = 遠い）: 高度 3,000 km より下で 1、4 万 km より上で 0。間は、高度の対数でなめらかに移る */
+function nearWeight(alt) {
+  return 1 - smoothstep(Math.log(3.0e6), Math.log(4.0e7), Math.log(Math.max(alt, 1)));
 }
 function setFov(f) {
   if (camera.fov !== f) { camera.fov = f; camera.updateProjectionMatrix(); }
