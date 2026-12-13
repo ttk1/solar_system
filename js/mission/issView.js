@@ -14,7 +14,7 @@ import { EARTH, SUN } from '../sim/bodies.js';
 import { YEAR, DAY, DEG, simToUnixMs, unixMsToSim } from '../sim/constants.js';
 import { earthMatrix, mulMTV, surfaceDirection } from '../sim/orientation.js';
 import { $, toast } from '../ui/dom.js';
-import { selectTab, placeName } from '../ui/panel.js';
+import { selectTab, placeName, collapseIfNarrow } from '../ui/panel.js';
 
 const { camera, controls, localScene, localCamera } = engine;
 const SPEED_REAL = Math.log10(1 / YEAR);
@@ -537,6 +537,7 @@ function activate(o = {}) {
     const R = mod.ISS_RANGE;
     $('issData').textContent = `軌道のデータ: ${fmtDay(R.start)} 〜 ${fmtDay(R.end)}（${fmtDay(R.predictedFrom)} より先は予報）`;
   }
+  collapseIfNarrow();        // 狭い画面では、下のシートを畳んで絵を見せる
   // 日時: 指定があればそこへ。無ければ、いまの日時のまま（軌道のデータの範囲の外なら、現在へ移る）
   const R = mod.ISS_RANGE;
   if (o.t != null) app.jumpTo(o.t, { instant: true });

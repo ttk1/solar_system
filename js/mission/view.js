@@ -14,7 +14,7 @@ import { EARTH, MOON, SUN, BODIES } from '../sim/bodies.js';
 import { YEAR } from '../sim/constants.js';
 import { earthMatrix, earthPole, localFrame } from '../sim/orientation.js';
 import { $, toast, fmtDist } from '../ui/dom.js';
-import { selectTab } from '../ui/panel.js';
+import { selectTab, collapseIfNarrow } from '../ui/panel.js';
 
 const { camera, controls, localScene, localCamera } = engine;
 const MU_E = BODIES[EARTH].gm, MU_M = BODIES[MOON].gm;
@@ -631,7 +631,8 @@ function goEvent(id) {
 }
 
 function activate(eventId) {
-  if (active) { goEvent(eventId); return; }
+  // 狭い画面では、場面を選んだら、下のシートを畳んで絵を見せる
+  if (active) { goEvent(eventId); collapseIfNarrow(); return; }
   if (S.mission && S.mission !== view) S.mission.close();      // ISS の表示（js/mission/issView.js）を出していたら、終える
   if (S.surface) app.setSurface(false);
   if (S.galaxy) app.setGalaxyScale(false);
@@ -650,6 +651,7 @@ function activate(eventId) {
   setLinesVisible(true);
   $('mission').classList.remove('hidden');
   selectTab('mission');
+  collapseIfNarrow();
   goEvent(eventId);
   if (urlOpts) {
     const o = urlOpts;

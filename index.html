@@ -46,6 +46,8 @@
   </header>
 
   <div id="panelBody">
+    <!-- 狭い画面（下からのシート）だけに出る、シートを閉じるつまみ -->
+    <button id="sheetClose" title="パネルを閉じる" aria-label="パネルを閉じる"><i></i></button>
     <div id="tabs" role="tablist" aria-label="パネルの内容">
       <button role="tab" id="tabBtnBodies" data-tab="bodies" aria-controls="secBodies" aria-selected="true">天体</button>
       <button role="tab" id="tabBtnView" data-tab="view" aria-controls="secView" aria-selected="false" tabindex="-1">表示</button>
@@ -234,8 +236,9 @@
       <div id="missionPhase" class="card-kicker"></div>
       <div id="missionMet" class="card-figure"></div>
     </div>
-    <button id="missionClose" class="icon-btn" title="ミッションの表示を終える（Esc）" aria-label="ミッションの表示を終える">
+    <button id="missionClose" class="icon-btn end-btn" title="ミッションの表示を終える（Esc）" aria-label="ミッションの表示を終える">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      <span class="end-label">終える</span>
     </button>
   </header>
   <dl id="missionTelemetry"></dl>
@@ -263,8 +266,9 @@
       <div class="card-kicker">ISS の真下の地点</div>
       <div id="issPlace" class="card-figure"></div>
     </div>
-    <button id="issClose" class="icon-btn" title="ISS の表示を終える（Esc）" aria-label="ISS の表示を終える">
+    <button id="issClose" class="icon-btn end-btn" title="ISS の表示を終える（Esc）" aria-label="ISS の表示を終える">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      <span class="end-label">終える</span>
     </button>
   </header>
   <dl id="issTelemetry"></dl>

@@ -87,10 +87,12 @@ function setCollapsed(c) {
   $('panelToggle').setAttribute('aria-expanded', String(!c));
   // 狭い画面でシートを開いた時は、上のカード（天体の情報・ミッションの計器）を見出しだけに畳む（重なるため）
   if (!c && narrow.matches) for (const id of ['info', 'mission', 'iss']) $(id).classList.add('compact');
+  // シートを閉じたら、ミッション・ISS の計器は開いた形へ戻す（視点のボタンなどが、見出しの下にある）
+  if (c && narrow.matches) for (const id of ['mission', 'iss']) $(id).classList.remove('compact');
 }
 const isCollapsed = () => $('panel').classList.contains('collapsed');
 /** 狭い画面では、選んだ後に絵が見えるよう、シートを畳む */
-function collapseIfNarrow() {
+export function collapseIfNarrow() {
   if (narrow.matches) setCollapsed(true);
 }
 
@@ -130,6 +132,7 @@ function initTabs() {
     });
   }
   $('panelToggle').addEventListener('click', () => setCollapsed(!isCollapsed()));
+  $('sheetClose').addEventListener('click', () => setCollapsed(true));
   setCollapsed(narrow.matches);   // 狭い画面では、はじめは畳む
 }
 

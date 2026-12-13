@@ -235,6 +235,8 @@ select { display: block; width: 100%; margin-top: 4px; }
 .card { position: fixed; top: 12px; right: 12px; z-index: 20; width: 272px; max-width: calc(100vw - 24px); padding: 12px 14px 14px; }
 .card header, .help-box header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
 .card header .icon-btn, .help-box header .icon-btn { margin: -6px -8px 0 0; }
+/* ミッション・ISS を終えるボタン: 広い画面では ×。狭い画面では「終える」と書く（下の「狭い画面」） */
+.end-label, #sheetClose { display: none; }
 .card-title { font-size: 15px; font-weight: 600; }
 .card-kicker { font-size: 11.5px; color: var(--accent); min-height: 17px; }
 .card-figure { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.3; }
@@ -361,7 +363,15 @@ body.ui-hidden #panel, body.ui-hidden .card, body.ui-hidden #transport, body.ui-
   #clockSub { display: none; }
   #gotoRow { margin: 6px 8px 6px 0; }
   #panelBody { left: 8px; right: 8px; bottom: calc(76px + var(--safe-b)); max-height: min(58dvh, calc(100dvh - 150px)); border-top: 1px solid var(--line); }
-  .card { top: calc(60px + var(--safe-t)); left: 8px; right: 8px; width: auto; max-width: none; max-height: 46dvh; overflow-y: auto; padding: 10px 12px 12px; }
+  /* シートの上の端の、閉じるつまみ（シートには、ほかに閉じる所が無い。無いと、すぐ上のカードの × を押してしまう） */
+  #sheetClose { display: flex; flex: 0 0 auto; width: 100%; height: 24px; align-items: center; justify-content: center; padding: 0; background: none; border: 0; }
+  #sheetClose i { width: 40px; height: 4px; border-radius: 2px; background: var(--line-strong); }
+  /* カードは、時計の帯の下に、すき間を空けて置く（帯の高さは 約 52px） */
+  .card { top: calc(68px + var(--safe-t)); left: 8px; right: 8px; width: auto; max-width: none; max-height: 46dvh; overflow-y: auto; padding: 10px 12px 12px; }
+  /* ミッション・ISS を終えるボタンは、× ではなく「終える」と書く（シートを閉じる × と取り違えないように） */
+  .card header .end-btn { width: auto; height: 30px; margin: -2px -2px 0 0; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r-ctl); font-size: 11.5px; color: var(--text-2); }
+  .end-btn svg { display: none; }
+  .end-btn .end-label { display: inline; }
   /* 見出しを押すと、数値の並びを畳んで絵を広く見せる */
   .card header > div { cursor: pointer; flex: 1; }
   .card.compact > :not(header) { display: none; }
