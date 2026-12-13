@@ -1,0 +1,197 @@
+// 物理・暦・探索のテスト（node:test。scripts/test.sh がコンテナの中で回す）。
+//
+// 参照値は、実際の暦（NASA/JPL HORIZONS、国立天文台・NASA の日食・月食の予報）から取ったもの。
+// 許す幅は「このモデルで出る誤差」を測ったうえで、少し余裕を持たせて決めてある（変えて通す前に、原因を調べる）。
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { AU, DAY, YEAR, DEG, EPOCH_JD } from '../js/sim/constants.js';
+import { PHYS_DT, osculatingElements } from '../js/sim/nbody.js';
+import { BODIES, COMETS, SUN, EARTH, MOON, bodyIndex } from '../js/sim/bodies.js';
+import { earthMatrix, greenwichSiderealTime, directionToLatLon, bodyMatrix, mulMV } from '../js/sim/orientation.js';
+import {
+  runSync, alignmentSpread, searchAlignment, searchSolarEclipse, searchLunarEclipse, solarEclipseInfo,
+} from '../js/sim/events.js';
+import { newSystem, utc, iso, systemAt, minutesBetween } from './helpers.mjs';
+
+const TOKYO = [35.68, 139.77];
+
+test('エネルギー保存: 100 年の積分で、ニュートンのエネルギーの相対変化が 1e-8 未満', () => {
+  // energy() はニュートンの範囲（運動エネルギー＋点質量のポテンシャル）だけを数える。相対論の補正と J2 の
+  // ポテンシャルは入っていないので、そのぶん（v²/c² ≈ 1e-8 の程度）は揺れる。積分が壊れると桁違いに大きくなる
+  const sys = newSystem();
+  const e0 = sys.energy();
+  sys.advanceTo(100 * YEAR, PHYS_DT);
+  const rel = Math.abs((sys.energy() - e0) / e0);
+  console.log(`  エネルギーの相対変化 ${rel.toExponential(2)}`);
+  assert.ok(rel < 1e-8, `相対変化 ${rel}`);
+});
+
+test('時間対称: 50 年進めて戻すと元の位置に戻る（1 km 未満）', () => {
+  const sys = newSystem();
+  const p0 = Float64Array.from(sys.p);
+  sys.advanceTo(50 * YEAR, PHYS_DT);
+  sys.advanceTo(0, PHYS_DT);
+  let worst = 0;
+  for (let i = 0; i < BODIES.length * 3; i++) worst = Math.max(worst, Math.abs(sys.p[i] - p0[i]));
+  console.log(`  最大のずれ ${worst.toFixed(1)} m`);
+  assert.ok(worst < 1000, `最大のずれ ${worst} m`);
+});
+
+test('HORIZONS との突き合わせ: 2026-04-06 の地球と月（太陽系重心基準）', () => {
+  // 2026-Apr-06 00:00 TDB（JD 2461136.5）。km, km/s。黄道 J2000
+  const ref = {
+    earth: [-1.443521395284100e8, -4.167260144837964e7, 2.141387484037876e4],
+    moon: [-1.445541874451268e8, -4.202057437876873e7, -1.455972608015686e4],
+  };
+  const sys = newSystem();
+  sys.advanceTo((2461136.5 - EPOCH_JD) * DAY, PHYS_DT);
+  const err = id => {
+    const i = bodyIndex(id) * 3;
+    return Math.hypot(sys.p[i] / 1000 - ref[id][0], sys.p[i + 1] / 1000 - ref[id][1], sys.p[i + 2] / 1000 - ref[id][2]);
+  };
+  const eEarth = err('earth'), eMoon = err('moon');
+  // 地球から見た月の位置（相対）の誤差
+  const rel = [0, 1, 2].map(k => (sys.p[MOON * 3 + k] - sys.p[EARTH * 3 + k]) / 1000 - (ref.moon[k] - ref.earth[k]));
+  const eRel = Math.hypot(...rel);
+  console.log(`  地球 ${eEarth.toFixed(0)} km / 月 ${eMoon.toFixed(0)} km / 地球から見た月 ${eRel.toFixed(0)} km`);
+  assert.ok(eEarth < 2000, `地球 ${eEarth} km`);
+  assert.ok(eRel < 2000, `地球から見た月 ${eRel} km`);
+});
+
+test('グリニッジ恒星時: J2000.0（2000-01-01 12:00 UT1）で 280.4606°', () => {
+  // UT1 ≒ UTC として扱うので、2000 年当時のうるう秒との差（5 秒 = 0.02°）は許す
+  const gmst = greenwichSiderealTime(utc('2000-01-01T12:00:00Z')) / DEG;
+  assert.ok(Math.abs(gmst - 280.4606) < 0.03, `GMST ${gmst}`);
+});
+
+test('太陽直下点: 2026 年の春分の日の 12:00 UTC に、赤道のほぼ真上・東経 1.9° 付近', () => {
+  // 春分は 2026-03-20 14:46 UTC。均時差は −7 分 25 秒ほどで、12:00 UTC の太陽直下点はグリニッジの東 1.85°
+  const sys = systemAt('2026-03-20T12:00:00Z');
+  const m = earthMatrix(sys.t, new Float64Array(9));
+  const dir = sys.rel(SUN, EARTH, [0, 0, 0]);
+  const { lat, lon } = directionToLatLon(m, dir);
+  console.log(`  太陽直下点 緯度 ${lat.toFixed(3)}° 経度 ${lon.toFixed(3)}°`);
+  assert.ok(Math.abs(lat - (-0.05)) < 0.1, `緯度 ${lat}`);
+  assert.ok(Math.abs(lon - 1.85) < 0.15, `経度 ${lon}`);
+});
+
+test('月の向き: 表側（経度 0°）がほぼ地球を向く（秤動の範囲内）', () => {
+  for (const d of ['2012-05-20T00:00:00Z', '2026-04-06T00:00:00Z', '2030-06-01T00:00:00Z']) {
+    const sys = systemAt(d);
+    const m = bodyMatrix(BODIES[MOON], sys.t, new Float64Array(9));
+    const { lat, lon } = directionToLatLon(m, sys.rel(EARTH, MOON, [0, 0, 0]));
+    // 秤動は経度 ±8°・緯度 ±7° ほど
+    assert.ok(Math.abs(lon) < 9 && Math.abs(lat) < 8, `${d}: 地球直下点 緯度 ${lat.toFixed(2)}° 経度 ${lon.toFixed(2)}°`);
+  }
+});
+
+test('土星の環の傾き: 2025 年 3 月に地球から見てほぼ真横（環の消失）、2032 年ごろに最大', () => {
+  const tiltAt = d => {
+    const sys = systemAt(d);
+    const sat = bodyIndex('saturn');
+    const m = bodyMatrix(BODIES[sat], sys.t, new Float64Array(9));
+    const pole = mulMV(m, [0, 0, 1], [0, 0, 0]);
+    const toEarth = sys.rel(EARTH, sat, [0, 0, 0]);
+    const r = Math.hypot(...toEarth);
+    return Math.asin((pole[0] * toEarth[0] + pole[1] * toEarth[1] + pole[2] * toEarth[2]) / r) / DEG;
+  };
+  const edge = tiltAt('2025-03-23T00:00:00Z');   // 環の平面を地球が横切ったのは 2025-03-23
+  const open = tiltAt('2032-05-01T00:00:00Z');   // 2032 年に南側が最大（約 −27°）
+  console.log(`  環の傾き 2025-03-23: ${edge.toFixed(2)}° / 2032-05: ${open.toFixed(2)}°`);
+  assert.ok(Math.abs(edge) < 0.5, `2025-03-23 の傾き ${edge}`);
+  assert.ok(Math.abs(open) > 25, `2032 年の傾き ${open}`);
+});
+
+test('日食: 2012-05-21 朝、東京で金環日食（最大食 07:34 JST ごろ）', () => {
+  const sys = systemAt('2012-05-01T00:00:00Z');
+  const r = runSync(searchSolarEclipse(sys, ...TOKYO));
+  assert.ok(r, '見つからない');
+  const dMin = minutesBetween(r.t, '2012-05-20T22:34:30Z');
+  console.log(`  ${iso(r.t)} ${r.kind} 食分 ${r.magnitude.toFixed(3)}（実際との差 ${dMin.toFixed(1)} 分）`);
+  assert.equal(r.kind, 'annular');
+  assert.ok(Math.abs(dMin) < 3, `最大食の時刻の差 ${dMin} 分`);
+});
+
+test('日食: 2030-06-01 夕方、東京で部分日食（最大食 17:07 JST ごろ）', () => {
+  const sys = systemAt('2026-12-13T00:00:00Z');
+  const r = runSync(searchSolarEclipse(sys, ...TOKYO));
+  assert.ok(r, '見つからない');
+  const dMin = minutesBetween(r.t, '2030-06-01T08:07:00Z');
+  console.log(`  ${iso(r.t)} ${r.kind} 食分 ${r.magnitude.toFixed(3)}（実際との差 ${dMin.toFixed(1)} 分）`);
+  assert.equal(r.kind, 'partial');
+  assert.ok(Math.abs(dMin) < 5, `最大食の時刻の差 ${dMin} 分`);
+});
+
+test('日食: 過去向きの探索で、2012-06-01 から 2012-05-21 の金環日食に戻る', () => {
+  const sys = systemAt('2012-06-01T00:00:00Z');
+  const r = runSync(searchSolarEclipse(sys, ...TOKYO, { dir: -1 }));
+  assert.ok(r, '見つからない');
+  assert.ok(Math.abs(minutesBetween(r.t, '2012-05-20T22:34:30Z')) < 3, iso(r.t));
+});
+
+test('月食: 2025-03-14 の皆既月食（最大 06:58:47 UTC、本影食分 1.18）', () => {
+  const sys = systemAt('2025-01-01T00:00:00Z');
+  const r = runSync(searchLunarEclipse(sys));
+  assert.ok(r, '見つからない');
+  const dMin = minutesBetween(r.t, '2025-03-14T06:58:47Z');
+  console.log(`  ${iso(r.t)} ${r.kind} 食分 ${r.magnitude.toFixed(3)}（実際との差 ${dMin.toFixed(1)} 分）`);
+  assert.equal(r.kind, 'total');
+  assert.ok(Math.abs(dMin) < 4, `最大の時刻の差 ${dMin} 分`);
+  assert.ok(Math.abs(r.magnitude - 1.178) < 0.05, `食分 ${r.magnitude}`);
+});
+
+test('月食: 2026-03-03 の皆既月食（最大 11:33:40 UTC）', () => {
+  const sys = systemAt('2025-10-01T00:00:00Z');
+  const r = runSync(searchLunarEclipse(sys));
+  assert.ok(r, '見つからない');
+  const dMin = minutesBetween(r.t, '2026-03-03T11:33:40Z');
+  console.log(`  ${iso(r.t)} ${r.kind} 食分 ${r.magnitude.toFixed(3)}（実際との差 ${dMin.toFixed(1)} 分）`);
+  assert.equal(r.kind, 'total');
+  assert.ok(Math.abs(dMin) < 4, `最大の時刻の差 ${dMin} 分`);
+});
+
+test('惑星直列: 元期から探すと 2161 年 5 月（全惑星が約 69° の弧）', () => {
+  const sys = newSystem();
+  const r = runSync(searchAlignment(sys));
+  assert.ok(r, '見つからない');
+  console.log(`  ${iso(r.t)} 弧 ${(r.spread / DEG).toFixed(1)}°`);
+  assert.equal(iso(r.t).slice(0, 7), '2161-05');
+  assert.ok(Math.abs(r.spread / DEG - 69) < 3, `弧 ${r.spread / DEG}`);
+  assert.ok(alignmentSpread(sys) > 90 * DEG, '探索が元の系を動かした');
+});
+
+test('彗星: 近日点通過の時刻と距離が、HORIZONS の軌道要素と合う', () => {
+  const failures = [];
+  for (let q = 0; q < COMETS.length; q++) {
+    const c = COMETS[q];
+    const sys = newSystem({ comets: true });
+    const tp = (c.perihelionJD - EPOCH_JD) * DAY;
+    // 近日点の 3 日前まで進め、そこから 0.002 日刻みで太陽との距離の最小を探す
+    sys.advanceTo(tp - Math.sign(tp) * 3 * DAY, PHYS_DT);
+    const dt = Math.sign(tp) * 0.002 * DAY;
+    let best = Infinity, bestT = 0;
+    for (let k = 0; k < 3000; k++) {
+      sys.step(dt);
+      const r = Math.hypot(sys.pp[q * 3] - sys.p[0], sys.pp[q * 3 + 1] - sys.p[1], sys.pp[q * 3 + 2] - sys.p[2]);
+      if (r < best) { best = r; bestT = sys.t; }
+    }
+    const dDays = (bestT - tp) / DAY, qAU = best / AU;
+    console.log(`  ${c.name}: 近日点 ${iso(bestT)}（差 ${dDays.toFixed(3)} 日）、距離 ${qAU.toFixed(5)} AU（参照 ${c.perihelionAU}）`);
+    // 非重力効果（ガスの噴出）を入れていないので、元期から遠い彗星ほどずれる
+    if (Math.abs(dDays) > 0.1) failures.push(`${c.name}: 近日点通過の差 ${dDays} 日`);
+    if (Math.abs(qAU - c.perihelionAU) > 0.0005) failures.push(`${c.name}: 近日点距離 ${qAU}`);
+  }
+  assert.deepEqual(failures, []);
+});
+
+test('軌道要素: 地球の公転周期が約 1 年、離心率が約 0.0167', () => {
+  const sys = newSystem();
+  // 地球‐月の重心で見る
+  const ge = sys.gm[EARTH], gm = sys.gm[MOON], w = ge + gm;
+  const r = [0, 1, 2].map(k => (ge * sys.p[EARTH * 3 + k] + gm * sys.p[MOON * 3 + k]) / w - sys.p[k]);
+  const v = [0, 1, 2].map(k => (ge * sys.v[EARTH * 3 + k] + gm * sys.v[MOON * 3 + k]) / w - sys.v[k]);
+  const el = osculatingElements(r, v, sys.gm[SUN] + w);
+  assert.ok(Math.abs(el.period / DAY - 365.256) < 0.2, `周期 ${el.period / DAY} 日`);
+  assert.ok(Math.abs(el.e - 0.0167) < 0.001, `離心率 ${el.e}`);
+});

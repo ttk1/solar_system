@@ -1,0 +1,135 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(bash scripts/test.sh*)",
+      "Bash(bash scripts/e2e.sh*)",
+      "Bash(bash scripts/test-hooks.sh)",
+      "Bash(sh scripts/check-secrets.sh *)",
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(docker ps*)",
+      "Bash(docker image ls*)"
+    ],
+    "ask": [
+      "Bash(bash scripts/vendor-three.sh*)",
+      "Bash(bash scripts/serve.sh*)",
+      "Bash(docker pull*)",
+      "Bash(docker image pull*)",
+      "Bash(docker rmi*)",
+      "Bash(docker image rm*)",
+      "PowerShell(*docker pull*)",
+      "PowerShell(*docker rmi*)",
+      "Bash(git push*)",
+      "Bash(git -C * push*)",
+      "Bash(git -c * push*)",
+      "PowerShell(*git push*)",
+      "PowerShell(*git* push *)",
+      "Bash(git config*core.hooksPath*)",
+      "Bash(git remote*)"
+    ],
+    "deny": [
+      "Bash(node:*)",
+      "Bash(npm:*)",
+      "Bash(npx:*)",
+      "Bash(pnpm:*)",
+      "Bash(yarn:*)",
+      "Bash(bun:*)",
+      "Bash(deno:*)",
+      "Bash(python:*)",
+      "Bash(python3:*)",
+      "Bash(py:*)",
+      "Bash(pip:*)",
+      "Bash(pip3:*)",
+      "Bash(uv:*)",
+      "Bash(uvx:*)",
+      "PowerShell(node:*)",
+      "PowerShell(npm:*)",
+      "PowerShell(npx:*)",
+      "PowerShell(pnpm:*)",
+      "PowerShell(yarn:*)",
+      "PowerShell(bun:*)",
+      "PowerShell(deno:*)",
+      "PowerShell(python:*)",
+      "PowerShell(python3:*)",
+      "PowerShell(py:*)",
+      "PowerShell(pip:*)",
+      "PowerShell(pip3:*)",
+      "PowerShell(uv:*)",
+      "PowerShell(uvx:*)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Edit(./.env)",
+      "Write(./.env)",
+      "Bash(*printenv*)",
+      "Bash(*compose*config*)",
+      "Bash(*docker*inspect*)",
+      "Bash(*system prune*)",
+      "Bash(*volume prune*)",
+      "Bash(*image prune*)",
+      "Bash(git push*--force*)",
+      "Bash(git push* -f*)",
+      "Bash(git push*+*)",
+      "Bash(git push*--mirror*)",
+      "Bash(git push*--delete*)",
+      "Bash(git commit* -an*)",
+      "Bash(git commit* -na*)",
+      "Bash(git add* -f*)",
+      "Bash(git add* --force*)",
+      "Bash(git diff*--output*)",
+      "Bash(git log*--output*)",
+      "Bash(git diff*--no-index*)",
+      "Bash(git*--ext-diff*)",
+      "Bash(*--no-verify*)",
+      "Bash(git commit* -n*)",
+      "Bash(*hooksPath=*)",
+      "Bash(*unset*hooksPath*)",
+      "Bash(*hooksPath /dev/null*)",
+      "Bash(*hooksPath \"\"*)",
+      "Bash(*gpgsign=false*)",
+      "PowerShell(*printenv*)",
+      "PowerShell(*compose*config*)",
+      "PowerShell(*docker*inspect*)",
+      "PowerShell(*prune*)",
+      "PowerShell(*git push*--force*)",
+      "PowerShell(*--no-verify*)",
+      "PowerShell(*hooksPath*)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/doc_reminder.sh\" start",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/docker_guard.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/doc_reminder.sh\" stop",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

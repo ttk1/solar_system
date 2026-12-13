@@ -1,0 +1,228 @@
+// 画面の確認。本物の Chromium でページを開き、起動・表示・操作を確かめて、スクリーンショットを撮る。
+// scripts/e2e.sh から、Playwright 公式イメージの中で呼ぶ（ネットワークなし）。npm のパッケージは使わず、
+// Node 標準の fetch と WebSocket で Chromium を直接操作する（CDP）。
+//
+// 使い方（bash scripts/e2e.sh …）:
+//   （引数なし）            決まった場面（下の SCENES）を全部開いて確かめ、shots/<名前>.png を撮る
+//   --only a,b              名前を選んで回す
+//   --list                  場面の一覧を出して終わる
+//   --shot 名前=クエリ      その場の場面を 1 つ足して撮る。クエリは index.html の後ろに付ける文字列（例: 'x=?t=2030-06-01T08:07Z&focus=3'）。
+//                           何回でも書ける。これを書くと SCENES は回さない（--only と併用すれば両方）
+//   --page パス             index.html の代わりに開くページ（例: tools/dev/models.html。--shot と一緒に使う）
+//   --eval 式               --shot の場面で、撮る前にページの中で実行する式（window.__app を使える）
+//   --wait ミリ秒           --shot の場面で、撮る前に待つ時間（既定 1500）
+//   --size 幅x高さ          画面の大きさ（既定 1280x800）
+//
+// 確かめること（どの場面でも）: ページが「準備完了」（<html data-ready="1">）になる、コンソールにエラー・警告が無い、
+// CSP 違反が無い、このサーバー以外への通信が無い。場面ごとの check は、ページの中の window.__app を読んで判定する。
+//
+// コンテナには GPU が無いので、WebGL はソフトウェア描画（SwiftShader）で動く。描画の経路は本物と同じだが遅く
+// （1 秒に数コマ）、fps はここでは測れない。見た目は、撮った絵を人（か Claude の Read ツール）が見て確かめる。
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { access, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+import { createStaticServer } from './serve.mjs';
+
+const PORT = 4173;
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+const SHOTS = '/shots';
+const WORK = '/tmp/e2e';
+
+// ---- 決まった場面 ----
+// query: index.html の後ろに付ける。jump=1 は「早送りの演出なしで、その日時へすぐ移る」（確認用）。
+// before: 撮る前にページの中で実行する関数（文字列にして送る）。check: 状態を読んで、だめなら理由を返す関数。
+const SCENES = [
+  { name: 'boot', what: '起動した直後（既定の全体ビュー）', query: '', wait: 2500,
+    check: s => (s.bodies === 10 ? null : `天体の数 ${s.bodies}`) },
+  { name: 'earth', what: '地球に注目（実スケール。昼夜の境・大気・雲）', query: '?t=2026-06-21T03:00Z&jump=1&real=1&focus=3', wait: 3000 },
+  { name: 'saturn', what: '土星に注目（環と影）', query: '?t=2026-12-13T00:00Z&jump=1&real=1&focus=7', wait: 3000 },
+  { name: 'jupiter', what: '木星に注目', query: '?t=2026-12-13T00:00Z&jump=1&real=1&focus=6', wait: 3000 },
+  { name: 'surface-day', what: '地表モード: 東京の昼', query: '?t=2026-06-21T03:00Z&jump=1&surface=1&yaw=180&pitch=40', wait: 3000 },
+  { name: 'surface-night', what: '地表モード: 東京の夜（星座線つき）', query: '?t=2026-12-13T13:00Z&jump=1&surface=1&const=1&yaw=180&pitch=40', wait: 3000 },
+  { name: 'eclipse-2012', what: '地表モード: 2012-05-21 東京の金環日食', query: '?t=2012-05-20T22:34Z&jump=1&surface=1&look=sun&fov=8', wait: 3000 },
+  { name: 'mobile', what: 'スマホの幅（パネルは畳まれる）', query: '', wait: 2500, size: [390, 780] },
+];
+
+// ---- 引数 ----
+const args = process.argv.slice(2);
+const opt = { only: null, shots: [], page: 'index.html', evals: [], wait: 1500, size: [1280, 800], list: false };
+for (let i = 0; i < args.length; i++) {
+  const a = args[i], next = () => args[++i];
+  if (a === '--only') opt.only = next().split(',');
+  else if (a === '--shot') { const v = next(); const k = v.indexOf('='); opt.shots.push({ name: v.slice(0, k), query: v.slice(k + 1) }); }
+  else if (a === '--page') opt.page = next();
+  else if (a === '--eval') opt.evals.push(next());
+  else if (a === '--wait') opt.wait = Number(next());
+  else if (a === '--size') opt.size = next().split('x').map(Number);
+  else if (a === '--list') opt.list = true;
+  else { console.error(`不明な引数: ${a}`); process.exit(2); }
+}
+if (opt.list) {
+  for (const s of SCENES) console.log(`${s.name.padEnd(16)} ${s.what}`);
+  process.exit(0);
+}
+let scenes = [];
+if (!opt.shots.length || opt.only) scenes = SCENES.filter(s => !opt.only || opt.only.includes(s.name));
+for (const s of opt.shots) scenes.push({ name: s.name, what: 'その場の場面', query: s.query, wait: opt.wait, page: opt.page, evals: opt.evals, adhoc: true });
+
+// ソフトウェア描画で必ず出る、害の無い知らせ
+const EXPECTED = /Automatic fallback to software WebGL|GPU stall due to ReadPixels|GL Driver Message \(OpenGL, Performance/;
+
+async function findChromium() {
+  const root = '/ms-playwright';
+  const dir = (await readdir(root)).find(name => /^chromium-\d+$/.test(name));
+  for (const sub of ['chrome-linux64', 'chrome-linux']) {
+    const path = join(root, dir ?? '', sub, 'chrome');
+    try { await access(path); return path; } catch { /* 次の候補 */ }
+  }
+  throw new Error('Chromium が見つからない');
+}
+
+/** Chromium との通信（CDP） */
+class Cdp {
+  #socket; #nextId = 0; #pending = new Map(); #listeners = new Set();
+  sessionId;
+  static async connect(url) {
+    const socket = new WebSocket(url);
+    await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = () => reject(new Error('Chromium に接続できない')); });
+    return new Cdp(socket);
+  }
+  constructor(socket) {
+    this.#socket = socket;
+    socket.onmessage = ({ data }) => {
+      const message = JSON.parse(data);
+      if (message.id === undefined) { for (const l of this.#listeners) l(message); return; }
+      const { resolve, reject, method } = this.#pending.get(message.id);
+      this.#pending.delete(message.id);
+      if (message.error) reject(new Error(`${method}: ${message.error.message}`)); else resolve(message.result);
+    };
+  }
+  send(method, params = {}) {
+    const id = ++this.#nextId;
+    const sessionId = /^(Target|Browser)\./.test(method) ? undefined : this.sessionId;
+    return new Promise((resolve, reject) => {
+      this.#pending.set(id, { resolve, reject, method });
+      this.#socket.send(JSON.stringify({ id, method, params, sessionId }));
+    });
+  }
+  on(listener) { this.#listeners.add(listener); }
+  close() { this.#socket.close(); }
+}
+
+let browsers = 0;
+/** Chromium を 1 つ立てる（まっさらなプロファイル）。場面ごとに立て直して、前の場面の状態を引きずらない */
+async function openBrowser(chromiumPath, [width, height]) {
+  const index = browsers++;
+  const debugPort = 9222 + index;
+  const profile = join(WORK, `profile-${index}`);
+  await rm(profile, { recursive: true, force: true });
+  // 権限を落としたコンテナではサンドボックスを作れないので外す（開くのは手元のリポジトリだけ）。
+  // GPU が無いので、WebGL はソフトウェア描画（SwiftShader）を明示的に許す
+  const chromium = spawn(chromiumPath, [
+    '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--no-first-run',
+    '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
+    `--window-size=${width},${height}`, `--remote-debugging-port=${debugPort}`, `--user-data-dir=${profile}`, 'about:blank',
+  ], { stdio: 'ignore' });
+  const exited = new Promise(resolve => chromium.once('exit', resolve));
+  let cdp;
+  const close = async () => {
+    cdp?.close();
+    chromium.kill();
+    if (await Promise.race([exited.then(() => true), sleep(5000).then(() => false)]) === false) chromium.kill('SIGKILL');
+    await rm(profile, { recursive: true, force: true }).catch(() => {});
+  };
+  try {
+    let page;
+    for (let i = 0; !page; i++) {
+      try {
+        const targets = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
+        page = targets.find(t => t.type === 'page');
+      } catch (e) { if (i > 300) throw e; }
+      if (!page) { if (i > 300) throw new Error('Chromium のページができない'); await sleep(100); }
+    }
+    const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${debugPort}/json/version`)).json();
+    cdp = await Cdp.connect(webSocketDebuggerUrl);
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: page.id, flatten: true });
+    cdp.sessionId = sessionId;
+
+    const problems = [], requests = [];
+    cdp.on(({ method, params }) => {
+      if (method === 'Runtime.exceptionThrown') problems.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
+      else if (method === 'Runtime.consoleAPICalled' && ['error', 'warning', 'assert'].includes(params.type)) problems.push(params.args.map(a => a.value ?? a.description).join(' '));
+      else if (method === 'Log.entryAdded' && ['error', 'warning'].includes(params.entry.level)) problems.push(`${params.entry.text} ${params.entry.url ?? ''}`);
+      else if (method === 'Network.requestWillBeSent') requests.push(params.request.url);
+    });
+    for (const domain of ['Page', 'Runtime', 'Log', 'Network']) await cdp.send(`${domain}.enable`);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 600 });
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+
+    const evaluate = async expression => {
+      const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+      if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+      return result.value;
+    };
+    return { cdp, close, problems, requests, evaluate };
+  } catch (e) { await close(); throw e; }
+}
+
+async function runScene(chromiumPath, scene) {
+  const t0 = Date.now();
+  const b = await openBrowser(chromiumPath, scene.size ?? opt.size);
+  const failures = [];
+  try {
+    await b.cdp.send('Page.navigate', { url: `${ORIGIN}/${scene.page ?? 'index.html'}${scene.query ?? ''}` });
+    // 準備完了（<html data-ready="1">）を待つ。開発用のページ（tools/dev/）も同じ印を出す
+    const deadline = Date.now() + 90_000;
+    let ready = false;
+    while (Date.now() < deadline) {
+      try { ready = await b.evaluate('document.documentElement.dataset.ready === "1"'); } catch { /* 読み込み中 */ }
+      if (ready) break;
+      await sleep(250);
+    }
+    if (!ready) failures.push('準備完了にならない（90 秒）');
+    for (const code of scene.evals ?? []) await b.evaluate(code);
+    if (scene.before) await b.evaluate(`(${scene.before})()`);
+    // 描画が落ち着くのを待つ: 決まった時間と、描画のコマが 3 つ進むこと
+    await Promise.all([sleep(scene.wait ?? 1500), Promise.race([
+      b.evaluate('new Promise(r => { let k = 0; const f = () => (++k >= 3 ? r(true) : requestAnimationFrame(f)); requestAnimationFrame(f); })'),
+      sleep(30_000),
+    ])]);
+    const { data } = await b.cdp.send('Page.captureScreenshot', { format: 'png' });
+    await writeFile(join(SHOTS, `${scene.name}.png`), Buffer.from(data, 'base64'));
+    if (scene.check) {
+      const state = await b.evaluate('window.__app ? window.__app.state() : null');
+      const why = state ? scene.check(state) : '状態を読めない（window.__app が無い）';
+      if (why) failures.push(why);
+    }
+    const bad = b.problems.filter(p => !EXPECTED.test(p));
+    for (const p of bad) failures.push(`コンソール: ${p.slice(0, 600)}`);
+    const outside = b.requests.filter(u => !u.startsWith(ORIGIN) && !u.startsWith('data:') && !u.startsWith('blob:') && u !== 'about:blank');
+    for (const u of outside) failures.push(`外部への通信: ${u}`);
+  } catch (e) {
+    failures.push(`例外: ${e.message}`);
+  } finally {
+    await b.close();
+  }
+  const sec = ((Date.now() - t0) / 1000).toFixed(1);
+  if (failures.length) {
+    console.log(`NG  ${scene.name}（${scene.what}、${sec} 秒）`);
+    for (const f of failures) console.log(`      ${f}`);
+  } else {
+    console.log(`OK  ${scene.name}（${scene.what}、${sec} 秒）→ shots/${scene.name}.png`);
+  }
+  return failures.length === 0;
+}
+
+await mkdir(WORK, { recursive: true });
+const server = createStaticServer('/work');
+await new Promise(resolve => server.listen(PORT, '127.0.0.1', resolve));
+const chromiumPath = await findChromium();
+let ng = 0;
+for (const scene of scenes) if (!(await runScene(chromiumPath, scene))) ng++;
+server.close();
+console.log(`\n画面の確認: ${scenes.length - ng} / ${scenes.length} 場面 OK${ng ? `、NG ${ng}` : ''}`);
+assert.ok(true);
+process.exit(ng ? 1 : 0);

@@ -1,0 +1,19 @@
+# この PC の状態のメモ（CLAUDE.md の「文書の役割」）
+/HANDOFF.md
+
+# 画面の確認（scripts/e2e.sh）のスクリーンショット
+shots/
+*.log
+
+# 個人の Claude Code の設定、作業用の worktree
+.claude/settings.local.json
+.claude/worktrees/
+
+# 鍵のファイル（このリポジトリでは使わない）
+.env
+.env.*
+
+# npm の依存は使わない（package.json を置かない）。紛れ込んでも追跡しない
+node_modules/
+
+.DS_Store

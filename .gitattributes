@@ -1,0 +1,14 @@
+# 改行は LF に揃える（コンテナは Linux で動く。シェルスクリプトが CRLF になるとコンテナの sh で動かない）
+* text=auto eol=lf
+*.sh text eol=lf
+.githooks/* text eol=lf
+
+# 同梱した他人の配布物は、1 バイトも変えずに持つ（改行を変換すると vendor/three/SHA256SUMS と合わなくなる。
+# Three.js の npm の配布物は CRLF）
+vendor/** -text
+
+# 画像
+*.jpg binary
+*.jpeg binary
+*.png binary
+*.webp binary

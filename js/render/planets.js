@@ -1,0 +1,557 @@
+// 太陽・惑星・月の描画。
+//
+// どの天体も、自前のシェーダーで「太陽だけが光源」の照明を計算する。計算は、天体の中心を原点にして
+// 赤道半径を 1 とした、天体に固定した向きの座標系（以下「天体の系」。+y が北極）で行う。太陽の向き・
+// 影を落とす天体の位置・カメラの位置は、CPU 側（倍精度）でこの系に直して uniform で渡す。こうすると、
+// 天体が原点から数十ユニット離れていても、実スケールで半径が 0.002 ユニットしかなくても、float32 で精度が保てる。
+//
+//  - 昼夜: 太陽の向きとの内積。大気のある天体は境をやわらかく、無い天体（月・水星）は満月でも縁が暗くならない反射則。
+//  - 日食・月食: 影を落とす球（地球にとっての月、月にとっての地球）が太陽の円盤をどれだけ隠すかを、画素ごとに計算する。
+//  - 土星: 環が本体に落とす影と、本体が環に落とす影を、どちらも光線と平面・球の交差で計算する。
+//  - 地球: 夜景・雲（と雲の影）・海の照り返し・大気の縁の光。
+//  - 太陽: 粒状斑がゆらぐ表面（HDR の明るさ。ブルームで輝く）とコロナ。
+
+import * as THREE from '../../vendor/three/three.module.min.js';
+import { BODIES, SUN, EARTH, MOON } from '../sim/bodies.js';
+import { bodyMatrix } from '../sim/orientation.js';
+import { DAY } from '../sim/constants.js';
+import { LOGDEPTH_VERT_PARS, LOGDEPTH_VERT, LOGDEPTH_FRAG_PARS, LOGDEPTH_FRAG, NOISE_GLSL } from './engine.js';
+import { M2U, toScene, orientationToQuaternion } from './coords.js';
+
+const N = BODIES.length;
+
+/** 赤道半径 [km]（体積等価の半径と扁平率から） */
+export function equatorialRadiusKm(b) {
+  return b.radiusKm / Math.cbrt(1 - (b.flattening || 0));
+}
+
+// ---------------------------------------------------------------------------
+// シェーダー
+// ---------------------------------------------------------------------------
+const BODY_VERT = /* glsl */`
+  ${LOGDEPTH_VERT_PARS}
+  uniform float uPolar;          // 極半径 / 赤道半径
+  varying vec3 vP;               // 天体の系での位置（赤道半径 = 1 の楕円体の上）
+  varying vec3 vN;               // 天体の系での法線
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    vP = position * vec3(1.0, uPolar, 1.0);
+    vN = normalize(position * vec3(1.0, 1.0 / uPolar, 1.0));
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    ${LOGDEPTH_VERT}
+  }
+`;
+
+// 太陽の円盤のうち、球 occ（xyz = 中心、w = 半径）に隠されていない割合
+const SHADOW_GLSL = /* glsl */`
+  float sunVisible(vec3 P, vec3 S, float rs, vec4 occ) {
+    if (occ.w <= 0.0) return 1.0;
+    vec3 toS = S - P, toO = occ.xyz - P;
+    float ds = length(toS), dO = length(toO);
+    float along = dot(toO, toS);
+    if (along <= 0.0 || dO > ds) return 1.0;
+    float aS = asin(clamp(rs / ds, 0.0, 1.0)), aO = asin(clamp(occ.w / dO, 0.0, 1.0));
+    float sep = atan(length(cross(toS, toO)), along);
+    float lo = abs(aO - aS), hi = aO + aS;
+    if (sep >= hi) return 1.0;
+    float deep = aO >= aS ? 0.0 : 1.0 - (aO * aO) / (aS * aS);
+    return mix(deep, 1.0, smoothstep(0.0, 1.0, (sep - lo) / max(hi - lo, 1e-9)));
+  }
+`;
+
+const BODY_FRAG = /* glsl */`
+  ${LOGDEPTH_FRAG_PARS}
+  ${SHADOW_GLSL}
+  uniform sampler2D uMap; uniform float uHasMap; uniform vec3 uColor;
+  uniform vec3 uSunDir;          // 太陽への向き（単位ベクトル）
+  uniform vec3 uSunPos;          // 太陽の位置（赤道半径の単位）
+  uniform float uSunRad;         // 太陽の半径（同上）
+  uniform vec4 uOcc;             // 影を落とす球（無ければ w = 0）
+  uniform vec3 uCamPos;          // カメラの位置（同上）
+  uniform float uAmbient;        // 夜側の最低限の明るさ
+  uniform float uAirless;        // 1 = 大気の無い天体の反射則
+  uniform float uLimb;           // 縁の減光（ガス惑星）
+  uniform vec3 uAtmoColor; uniform float uAtmo;
+  uniform float uPolar;
+  #ifdef RINGS
+    uniform sampler2D uRingMap; uniform float uHasRing; uniform float uRingInner; uniform float uRingOuter;
+  #endif
+  #ifdef EARTH
+    uniform sampler2D uNight; uniform float uHasNight;
+    uniform sampler2D uClouds; uniform float uHasClouds; uniform float uCloudShift;
+  #endif
+  #ifdef MOON
+    uniform float uBump;
+  #endif
+  varying vec3 vP; varying vec3 vN; varying vec2 vUv;
+
+  void main() {
+    ${LOGDEPTH_FRAG}
+    vec3 N = normalize(vN);
+    vec3 L = uSunDir;
+    vec3 V = normalize(uCamPos - vP);
+    vec3 albedo = mix(uColor, texture2D(uMap, vUv).rgb, uHasMap);
+
+    #ifdef MOON
+      // 月面の起伏: 明るさの勾配を高さの勾配に見立てて法線を傾ける（近くで見た時に、欠け際のクレーターが浮き出る）
+      vec2 px = vec2(1.0 / 4096.0, 1.0 / 2048.0);
+      float hx = dot(texture2D(uMap, vUv + vec2(px.x, 0.0)).rgb - texture2D(uMap, vUv - vec2(px.x, 0.0)).rgb, vec3(0.333));
+      float hy = dot(texture2D(uMap, vUv + vec2(0.0, px.y)).rgb - texture2D(uMap, vUv - vec2(0.0, px.y)).rgb, vec3(0.333));
+      vec3 east = normalize(cross(vec3(0.0, 1.0, 0.0), N) + vec3(1e-6, 0.0, 0.0));
+      vec3 north = cross(N, east);
+      N = normalize(N - (east * hx + north * hy) * uBump * uHasMap);
+    #endif
+
+    float ndl = dot(N, L);
+    float ndv = max(dot(N, V), 0.0);
+
+    // 太陽がどれだけ見えているか（日食・月食の影）
+    float vis = sunVisible(vP, uSunPos, uSunRad, uOcc);
+
+    #ifdef RINGS
+      // 環の影: この点から太陽へ向かう光線が、赤道面（y = 0）を環の範囲で横切れば、環の濃さだけ暗くなる
+      if (uHasRing > 0.5 && L.y * vP.y < 0.0) {
+        float t = -vP.y / L.y;
+        float rho = length((vP + L * t).xz);
+        float u = (rho - uRingInner) / (uRingOuter - uRingInner);
+        if (u > 0.0 && u < 1.0) vis *= 1.0 - 0.92 * texture2D(uRingMap, vec2(u, 0.5)).a;
+      }
+    #endif
+
+    // 拡散反射。大気のある天体は昼夜の境をやわらかく（薄明）。大気の無い天体は Lommel–Seeliger 則（満月の縁が暗くならない）
+    float lambert = max(ndl, 0.0);
+    float soft = smoothstep(-0.06, 0.18, ndl) * mix(0.55, 1.0, lambert);
+    float seeliger = ndl > 0.0 ? 2.0 * ndl / (ndl + ndv + 1e-4) : 0.0;
+    float diff = mix(mix(lambert, soft, clamp(uAtmo * 1.5, 0.0, 1.0)), min(seeliger, 1.3), uAirless);
+    diff *= mix(1.0, pow(ndv, 0.45), uLimb);
+
+    vec3 col;
+    #ifdef EARTH
+      // 雲（自転とは別に、ゆっくり流れる）。雲は地表を白く覆い、太陽の側へずらした位置の雲が地表に影を落とす
+      vec2 cuv = vec2(vUv.x + uCloudShift, vUv.y);
+      float cloud = texture2D(uClouds, cuv).r * uHasClouds;
+      vec3 east = normalize(cross(vec3(0.0, 1.0, 0.0), N) + vec3(1e-6, 0.0, 0.0));
+      vec3 north = cross(N, east);
+      vec2 toSun = vec2(dot(L, east), dot(L, north));
+      float shadow = texture2D(uClouds, cuv + toSun * vec2(0.0016, 0.0032)).r * uHasClouds;
+      // 海: 青が勝っていて暗い所。太陽の照り返し（鏡面反射）は海にだけ出る
+      float ocean = smoothstep(0.0, 0.07, albedo.b - max(albedo.r, albedo.g)) * (1.0 - cloud);
+      vec3 H = normalize(L + V);
+      float spec = pow(max(dot(N, H), 0.0), 90.0) * 1.6 + pow(max(dot(N, H), 0.0), 12.0) * 0.08;
+      vec3 surface = albedo * (1.0 - 0.45 * shadow * (1.0 - cloud));
+      surface = mix(surface, vec3(0.96), cloud * 0.92);
+      col = surface * diff * vis + vec3(1.0, 0.95, 0.85) * spec * ocean * step(0.0, ndl) * vis;
+      // 大気: 昼の側の縁ほど青く霞む。昼夜の境は橙色（朝焼け・夕焼けの帯）
+      float rim = pow(1.0 - ndv, 2.6);
+      vec3 airCol = mix(vec3(1.0, 0.42, 0.18), uAtmoColor, smoothstep(-0.02, 0.28, ndl));
+      col = mix(col, airCol * smoothstep(-0.12, 0.22, ndl) * vis, clamp(rim * 0.75 + 0.06, 0.0, 1.0) * uAtmo);
+      // 夜景: 太陽の裏側ほど強く。雲の下は隠れる
+      float night = smoothstep(0.08, -0.12, ndl) + (1.0 - vis) * step(0.0, ndl);
+      col += texture2D(uNight, vUv).rgb * uHasNight * clamp(night, 0.0, 1.0) * (1.0 - 0.85 * cloud) * 1.3;
+      col += albedo * uAmbient * (1.0 - cloud) + vec3(uAmbient) * cloud;
+    #else
+      col = albedo * diff * vis + albedo * uAmbient;
+      #ifdef MOON
+        // 月食: 地球の大気で曲げられた赤い光が、本影の中の月を銅色に染める
+        col += albedo * vec3(0.42, 0.10, 0.035) * (1.0 - vis) * max(ndl, 0.0) * 0.07;
+      #endif
+      // 大気のある惑星: 昼の側の縁を、大気の色でほんのり霞ませる
+      float rim = pow(1.0 - ndv, 3.0);
+      col = mix(col, uAtmoColor * smoothstep(-0.05, 0.3, ndl) * vis, rim * 0.5 * uAtmo);
+    #endif
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+// 大気の殻（本体より少し大きい球の裏面）。視線が天体の縁をかすめる所ほど明るい光の輪になる
+const ATMO_FRAG = /* glsl */`
+  ${LOGDEPTH_FRAG_PARS}
+  uniform vec3 uSunDir; uniform vec3 uCamPos; uniform vec3 uAtmoColor; uniform float uAtmo; uniform float uHeight; uniform float uPolar;
+  varying vec3 vP;
+  void main() {
+    ${LOGDEPTH_FRAG}
+    // 扁平な天体は、極方向を引き伸ばして球に直してから計算する
+    vec3 s = vec3(1.0, 1.0 / uPolar, 1.0);
+    vec3 C = uCamPos * s, P = vP * s;
+    vec3 dir = normalize(P - C);
+    float tca = -dot(C, dir);
+    if (tca <= 0.0) discard;                       // 天体が視線の後ろ
+    float d = sqrt(max(dot(C, C) - tca * tca, 0.0));
+    float h = d - 1.0;                              // 視線が地表からどれだけ離れて通るか
+    if (h < 0.0) discard;                           // 本体の手前（本体の側で縁の霞を描く）
+    float glow = exp(-h / (uHeight * 0.28)) * (1.0 - smoothstep(uHeight * 0.6, uHeight, h));
+    vec3 Q = normalize(C + dir * tca);              // 視線が最も近づく点（縁）
+    float sun = dot(Q, normalize(uSunDir * s));
+    float lit = smoothstep(-0.28, 0.25, sun);
+    vec3 col = mix(vec3(1.0, 0.45, 0.2), uAtmoColor, smoothstep(-0.1, 0.35, sun));
+    gl_FragColor = vec4(col * glow * lit * uAtmo * 0.9, 1.0);
+  }
+`;
+
+const RING_VERT = /* glsl */`
+  ${LOGDEPTH_VERT_PARS}
+  attribute float aU;
+  varying float vU; varying vec3 vP;
+  void main() {
+    vU = aU; vP = position;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    ${LOGDEPTH_VERT}
+  }
+`;
+const RING_FRAG = /* glsl */`
+  ${LOGDEPTH_FRAG_PARS}
+  uniform sampler2D uRingMap; uniform float uHasRing; uniform vec3 uColor;
+  uniform vec3 uSunDir; uniform vec3 uCamPos; uniform float uPolar;
+  varying float vU; varying vec3 vP;
+  void main() {
+    ${LOGDEPTH_FRAG}
+    vec4 tex = texture2D(uRingMap, vec2(vU, 0.5));
+    // 画像が読めない時の代わり: 主な環と間隙をそれらしく
+    float band = smoothstep(0.06, 0.1, vU) * (1.0 - smoothstep(0.93, 0.94, vU)) * (1.0 - 0.9 * smoothstep(0.665, 0.672, vU) * (1.0 - smoothstep(0.695, 0.702, vU)));
+    vec4 fall = vec4(uColor * (0.75 + 0.25 * sin(vU * 180.0)), band * (0.35 + 0.5 * smoothstep(0.3, 0.34, vU)));
+    tex = mix(fall, tex, uHasRing);
+    vec3 L = uSunDir;
+    vec3 V = normalize(uCamPos - vP);
+    // 本体の影: この点から太陽へ向かう光線が本体（極方向を引き伸ばして球に直す）に当たるか
+    vec3 s = vec3(1.0, 1.0 / uPolar, 1.0);
+    vec3 Ls = normalize(L * s);
+    float b = dot(vP, Ls);
+    float d = sqrt(max(dot(vP, vP) - b * b, 0.0));
+    float shadow = b < 0.0 ? 1.0 - smoothstep(0.985, 1.015, d) : 0.0;
+    // 視線が環を斜めに通るほど、粒の重なりで濃く見える
+    float a = 1.0 - pow(1.0 - tex.a, 1.0 / max(abs(V.y), 0.12));
+    // 太陽と同じ側から見れば反射光、反対側から見れば透過光（濃い環ほど暗く、薄い環が光る）
+    float sameSide = step(0.0, L.y * V.y);
+    float sunH = abs(L.y);
+    float reflect_ = 0.25 + 0.75 * smoothstep(0.0, 0.3, sunH);
+    float through = 3.2 * tex.a * (1.0 - tex.a) * (0.3 + 0.7 * smoothstep(0.0, 0.3, sunH));
+    float light = mix(through, reflect_, sameSide) * (1.0 - 0.96 * shadow) + 0.012;
+    gl_FragColor = vec4(tex.rgb * light * 1.15, a);
+  }
+`;
+
+const SUN_FRAG = /* glsl */`
+  ${LOGDEPTH_FRAG_PARS}
+  ${NOISE_GLSL}
+  uniform sampler2D uMap; uniform float uHasMap; uniform vec3 uCamPos; uniform float uTime; uniform float uGain;
+  varying vec3 vP; varying vec3 vN; varying vec2 vUv;
+  void main() {
+    ${LOGDEPTH_FRAG}
+    vec3 N = normalize(vN);
+    float ndv = max(dot(N, normalize(uCamPos - vP)), 0.0);
+    // 粒状斑: 細かい模様がゆっくり沸き立つ
+    float g1 = fbm(N * 9.0 + vec3(0.0, uTime * 0.05, 0.0));
+    float g2 = fbm(N * 42.0 + vec3(uTime * 0.11, 0.0, uTime * 0.07));
+    vec3 tex = mix(vec3(1.0, 0.72, 0.36), texture2D(uMap, vUv + (g1 - 0.5) * 0.004).rgb * 1.5, uHasMap);
+    float gran = 0.74 + 0.36 * g1 + 0.22 * (g2 - 0.5);
+    // 周辺減光: 縁ほど暗く、赤く
+    float limb = 0.32 + 0.68 * pow(ndv, 0.55);
+    vec3 col = tex * gran * limb * mix(vec3(1.0, 0.55, 0.3), vec3(1.0), pow(ndv, 0.4));
+    gl_FragColor = vec4(col * uGain, 1.0);
+  }
+`;
+
+// コロナ: 太陽の中心を通る、常にカメラを向いた板に描く。板は太陽の球の中心を通るので、円盤の内側は球に隠れる
+const CORONA_VERT = /* glsl */`
+  ${LOGDEPTH_VERT_PARS}
+  uniform float uSize;           // 板の半分の大きさ（太陽の半径の何倍か）
+  varying vec2 vXY;
+  void main() {
+    vXY = position.xy * uSize;
+    vec4 mv = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+    float r = length(vec3(modelMatrix[0][0], modelMatrix[0][1], modelMatrix[0][2]));   // 太陽の描画上の半径
+    mv.xy += position.xy * uSize * r;
+    gl_Position = projectionMatrix * mv;
+    ${LOGDEPTH_VERT}
+  }
+`;
+const CORONA_FRAG = /* glsl */`
+  ${LOGDEPTH_FRAG_PARS}
+  ${NOISE_GLSL}
+  uniform float uTime; uniform float uGain; uniform float uSize;
+  varying vec2 vXY;
+  void main() {
+    ${LOGDEPTH_FRAG}
+    float r = length(vXY);
+    if (r < 0.98) discard;
+    float ang = atan(vXY.y, vXY.x);
+    // 放射状の流線（極より赤道の側に長く伸びる）
+    vec3 q = vec3(cos(ang) * 2.2, sin(ang) * 2.2, uTime * 0.02);
+    float streak = fbm(q * 2.0 + vec3(0.0, 0.0, r * 0.35));
+    float fine = fbm(vec3(cos(ang) * 14.0, sin(ang) * 14.0, r * 1.5 - uTime * 0.03));
+    float equatorial = 0.75 + 0.25 * cos(2.0 * ang);
+    float x = max(r - 1.0, 0.0);
+    float inner = exp(-x * 9.0) * 1.6;                                       // 彩層のすぐ外の明るい層
+    float outer = pow(r, -3.2) * (0.35 + 0.9 * streak * equatorial) * (0.7 + 0.5 * fine);
+    float edge = 1.0 - smoothstep(uSize * 0.55, uSize * 0.98, r);            // 板の端でなだらかに消す
+    vec3 col = vec3(1.0, 0.93, 0.82) * (inner + outer) * edge;
+    gl_FragColor = vec4(col * uGain, 1.0);
+  }
+`;
+
+// ---------------------------------------------------------------------------
+// 画像の読み込み（読めない時は null。天体は基本色で描く）
+// ---------------------------------------------------------------------------
+const loader = new THREE.TextureLoader();
+function loadTexture(url, renderer, { srgb = true } = {}) {
+  return new Promise(resolve => {
+    loader.load(url, tex => {
+      if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      tex.wrapS = THREE.RepeatWrapping;
+      resolve(tex);
+    }, undefined, () => resolve(null));
+  });
+}
+
+const BLACK = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+BLACK.needsUpdate = true;
+
+// ---------------------------------------------------------------------------
+export class Bodies {
+  /** @param {import('./engine.js').Engine} engine */
+  constructor(engine) {
+    this.engine = engine;
+    this.realScale = false;
+    /** 天体ごとの入れ物（位置と大きさ）。position が天体の描画の位置 */
+    this.groups = [];
+    /** 天体ごとの、いまの描画上の赤道半径 */
+    this.radius = new Float64Array(N);
+    this._oriented = [];      // 姿勢（クォータニオン）を持つ入れ物
+    this._materials = [];     // 本体のマテリアル
+    this._atmos = [];         // 大気の殻のマテリアル（無ければ null）
+    this._ringMat = null;
+    this._m = new Float64Array(9);
+    this._texCache = new Map();
+    this.hiRes = false;
+
+    const sphere = new THREE.SphereGeometry(1, 128, 64);
+    const sphereHi = new THREE.SphereGeometry(1, 360, 180);   // 地球と月（地表・フライバイで間近に見る）
+    const renderer = engine.renderer;
+
+    BODIES.forEach((b, i) => {
+      const group = new THREE.Group();
+      const oriented = new THREE.Group();
+      group.add(oriented);
+      engine.scene.add(group);
+      this.groups.push(group);
+      this._oriented.push(oriented);
+      const polar = 1 - (b.flattening || 0);
+      const color = new THREE.Color(b.color);
+
+      let material;
+      if (i === SUN) {
+        material = new THREE.ShaderMaterial({
+          vertexShader: BODY_VERT, fragmentShader: SUN_FRAG,
+          uniforms: {
+            uPolar: { value: 1 }, uMap: { value: BLACK }, uHasMap: { value: 0 }, uCamPos: { value: new THREE.Vector3() },
+            uTime: { value: 0 }, uGain: { value: 9 },
+          },
+        });
+        const corona = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+          vertexShader: CORONA_VERT, fragmentShader: CORONA_FRAG,
+          uniforms: { uTime: { value: 0 }, uGain: { value: 1 }, uSize: { value: 9 } },
+          transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+        }));
+        corona.frustumCulled = false;
+        corona.renderOrder = 2;
+        group.add(corona);
+        this._corona = corona;
+      } else {
+        const defines = {};
+        if (b.rings) defines.RINGS = 1;
+        if (i === EARTH) defines.EARTH = 1;
+        if (i === MOON) defines.MOON = 1;
+        const a = b.atmosphere;
+        material = new THREE.ShaderMaterial({
+          vertexShader: BODY_VERT, fragmentShader: BODY_FRAG, defines,
+          uniforms: {
+            uPolar: { value: polar }, uMap: { value: BLACK }, uHasMap: { value: 0 }, uColor: { value: color },
+            uSunDir: { value: new THREE.Vector3(1, 0, 0) }, uSunPos: { value: new THREE.Vector3(1e4, 0, 0) }, uSunRad: { value: 1 },
+            uOcc: { value: new THREE.Vector4(0, 0, 0, 0) }, uCamPos: { value: new THREE.Vector3(0, 0, 10) },
+            uAmbient: { value: 0.02 }, uAirless: { value: a ? 0 : 1 }, uLimb: { value: b.flattening > 0.01 ? 1 : 0 },
+            uAtmoColor: { value: new THREE.Vector3(...(a ? a.color : [0, 0, 0])) }, uAtmo: { value: a ? a.strength : 0 },
+            uRingMap: { value: BLACK }, uHasRing: { value: 0 },
+            uRingInner: { value: b.rings ? b.rings.inner : 1 }, uRingOuter: { value: b.rings ? b.rings.outer : 2 },
+            uNight: { value: BLACK }, uHasNight: { value: 0 }, uClouds: { value: BLACK }, uHasClouds: { value: 0 }, uCloudShift: { value: 0 },
+            uBump: { value: 2.2 },
+          },
+        });
+      }
+      this._materials.push(material);
+      const mesh = new THREE.Mesh(i === EARTH || i === MOON ? sphereHi : sphere, material);
+      mesh.scale.set(1, polar, 1);
+      oriented.add(mesh);
+
+      // 大気の殻
+      if (b.atmosphere) {
+        const a = b.atmosphere;
+        const atmo = new THREE.ShaderMaterial({
+          vertexShader: BODY_VERT, fragmentShader: ATMO_FRAG,
+          uniforms: {
+            uPolar: { value: polar }, uSunDir: material.uniforms.uSunDir, uCamPos: material.uniforms.uCamPos,
+            uAtmoColor: material.uniforms.uAtmoColor, uAtmo: { value: a.strength }, uHeight: { value: a.height * 2.5 },
+          },
+          side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+        });
+        const shell = new THREE.Mesh(sphere, atmo);
+        const k = 1 + a.height * 2.5;
+        shell.scale.set(k, polar * k, k);
+        // BODY_VERT は「赤道半径 1 の楕円体」を前提に vP を作るので、殻の大きさは uPolar に入れず、
+        // 頂点の側で k を掛ける代わりに vP を k 倍して渡す（下の onBeforeCompile ではなく、専用の uniform で）
+        atmo.uniforms.uPolar.value = polar;
+        atmo.vertexShader = BODY_VERT.replace('vP = position * vec3(1.0, uPolar, 1.0);', `vP = position * vec3(1.0, uPolar, 1.0) * ${k.toFixed(5)};`);
+        shell.renderOrder = 1;
+        oriented.add(shell);
+        this._atmos.push({ material: atmo, shell });
+      } else {
+        this._atmos.push(null);
+      }
+
+      // 土星の環（赤道面 = 天体の系の xz 平面）
+      if (b.rings) {
+        const seg = 256, geo = new THREE.BufferGeometry();
+        const pos = new Float32Array((seg + 1) * 2 * 3), u = new Float32Array((seg + 1) * 2), idx = [];
+        for (let s = 0; s <= seg; s++) {
+          const th = s / seg * Math.PI * 2, c = Math.cos(th), sn = Math.sin(th);
+          pos.set([c * b.rings.inner, 0, sn * b.rings.inner, c * b.rings.outer, 0, sn * b.rings.outer], s * 6);
+          u[s * 2] = 0; u[s * 2 + 1] = 1;
+          if (s < seg) { const k = s * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+        }
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        geo.setAttribute('aU', new THREE.BufferAttribute(u, 1));
+        geo.setIndex(idx);
+        this._ringMat = new THREE.ShaderMaterial({
+          vertexShader: RING_VERT, fragmentShader: RING_FRAG,
+          uniforms: {
+            uRingMap: { value: BLACK }, uHasRing: { value: 0 }, uColor: { value: color },
+            uSunDir: material.uniforms.uSunDir, uCamPos: material.uniforms.uCamPos, uPolar: { value: polar },
+          },
+          side: THREE.DoubleSide, transparent: true, depthWrite: false,
+        });
+        const ring = new THREE.Mesh(geo, this._ringMat);
+        ring.renderOrder = 1;
+        oriented.add(ring);
+      }
+
+      // 画像を読み込む（読めるまでは基本色）
+      if (b.texture) this._load(b.texture).then(tex => { if (tex && !(this.hiRes && b.textureHi)) this._setMap(i, tex); });
+      if (b.night) this._load(b.night).then(tex => { if (tex && !this.hiRes) { material.uniforms.uNight.value = tex; material.uniforms.uHasNight.value = 1; } });
+      if (b.clouds) this._load(b.clouds).then(tex => { if (tex) { material.uniforms.uClouds.value = tex; material.uniforms.uHasClouds.value = 1; } });
+      if (b.rings) this._load(b.rings.texture).then(tex => {
+        if (!tex) return;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        for (const m of [material, this._ringMat]) { m.uniforms.uRingMap.value = tex; m.uniforms.uHasRing.value = 1; }
+      });
+    });
+
+    this._q = new THREE.Quaternion();
+    this._qi = new THREE.Quaternion();
+    this._v = new THREE.Vector3();
+    this._sunScene = new THREE.Vector3();
+    this.setRealScale(false);
+  }
+
+  _load(url) {
+    if (!this._texCache.has(url)) this._texCache.set(url, loadTexture(url, this.engine.renderer));
+    return this._texCache.get(url);
+  }
+  _setMap(i, tex) {
+    const u = this._materials[i].uniforms;
+    u.uMap.value = tex; u.uHasMap.value = 1;
+  }
+
+  /** 高画質: 地球（昼・夜）と月を 8K に差し替える。読み終えたら解決する（読めなければ false） */
+  async setHiRes(on) {
+    this.hiRes = on;
+    const pick = (b, key) => (on && b[key + 'Hi']) || b[key];
+    const earth = BODIES[EARTH], moon = BODIES[MOON];
+    const [day, night, moonTex] = await Promise.all([
+      this._load(pick(earth, 'texture')), this._load(pick(earth, 'night')), this._load(on ? 'textures/8k_moon.jpg' : moon.texture),
+    ]);
+    if (this.hiRes !== on) return true;   // 読んでいる間に切り替えられた
+    if (day) this._setMap(EARTH, day);
+    if (night) { const u = this._materials[EARTH].uniforms; u.uNight.value = night; u.uHasNight.value = 1; }
+    if (moonTex) this._setMap(MOON, moonTex);
+    return !!(day && night && moonTex);
+  }
+
+  /** 実スケール（実際の半径比）と誇張表示を切り替える */
+  setRealScale(on) {
+    this.realScale = on;
+    for (let i = 0; i < N; i++) {
+      const b = BODIES[i];
+      this.radius[i] = on ? equatorialRadiusKm(b) * 1000 * M2U : b.showRadius;
+      this.groups[i].scale.setScalar(this.radius[i]);
+      // 夜の側の最低限の明るさ。月は地球照（地球に照らされた淡い光）があるので、実スケールでも少し残す
+      this._materials[i].uniforms.uAmbient && (this._materials[i].uniforms.uAmbient.value = !on ? 0.025 : i === MOON ? 0.012 : 0.004);
+    }
+    // 誇張表示の太陽は画面の中で大きい（内惑星の軌道の近くまである）ので、輝きとコロナを控えめにする
+    this._materials[SUN].uniforms.uGain.value = on ? 12 : 2.6;
+    this._corona.material.uniforms.uSize.value = on ? 9 : 2.6;
+    this._corona.material.uniforms.uGain.value = on ? 1 : 0.3;
+  }
+
+  /** i 番目の天体の描画の位置 */
+  position(i) { return this.groups[i].position; }
+
+  /**
+   * 毎フレーム、最初に呼ぶ。天体の描画の位置だけを更新する（カメラの追従は、この位置を見て動く。
+   * 照明の計算はカメラの位置を使うので、カメラを動かした後に update を呼ぶ）。
+   */
+  place(sys) {
+    const { groups, _v: v } = this;
+    for (let i = 0; i < N; i++) toScene(sys.p, i, groups[i].position);
+    // 誇張表示では、月を地球の誇張した半径の外へ出す（向きは実際のまま、距離だけ表示用に伸ばす）
+    if (!this.realScale) {
+      const e = groups[EARTH].position, mo = groups[MOON].position;
+      v.subVectors(mo, e).normalize();
+      mo.copy(e).addScaledVector(v, BODIES[EARTH].showRadius * 2.7);
+    }
+  }
+
+  /**
+   * 毎フレーム、カメラを動かした後に呼ぶ。sys の状態から、姿勢・照明の uniform を更新する。
+   * @param {import('../sim/nbody.js').NBody} sys
+   * @param {THREE.Camera} camera
+   * @param {{time:number, hideEarthAtmosphere?:boolean}} opts time は実時間の秒（太陽のゆらぎ）
+   */
+  update(sys, camera, opts) {
+    const { groups, _oriented: oriented, _materials: mats, _q: q, _qi: qi, _v: v, _m: m, radius } = this;
+    const real = this.realScale;
+    this._sunScene.copy(groups[SUN].position);
+    const sunR = radius[SUN];
+
+    for (let i = 0; i < N; i++) {
+      const b = BODIES[i], u = mats[i].uniforms, R = radius[i];
+      orientationToQuaternion(bodyMatrix(b, sys.t, m), q);
+      oriented[i].quaternion.copy(q);
+      qi.copy(q).invert();
+      // カメラの位置（天体の系・赤道半径の単位）
+      u.uCamPos.value.subVectors(camera.position, groups[i].position).applyQuaternion(qi).divideScalar(R);
+      if (i === SUN) {
+        u.uTime.value = opts.time;
+        continue;
+      }
+      // 太陽（位置は実際の幾何で。誇張表示で動かした月も、照らされる向きは実際の位置から計算する）
+      v.subVectors(this._sunScene, groups[i].position).applyQuaternion(qi);
+      u.uSunPos.value.copy(v).divideScalar(R);
+      u.uSunDir.value.copy(v).normalize();
+      u.uSunRad.value = sunR / R;
+      // 日食・月食の影は、大きさと距離が実際の比になる実スケール表示の時だけ
+      if (i === EARTH || i === MOON) {
+        const o = i === EARTH ? MOON : EARTH;
+        if (real) {
+          v.subVectors(groups[o].position, groups[i].position).applyQuaternion(qi).divideScalar(R);
+          u.uOcc.value.set(v.x, v.y, v.z, radius[o] / R * (i === MOON ? 1.02 : 1));   // 地球の影は大気のぶん 2% 大きい
+        } else {
+          u.uOcc.value.w = 0;
+        }
+      }
+      if (i === EARTH) u.uCloudShift.value = (sys.t / DAY * 0.02) % 1;
+      if (this._atmos[i]) this._atmos[i].shell.visible = !(i === EARTH && opts.hideEarthAtmosphere);
+    }
+    this._corona.material.uniforms.uTime.value = opts.time;
+  }
+}

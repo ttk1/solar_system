@@ -1,0 +1,254 @@
+// 天文現象の探索（惑星直列・日食・月食）。THREE・DOM に依存しない。
+//
+// どれも、固定の日付の表を引くのではなく、N 体の状態を先へ（または過去へ）進めて、その場の幾何から判定する。
+// 探索はジェネレーターで書いてあり、少し進むたびに進み具合（0〜1）を yield する。呼ぶ側は、1 フレームに
+// 使える時間だけ next() を回せば、画面を止めずに探せる。最後に結果（見つからなければ null）を return する。
+// 探索は渡された系の複製の上で行い、元の系は変えない。
+
+import { DAY, YEAR, DEG } from './constants.js';
+import { BODIES, SUN, EARTH, MOON, PLANETS } from './bodies.js';
+import { earthMatrix, surfaceDirection } from './orientation.js';
+
+const R_SUN = BODIES[SUN].radiusKm * 1000;
+const R_EARTH = BODIES[EARTH].radiusKm * 1000;
+const R_MOON = BODIES[MOON].radiusKm * 1000;
+
+/** 地表モードの目の高さ（地球半径に対する比）。描画のカメラと、日食の判定で同じ値を使う */
+export const OBS_EYE = 1.005;
+
+/** ジェネレーターを最後まで回して結果を返す（テスト用） */
+export function runSync(gen) {
+  for (;;) { const r = gen.next(); if (r.done) return r.value; }
+}
+
+// ---------------------------------------------------------------------------
+// 惑星直列: 全惑星の日心黄経が収まる最小の弧
+// ---------------------------------------------------------------------------
+const _ang = new Float64Array(PLANETS.length);
+/** 全惑星（太陽・月・摂動天体を除く）の日心黄経が収まる最小の弧 [rad]。小さいほど直列 */
+export function alignmentSpread(sys) {
+  const p = sys.p;
+  for (let k = 0; k < PLANETS.length; k++) {
+    const i = PLANETS[k] * 3;
+    _ang[k] = Math.atan2(p[i + 1] - p[1], p[i] - p[0]);
+  }
+  _ang.sort();
+  let maxGap = _ang[0] + 2 * Math.PI - _ang[_ang.length - 1];
+  for (let k = 1; k < _ang.length; k++) maxGap = Math.max(maxGap, _ang[k] - _ang[k - 1]);
+  return 2 * Math.PI - maxGap;
+}
+
+/**
+ * 次（dir=-1 なら前）の惑星直列を探す。全惑星が threshold の弧に収まる期間のうち、最も集まった瞬間を返す。
+ * @returns {Generator<number, {t:number, spread:number}|null>}
+ */
+export function* searchAlignment(sys0, { threshold = 90 * DEG, maxYears = 300, dir = 1 } = {}) {
+  const sys = sys0.clone();
+  // 刻みは 0.2 日。太陽の重力を強くすると公転が速くなる（周期 ∝ 1/√GM）ので、それに合わせて細かくする
+  const dt = dir * 0.2 * DAY / Math.sqrt(Math.max(0.05, sys.gMul * sys.sunMul));
+  const maxSteps = Math.ceil(maxYears * YEAR / Math.abs(dt));
+  let wasAligned = alignmentSpread(sys) <= threshold;   // 始めから直列なら、いったん抜けるまで待つ
+  let inEvent = false, best = Infinity, bestT = 0;
+  for (let k = 0; k < maxSteps; k++) {
+    sys.step(dt);
+    const sp = alignmentSpread(sys);
+    const aligned = sp <= threshold;
+    if (aligned && !wasAligned) inEvent = true;
+    if (inEvent) {
+      if (sp < best) { best = sp; bestT = sys.t; }
+      if (!aligned) return { t: bestT, spread: best };
+    }
+    wasAligned = aligned;
+    if ((k & 1023) === 1023) yield k / maxSteps;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// 日食: 観測地点から見て、月が太陽に重なる
+// ---------------------------------------------------------------------------
+const _m = new Float64Array(9);
+const _up = [0, 0, 0];
+
+/** 観測地点（緯度・経度 [度]）の位置 [m]（太陽系重心基準）と天頂の向きを out に入れる */
+export function observerPosition(sys, lat, lon, outPos, outUp) {
+  earthMatrix(sys.t, _m);
+  surfaceDirection(_m, lat, lon, outUp);
+  const e = EARTH * 3, r = R_EARTH * OBS_EYE;
+  outPos[0] = sys.p[e] + outUp[0] * r; outPos[1] = sys.p[e + 1] + outUp[1] * r; outPos[2] = sys.p[e + 2] + outUp[2] * r;
+}
+
+function angleBetween(ax, ay, az, bx, by, bz) {
+  // 小さい角度でも精度が落ちないよう、外積と内積の両方から求める
+  const cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+  return Math.atan2(Math.hypot(cx, cy, cz), ax * bx + ay * by + az * bz);
+}
+
+/** 地心から見た太陽と月の離角 [rad]（新月の近くでだけ小さくなる。粗いふるい分け用） */
+function geoSunMoonSep(sys) {
+  const p = sys.p, e = EARTH * 3, m = MOON * 3;
+  return angleBetween(p[0] - p[e], p[1] - p[e + 1], p[2] - p[e + 2], p[m] - p[e], p[m + 1] - p[e + 1], p[m + 2] - p[e + 2]);
+}
+
+const _obs = [0, 0, 0];
+/**
+ * 観測地点から見た太陽と月。食の条件は「太陽が地平線より上」かつ「離角 < 視半径の和」。
+ * @returns {{sep:number, rSun:number, rMoon:number, sunAlt:number, eclipse:boolean, magnitude:number, kind:string}}
+ *   magnitude = 食分（太陽の直径のうち月に隠された割合）。kind = 'total' | 'annular' | 'partial' | 'none'
+ */
+export function solarEclipseInfo(sys, lat, lon) {
+  observerPosition(sys, lat, lon, _obs, _up);
+  const p = sys.p, m = MOON * 3;
+  const sx = p[0] - _obs[0], sy = p[1] - _obs[1], sz = p[2] - _obs[2];
+  const mx = p[m] - _obs[0], my = p[m + 1] - _obs[1], mz = p[m + 2] - _obs[2];
+  const ds = Math.hypot(sx, sy, sz), dm = Math.hypot(mx, my, mz);
+  const sep = angleBetween(sx, sy, sz, mx, my, mz);
+  const rSun = Math.asin(Math.min(1, R_SUN / ds)), rMoon = Math.asin(Math.min(1, R_MOON / dm));
+  const sunAlt = Math.asin((sx * _up[0] + sy * _up[1] + sz * _up[2]) / ds);
+  const overlap = sep < rSun + rMoon;
+  // 地平線の判定は、目の高さぶんの見下ろし角（伏角）を入れて、太陽の上の縁が出ているかで見る
+  const dip = Math.acos(1 / OBS_EYE);
+  const eclipse = overlap && sunAlt > -dip - rSun;
+  let kind = 'none';
+  if (overlap) kind = sep <= rMoon - rSun ? 'total' : sep <= rSun - rMoon ? 'annular' : 'partial';
+  const magnitude = !overlap ? 0 : kind === 'total' || kind === 'annular' ? rMoon / rSun
+    : (rSun + rMoon - sep) / (2 * rSun);
+  return { sep, rSun, rMoon, sunAlt, eclipse, magnitude, kind };
+}
+
+/**
+ * 太陽の円盤のうち、月に隠されていない面積の割合（1 = 欠けていない、0 = 皆既）。空の明るさに使う。
+ */
+export function sunVisibleFraction(info) {
+  const { sep: d, rSun: a, rMoon: b } = info;
+  if (d >= a + b) return 1;
+  if (d <= Math.abs(a - b)) return b >= a ? 0 : 1 - (b * b) / (a * a);
+  const a2 = a * a, b2 = b * b, d2 = d * d;
+  const area = a2 * Math.acos((d2 + a2 - b2) / (2 * d * a)) + b2 * Math.acos((d2 + b2 - a2) / (2 * d * b))
+    - 0.5 * Math.sqrt(Math.max(0, (-d + a + b) * (d + a - b) * (d - a + b) * (d + a + b)));
+  return 1 - area / (Math.PI * a2);
+}
+
+/**
+ * 次（dir=-1 なら前）の、観測地点から見える日食の最大食（離角が最小の瞬間）を探す。
+ * 2 段階: 地心の離角が 1.8° 未満（月の視差 約 1° ＋ 視半径の和 約 0.53° ＋ 余裕。日食が起こりうる新月の近く）
+ * の間だけ 2 分刻みで観測地点の食を調べ、それ以外は 2 時間刻みで飛ばす。
+ * @returns {Generator<number, {t:number, kind:string, magnitude:number, sunAlt:number}|null>}
+ */
+export function* searchSolarEclipse(sys0, lat, lon, { maxYears = 20, dir = 1 } = {}) {
+  const sys = sys0.clone();
+  const sc = 1 / Math.sqrt(Math.max(0.05, sys.gMul));   // 重力を強くすると月が速く回るので、刻みを縮める
+  const COARSE = dir * 7200 * sc, FINE = dir * 120 * sc;
+  const ZONE = 1.8 * DEG;
+  const t0 = sys.t, span = maxYears * YEAR;
+  const within = () => Math.abs(sys.t - t0) < span;
+  // 始めた時にすでに新月の近く（日食の最中や前後）なら、まず抜ける。今見ている日食をもう一度見つけないため
+  while (within() && geoSunMoonSep(sys) < ZONE) sys.step(COARSE);
+  let n = 0;
+  while (within()) {
+    if (geoSunMoonSep(sys) < ZONE) {
+      let best = null, prev = Infinity, pending = null;
+      while (within() && geoSunMoonSep(sys) < ZONE) {
+        sys.step(FINE);
+        const e = solarEclipseInfo(sys, lat, lon);
+        if (pending) { pending.next = e.sep; pending = null; }
+        if (e.eclipse && (!best || e.sep < best.sep)) {
+          best = { t: sys.t, sep: e.sep, prev, next: undefined };
+          pending = best;
+        }
+        prev = e.sep;
+      }
+      if (best) {
+        // 最大食の近くでは離角の 2 乗が時刻の 2 次式になるので、前後 3 点の放物線の頂点で時刻を細かく決める
+        if (best.prev < Infinity && best.next !== undefined) {
+          const a0 = best.prev * best.prev, a1 = best.sep * best.sep, a2 = best.next * best.next;
+          const den = a0 - 2 * a1 + a2;
+          if (den > 0) best.t += Math.max(-1, Math.min(1, 0.5 * (a0 - a2) / den)) * FINE;
+        }
+        sys.advanceTo(best.t, 600);   // 行き過ぎたぶんを戻る（積分は時間対称）
+        const e = solarEclipseInfo(sys, lat, lon);
+        return { t: best.t, kind: e.kind === 'none' ? 'partial' : e.kind, magnitude: e.magnitude, sunAlt: e.sunAlt };
+      }
+    } else {
+      sys.step(COARSE);
+    }
+    if ((++n & 255) === 0) yield Math.abs(sys.t - t0) / span;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// 月食: 月が地球の本影に入る（地球上のどこから見ても同じ時刻に起こる）
+// ---------------------------------------------------------------------------
+/**
+ * 地球の影と月の位置関係。
+ * @returns {{along:number, perp:number, umbra:number, penumbra:number, magnitude:number, kind:string}}
+ *   along = 影の軸に沿った月までの距離 [m]（負なら太陽の側）、perp = 軸からの距離 [m]、
+ *   umbra/penumbra = 月の距離での本影・半影の半径 [m]、magnitude = 本影食分、
+ *   kind = 'total' | 'partial' | 'penumbral' | 'none'
+ */
+export function lunarEclipseInfo(sys) {
+  const p = sys.p, e = EARTH * 3, m = MOON * 3;
+  let ux = p[e] - p[0], uy = p[e + 1] - p[1], uz = p[e + 2] - p[2];
+  const ds = Math.hypot(ux, uy, uz);
+  ux /= ds; uy /= ds; uz /= ds;
+  const mx = p[m] - p[e], my = p[m + 1] - p[e + 1], mz = p[m + 2] - p[e + 2];
+  const along = mx * ux + my * uy + mz * uz;
+  const perp = Math.hypot(mx - along * ux, my - along * uy, mz - along * uz);
+  // 地球の大気のぶん、影は幾何学的な値より 2% ほど大きい（慣例の補正）
+  const umbra = 1.02 * (R_EARTH - along * (R_SUN - R_EARTH) / ds);
+  const penumbra = 1.02 * (R_EARTH + along * (R_SUN + R_EARTH) / ds);
+  const magnitude = (umbra + R_MOON - perp) / (2 * R_MOON);
+  let kind = 'none';
+  if (along > 0) {
+    if (perp < umbra - R_MOON) kind = 'total';
+    else if (perp < umbra + R_MOON) kind = 'partial';
+    else if (perp < penumbra + R_MOON) kind = 'penumbral';
+  }
+  return { along, perp, umbra, penumbra, magnitude, kind };
+}
+
+/**
+ * 次（dir=-1 なら前）の月食（本影食: 部分または皆既）の、食の最大の瞬間を探す。
+ * @returns {Generator<number, {t:number, kind:string, magnitude:number}|null>}
+ */
+export function* searchLunarEclipse(sys0, { maxYears = 10, dir = 1 } = {}) {
+  const sys = sys0.clone();
+  const sc = 1 / Math.sqrt(Math.max(0.05, sys.gMul));
+  const COARSE = dir * 7200 * sc, FINE = dir * 120 * sc;
+  const t0 = sys.t, span = maxYears * YEAR;
+  const within = () => Math.abs(sys.t - t0) < span;
+  // 満月の近く（月が影の軸から 2.5° 以内）だけ細かく刻む
+  const inZone = () => { const i = lunarEclipseInfo(sys); return i.along > 0 && i.perp < i.along * Math.tan(2.5 * DEG); };
+  while (within() && inZone()) sys.step(COARSE);
+  let n = 0;
+  while (within()) {
+    if (inZone()) {
+      let best = null, prev = Infinity, pending = null;
+      while (within() && inZone()) {
+        sys.step(FINE);
+        const i = lunarEclipseInfo(sys);
+        if (pending) { pending.next = i.perp; pending = null; }
+        if ((i.kind === 'total' || i.kind === 'partial') && (!best || i.perp < best.perp)) {
+          best = { t: sys.t, perp: i.perp, prev, next: undefined };
+          pending = best;
+        }
+        prev = i.perp;
+      }
+      if (best) {
+        if (best.prev < Infinity && best.next !== undefined) {
+          const a0 = best.prev * best.prev, a1 = best.perp * best.perp, a2 = best.next * best.next;
+          const den = a0 - 2 * a1 + a2;
+          if (den > 0) best.t += Math.max(-1, Math.min(1, 0.5 * (a0 - a2) / den)) * FINE;
+        }
+        sys.advanceTo(best.t, 600);   // 行き過ぎたぶんを戻る（積分は時間対称）
+        const i = lunarEclipseInfo(sys);
+        return { t: best.t, kind: i.kind, magnitude: i.magnitude };
+      }
+    } else {
+      sys.step(COARSE);
+    }
+    if ((++n & 255) === 0) yield Math.abs(sys.t - t0) / span;
+  }
+  return null;
+}

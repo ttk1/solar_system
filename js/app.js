@@ -1,0 +1,655 @@
+// アプリの中心: 物理の系・描画の部品・時間の進め方・カメラ（注目・地表モード）・現象の探索をまとめる。
+// 画面の部品（js/ui/panel.js）は、ここが公開する関数と状態だけを使う。
+
+import { Engine, THREE } from './render/engine.js';
+import { Bodies } from './render/planets.js';
+import { StarField } from './render/stars.js';
+import { MilkyWay } from './render/milkyway.js';
+import { SkyDome } from './render/sky.js';
+import { CometVisuals } from './render/comets.js';
+import { Trails } from './render/trails.js';
+import { Labels } from './render/labels.js';
+import { vecToScene, M2U } from './render/coords.js';
+import { NBody, PHYS_DT } from './sim/nbody.js';
+import { ALL_BODIES, BODIES, COMETS, N_VISIBLE, SUN, EARTH, MOON } from './sim/bodies.js';
+import { YEAR, DAY, DEG, unixMsToSim } from './sim/constants.js';
+import { earthMatrix, localFrame } from './sim/orientation.js';
+import {
+  OBS_EYE, searchAlignment, searchSolarEclipse, searchLunarEclipse, solarEclipseInfo, sunVisibleFraction, lunarEclipseInfo,
+} from './sim/events.js';
+import { $, toast, fmtDateJST } from './ui/dom.js';
+
+// ---------------------------------------------------------------------------
+// 部品
+// ---------------------------------------------------------------------------
+export const engine = new Engine($('stage'));
+const { scene, camera, controls } = engine;
+
+export const sys = new NBody(ALL_BODIES, COMETS);
+sys.particleSources = N_VISIBLE;
+
+export const bodies = new Bodies(engine);
+export const stars = new StarField(scene, engine.renderer);
+export const milkyway = new MilkyWay();
+scene.add(milkyway.mesh);
+export const sky = new SkyDome();
+sky.mesh.visible = false;
+scene.add(sky.mesh);
+export const cometVis = new CometVisuals(scene, COMETS);
+export const trails = new Trails(scene);
+export const labels = new Labels($('labels'));
+
+/** 再生・視点の状態 */
+export const S = {
+  running: true,
+  dir: 1,                    // 1 = 順方向、-1 = 逆再生
+  speedLog: 0,               // log10(1 秒あたりに進む年数)
+  jump: null,                // 移動中: { target, onArrive }
+  focus: null,               // 注目: { type: 'body' | 'comet', i }
+  surface: false,            // 地表モード
+  lat: 35.68, lon: 139.77,   // 観測地点（既定は東京）
+  yaw: 180 * DEG, pitch: 25 * DEG, fov: 70,   // 地表モードの視線（yaw は北から東回りの方位）
+  lagging: false,            // 計算が追いつかず、指定の速さより遅く進んでいる
+  search: null,              // 探索中のジェネレーター
+};
+/** 表示の設定（トグル） */
+export const settings = {
+  trails: true, labels: true, real: false, hiRes: false, stars: true, milkyway: true,
+  constLines: false, asterisms: false, comets: true, galaxy: false,
+};
+/** 画面の部品が登録する、状態が変わった時の知らせ先 */
+export const hooks = { onSettings: () => {}, onPlayState: () => {}, onFocus: () => {}, onSurface: () => {}, onSearch: () => {} };
+
+const DEFAULT_CAM = new THREE.Vector3(0, 120, 240);
+/** 地表モードで速すぎると空が回って目が回るので、入る時にここまで下げる（1 時間/秒） */
+const SURFACE_MAX_SPEED_LOG = Math.log10(1 / (365.25 * 24));
+/** 1 フレームに物理の計算へ使う時間の上限 [ms] */
+const PHYS_BUDGET_MS = 11;
+
+// ---------------------------------------------------------------------------
+// 設定
+// ---------------------------------------------------------------------------
+export function setSetting(key, value) {
+  if (settings[key] === value) return;
+  settings[key] = value;
+  applySetting(key);
+  hooks.onSettings(key);
+}
+function applySetting(key) {
+  const v = settings[key];
+  switch (key) {
+    case 'trails': trails.setVisible(v); break;
+    case 'real':
+      bodies.setRealScale(v);
+      trails.setMoonVisible(v);
+      // 大きさが変わったので、注目中ならその天体に合った距離へ、そうでなければ既定の視点へ
+      if (!S.surface) { if (S.focus) setFocus(S.focus.type, S.focus.i, { quick: true }); else resetView(true); }
+      break;
+    case 'hiRes':
+      if (v) $('hiResNote').textContent = '8K の画像を読み込み中…';
+      $('hiResNote').classList.toggle('hidden', !v);
+      bodies.setHiRes(v).then(ok => {
+        if (!settings.hiRes) return;
+        $('hiResNote').textContent = ok ? '' : '8K の画像を読み込めませんでした';
+        $('hiResNote').classList.toggle('hidden', ok);
+      });
+      break;
+    case 'stars': stars.setVisible(v); break;
+    case 'milkyway': milkyway.mesh.visible = v; break;
+    case 'constLines': stars.constellations.visible = v; break;
+    case 'asterisms': stars.asterisms.visible = v; break;
+    case 'comets': trails.setCometsVisible(v); if (!v && S.focus?.type === 'comet') clearFocus(); break;
+    case 'galaxy': trails.setGalaxy(v); break;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 時間
+// ---------------------------------------------------------------------------
+export function setSpeedLog(v) {
+  S.speedLog = Math.max(-7.5, Math.min(2, v));
+  hooks.onPlayState();
+}
+export function setRunning(on, dir = S.dir) {
+  S.running = on; S.dir = dir;
+  if (on) S.jump = null;
+  hooks.onPlayState();
+}
+export function togglePlay() {
+  // 表示どおりに動く: 順再生中なら一時停止、それ以外（停止中・逆再生中）なら順方向で再生
+  if (S.running && S.dir === 1 && !S.jump) setRunning(false);
+  else setRunning(true, 1);
+}
+export function toggleReverse() {
+  if (S.running && S.dir === -1 && !S.jump) setRunning(false);
+  else setRunning(true, -1);
+}
+export const nowSim = () => unixMsToSim(Date.now());
+
+/**
+ * 指定の時刻へ移る。既定では、途中の動きを見せながら早送り（過去なら逆回し）する。
+ * @param {number|(() => number)} target シミュレーション秒（関数なら、動き続ける目標。「現在」など）
+ * @param {{instant?:boolean, onArrive?:() => void}} [o] instant: 途中を見せずにすぐ移る
+ */
+export function jumpTo(target, o = {}) {
+  trails.clear();
+  if (o.instant) {
+    sys.advanceTo(typeof target === 'function' ? target() : target, PHYS_DT);
+    bodies.place(sys);
+    S.jump = null;
+    o.onArrive?.();
+    hooks.onPlayState();
+    return;
+  }
+  S.jump = { target, onArrive: o.onArrive };
+  hooks.onPlayState();
+}
+/** 現在の日時へ早送りして、実時間で進める */
+export function goNow() {
+  jumpTo(nowSim, { onArrive: () => { S.dir = 1; S.running = true; setSpeedLog(Math.log10(1 / YEAR)); } });
+}
+/** 元期（2000-01-01）の初期状態へ戻す */
+export function resetAll() {
+  sys.reset();
+  S.jump = null; S.search = null;
+  trails.clear();
+  if (!S.surface) { S.focus = null; hooks.onFocus(); resetView(true); }
+  hooks.onPlayState(); hooks.onSearch(null);
+}
+
+function stepSimulation(realDt) {
+  let adv = 0, arriving = null;
+  if (S.jump) {
+    const target = typeof S.jump.target === 'function' ? S.jump.target() : S.jump.target;
+    const rem = target - sys.t, absRem = Math.abs(rem);
+    // 残りに比例した速さで詰める（遠い時は速く、近づくとなめらかに減速）。下限は 2 年/秒
+    const want = Math.min(absRem, Math.max(absRem * Math.min(1, realDt * 3), 2 * YEAR * realDt));
+    adv = Math.sign(rem) * want;
+    if (want >= absRem) arriving = S.jump;
+  } else if (S.running) {
+    adv = realDt * Math.pow(10, S.speedLog) * YEAR * S.dir;
+  }
+  S.lagging = false;
+  if (adv !== 0) {
+    const steps = Math.ceil(Math.abs(adv) / PHYS_DT);
+    const dt = adv / steps;
+    // 軌跡の基準の原点を、このフレームの基準へ寄せる（注目中はその天体へ）
+    if (trails.visible) {
+      if (S.focus?.type === 'body') trails.rebase(trails.worldOf(sys.p, S.focus.i, _w1));
+      else trails.rebase(trails.galaxy ? trails.galaxyDisp : _zero, 200);
+    }
+    // このフレームで点を打つ回数（早送りでも 64 回まで。ステップ全体へ等間隔に配る）
+    const plots = trails.visible ? Math.min(Math.ceil(steps / 4), 64) : 0;
+    let plotted = 0, done = 0;
+    const t0 = performance.now();
+    for (let k = 0; k < steps; k++) {
+      sys.step(dt);
+      trails.advanceGalaxy(dt / YEAR);
+      done++;
+      if (plotted < plots && (k + 1) >= Math.round((plotted + 1) * steps / plots)) { plotted++; trails.plot(sys); }
+      // 計算が重い時は、このフレームはここまで（画面を止めない）
+      if ((k & 15) === 15 && performance.now() - t0 > PHYS_BUDGET_MS) break;
+    }
+    if (done < steps) {
+      S.lagging = true;
+      arriving = null;
+      trails.plot(sys);
+    }
+  }
+  if (arriving) {
+    sys.t = typeof arriving.target === 'function' ? arriving.target() : arriving.target;
+    S.jump = null;
+    arriving.onArrive?.();
+    hooks.onPlayState();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// カメラ: 注目（天体・彗星を中心にして追う）
+// ---------------------------------------------------------------------------
+const _zero = new THREE.Vector3(), _yUp = new THREE.Vector3(0, 1, 0);
+const _w1 = new THREE.Vector3(), _w2 = new THREE.Vector3(), _w3 = new THREE.Vector3();
+const focusPrev = new THREE.Vector3();
+let fly = null;      // 視点の移動の演出: { t, dur, fromOff, toOff, fromTgt }
+
+/** 注目している対象の描画の位置（無ければ null） */
+export function focusPosition(out) {
+  if (!S.focus) return null;
+  if (S.focus.type === 'body') return out.copy(bodies.position(S.focus.i));
+  if (S.focus.type === 'comet') return cometVis.position(S.focus.i, out);
+  return null;
+}
+/** その対象が程よく収まるカメラの距離 */
+function focusDistance(f) {
+  if (f.type === 'comet') return 14;
+  return Math.max(bodies.radius[f.i] * (f.i === SUN ? 5 : 4.2), 1e-5);
+}
+function startFly(toOffset, dur) {
+  const center = focusPosition(_w1) ?? _zero;
+  fly = {
+    t: 0, dur,
+    fromOff: camera.position.clone().sub(controls.target),
+    toOff: toOffset.clone(),
+    fromTgt: controls.target.clone().sub(center),
+  };
+  controls.enabled = false;
+}
+
+/**
+ * 対象に注目する（中心にして追う）。視線の向きは今のまま、距離だけ対象の大きさに合わせる。
+ * @param {'body'|'comet'} type @param {number} i
+ * @param {{quick?:boolean, from?:THREE.Vector3, dist?:number}} [o] from: 対象から見たカメラの向き（描画の座標）
+ */
+export function setFocus(type, i, o = {}) {
+  if (S.surface) return;
+  S.focus = { type, i };
+  bodies.place(sys);       // 時刻を飛ばした直後でも、今の位置で計算する
+  const dist = o.dist ?? focusDistance(S.focus);
+  const center = focusPosition(_w1);
+  let dir = o.from ? o.from.clone() : camera.position.clone().sub(controls.target);
+  // 遠くから寄る時は、太陽に照らされた側が見える向きから近づく（今の視線のまま寄ると、夜の側に出ることがある）
+  if (!o.from && type === 'body' && i !== SUN && camera.position.distanceTo(center) > dist * 12) {
+    const toSun = bodies.position(SUN).clone().sub(center).normalize();
+    const side = new THREE.Vector3().crossVectors(toSun, _yUp).normalize();
+    dir = toSun.multiplyScalar(0.8).addScaledVector(side, 0.52).addScaledVector(_yUp, 0.3);
+  }
+  if (dir.lengthSq() < 1e-12) dir.set(0, 0.5, 1);
+  dir.normalize();
+  startFly(dir.multiplyScalar(dist), o.quick ? 0.01 : 0.9);
+  controls.minDistance = type === 'body' ? bodies.radius[i] * 1.15 : 0.05;
+  focusPosition(focusPrev);
+  hooks.onFocus();
+}
+export function clearFocus() {
+  if (!S.focus) return;
+  S.focus = null;
+  resetView();
+  hooks.onFocus();
+}
+export function toggleFocus(type, i) {
+  if (S.focus && S.focus.type === type && S.focus.i === i) clearFocus();
+  else setFocus(type, i);
+}
+/** 既定の視点（太陽系の全体）へ戻す */
+export function resetView(quick = false) {
+  controls.minDistance = 0;
+  startFly(DEFAULT_CAM, quick ? 0.01 : 0.9);
+}
+
+function updateCamera(realDt) {
+  if (S.surface) { updateSurfaceCamera(); return; }
+  const center = focusPosition(_w1) ?? _zero;
+  if (fly) {
+    fly.t = Math.min(1, fly.t + realDt / fly.dur);
+    const e = 1 - Math.pow(1 - fly.t, 3);     // 終わりにかけて減速
+    // 距離は対数で補間する（桁の違う距離の間を、同じ調子で寄る）
+    const l0 = fly.fromOff.length(), l1 = fly.toOff.length();
+    _w2.copy(fly.fromOff).normalize().lerp(_w3.copy(fly.toOff).normalize(), e).normalize()
+      .multiplyScalar(Math.exp(Math.log(l0) + (Math.log(l1) - Math.log(l0)) * e));
+    controls.target.copy(center).addScaledVector(fly.fromTgt, 1 - e);
+    camera.position.copy(controls.target).add(_w2);
+    if (fly.t >= 1) { fly = null; controls.enabled = true; }
+    focusPrev.copy(center);
+  } else if (S.focus) {
+    // 対象が動いたぶん、注視点とカメラを平行移動する（距離・角度は保たれ、回転・ズームの操作もそのまま効く）
+    _w2.subVectors(center, focusPrev);
+    controls.target.add(_w2);
+    camera.position.add(_w2);
+    focusPrev.copy(center);
+  }
+  if (!fly) controls.update();
+  // 手前の描画範囲を、注視点までの距離に合わせる（極小の天体に寄れるように）
+  const d = camera.position.distanceTo(controls.target);
+  const near = Math.max(1e-8, Math.min(0.05, d * 0.002));
+  if (Math.abs(camera.near - near) > near * 0.2) { camera.near = near; camera.updateProjectionMatrix(); }
+}
+
+// ---------------------------------------------------------------------------
+// 地表モード（地球の地表から空を見上げる）
+// ---------------------------------------------------------------------------
+const _M = new Float64Array(9);
+const _up = [0, 0, 0], _east = [0, 0, 0], _north = [0, 0, 0];
+const upS = new THREE.Vector3(), eastS = new THREE.Vector3(), northS = new THREE.Vector3();
+let realBeforeSurface = false, fovBeforeSurface = 50;
+
+function updateLocalFrame() {
+  earthMatrix(sys.t, _M);
+  localFrame(_M, S.lat, S.lon, _up, _east, _north);
+  vecToScene(_up, upS); vecToScene(_east, eastS); vecToScene(_north, northS);
+}
+function updateSurfaceCamera() {
+  updateLocalFrame();
+  camera.position.copy(bodies.position(EARTH)).addScaledVector(upS, bodies.radius[EARTH] * OBS_EYE);
+  const cp = Math.cos(S.pitch);
+  _w2.set(0, 0, 0).addScaledVector(northS, cp * Math.cos(S.yaw)).addScaledVector(eastS, cp * Math.sin(S.yaw)).addScaledVector(upS, Math.sin(S.pitch));
+  camera.up.copy(upS);
+  camera.lookAt(_w3.copy(camera.position).add(_w2));
+  if (camera.fov !== S.fov || camera.near !== 1e-8) { camera.fov = S.fov; camera.near = 1e-8; camera.updateProjectionMatrix(); }
+}
+export function setSurface(on) {
+  if (S.surface === on) return;
+  S.surface = on;
+  if (on) {
+    S.focus = null; fly = null;
+    controls.enabled = false;
+    realBeforeSurface = settings.real;
+    fovBeforeSurface = camera.fov;
+    // 地表からの見え方は実スケールが正しい（誇張した大きさだと、月や太陽が巨大に映る）
+    setSetting('real', true);
+    if (S.speedLog > SURFACE_MAX_SPEED_LOG) {
+      setSpeedLog(SURFACE_MAX_SPEED_LOG);
+      toast('⏱ 空が回りすぎないよう、速さを 1 時間/秒 に下げました');
+    }
+    sky.mesh.visible = true;
+  } else {
+    sky.mesh.visible = false;
+    controls.enabled = true;
+    camera.up.set(0, 1, 0);
+    camera.fov = fovBeforeSurface; camera.near = 0.001; camera.updateProjectionMatrix();
+    setSetting('real', realBeforeSurface);
+    resetView(true);
+  }
+  hooks.onFocus(); hooks.onSurface();
+}
+export function setObserver(lat, lon) {
+  S.lat = Math.max(-90, Math.min(90, lat)); S.lon = ((lon + 540) % 360) - 180;
+  hooks.onSurface();
+}
+/** 地表モードで、天体（太陽・月など）の方を向く。地平線の下なら false */
+export function lookAtBody(i, fov) {
+  updateLocalFrame();
+  const obs = _w1.copy(bodies.position(EARTH)).addScaledVector(upS, bodies.radius[EARTH] * OBS_EYE);
+  bodies.place(sys);
+  const d = _w2.subVectors(bodies.position(i), obs).normalize();
+  S.yaw = Math.atan2(d.dot(eastS), d.dot(northS));
+  S.pitch = Math.asin(Math.max(-1, Math.min(1, d.dot(upS))));
+  if (fov) S.fov = fov;
+  return S.pitch > -0.1;
+}
+/** 地表モードで、方位（北から東回り [度]）と高度 [度] を向く */
+export function lookAtAzAlt(azDeg, altDeg, fov) {
+  S.yaw = azDeg * DEG; S.pitch = altDeg * DEG;
+  if (fov) S.fov = fov;
+}
+/** 観測地点から見た天体の方位・高度 [度] */
+export function azAltOf(i) {
+  updateLocalFrame();
+  const obs = _w1.copy(bodies.position(EARTH)).addScaledVector(upS, bodies.radius[EARTH] * OBS_EYE);
+  const d = _w2.subVectors(bodies.position(i), obs).normalize();
+  return { az: ((Math.atan2(d.dot(eastS), d.dot(northS)) / DEG) + 360) % 360, alt: Math.asin(Math.max(-1, Math.min(1, d.dot(upS)))) / DEG };
+}
+
+// ---------------------------------------------------------------------------
+// 現象の探索（計算して探し、その瞬間へ移る）
+// ---------------------------------------------------------------------------
+const KIND_JA = { total: '皆既', annular: '金環', partial: '部分', penumbral: '半影' };
+
+function startSearch(name, gen, onDone) {
+  if (S.search) return;
+  S.search = { name, gen, onDone };
+  hooks.onSearch(0);
+}
+function tickSearch() {
+  if (!S.search) return;
+  const t0 = performance.now();
+  let r;
+  do { r = S.search.gen.next(); } while (!r.done && performance.now() - t0 < 12);
+  if (r.done) {
+    const { onDone } = S.search;
+    S.search = null;
+    hooks.onSearch(null);
+    onDone(r.value);
+  } else {
+    hooks.onSearch(r.value);
+  }
+}
+
+/** 次（dir = -1 なら前）の、観測地点から見える日食へ */
+export function goSolarEclipse(dir = 1) {
+  startSearch('solar', searchSolarEclipse(sys, S.lat, S.lon, { dir }), r => {
+    if (!r) { toast(`🌑 ${dir > 0 ? '今後' : '過去'} 20 年では、この地点から見える日食が見つかりません`, 5000); return; }
+    setSurface(true);
+    jumpTo(r.t, { onArrive: () => {
+      setRunning(false);
+      lookAtBody(SUN, 5);
+      const d = fmtDateJST(r.t);
+      toast(`🌑 ${KIND_JA[r.kind]}日食 — ${d.short} JST（最大食・食分 ${r.magnitude.toFixed(2)}）`, 9000);
+    } });
+  });
+}
+/** 次（前）の月食へ */
+export function goLunarEclipse(dir = 1) {
+  startSearch('lunar', searchLunarEclipse(sys, { dir }), r => {
+    if (!r) { toast('🌕 10 年以内に月食が見つかりません', 5000); return; }
+    jumpTo(r.t, { onArrive: () => {
+      setRunning(false);
+      const d = fmtDateJST(r.t);
+      const msg = `🌕 ${KIND_JA[r.kind]}月食 — ${d.short} JST（食の最大・食分 ${r.magnitude.toFixed(2)}）`;
+      if (S.surface && lookAtBody(MOON, 3)) { toast(msg, 9000); return; }
+      // 宇宙から: 月に寄り、地球の側（影の来る側）から見る
+      if (S.surface) setSurface(false);
+      setSetting('real', true);
+      bodies.place(sys);
+      const from = bodies.position(EARTH).clone().sub(bodies.position(MOON));
+      setFocus('body', MOON, { from, quick: true });
+      toast(msg, 9000);
+    } });
+  });
+}
+/** 次（前）の惑星直列へ */
+export function goAlignment(dir = 1) {
+  startSearch('align', searchAlignment(sys, { dir }), r => {
+    if (!r) { toast('🪐 300 年以内に直列が見つかりません', 5000); return; }
+    if (S.surface) setSurface(false);
+    S.focus = null; hooks.onFocus();
+    resetView();
+    jumpTo(r.t, { onArrive: () => {
+      setRunning(false);
+      toast(`🪐 惑星直列 — ${fmtDateJST(r.t).date}（全惑星が ${Math.round(r.spread / DEG)}° の弧に集合）`, 9000);
+    } });
+  });
+}
+/** 彗星の見ごろへ移って、注目する */
+export function goComet(q) {
+  const c = COMETS[q];
+  if (S.surface) setSurface(false);
+  setSetting('comets', true);
+  jumpTo(unixMsToSim(Date.parse(c.showAt)), { onArrive: () => {
+    setRunning(true, 1);
+    if (S.speedLog > Math.log10(3 / 365.25)) setSpeedLog(Math.log10(1 / 365.25));
+    setFocus('comet', q);
+    toast(`☄ ${c.name}（${c.en}）— ${c.note}`, 8000);
+  } });
+}
+
+// ---------------------------------------------------------------------------
+// 絵をつついて注目する
+// ---------------------------------------------------------------------------
+const _proj = new THREE.Vector3();
+function pick(clientX, clientY) {
+  const w = engine.width, h = engine.height;
+  let best = null, bestDist = Infinity;
+  const test = (pos, radiusPx, type, i) => {
+    _proj.copy(pos).project(camera);
+    if (_proj.z > 1 || _proj.z < -1) return;
+    const x = (_proj.x * 0.5 + 0.5) * w, y = (-_proj.y * 0.5 + 0.5) * h;
+    if (Math.hypot(x - clientX, y - clientY) > radiusPx) return;
+    const d = pos.distanceTo(camera.position);
+    if (d < bestDist) { bestDist = d; best = { type, i }; }
+  };
+  for (let i = 0; i < N_VISIBLE; i++) {
+    const pos = bodies.position(i);
+    test(pos, Math.max(14, Labels.screenRadius(pos, bodies.radius[i], camera, h)), 'body', i);
+  }
+  if (settings.comets) for (let q = 0; q < COMETS.length; q++) if (cometVis.activity(q) > 0.03) test(cometVis.position(q, _w1), 16, 'comet', q);
+  return best;
+}
+{
+  // ドラッグ（視点の回転）と区別するため、押してからほとんど動かずに離した時だけ「つついた」とみなす
+  const cv = engine.renderer.domElement;
+  let downX = 0, downY = 0, downT = 0;
+  const pointers = new Map();
+  let lastX = 0, lastY = 0, pinch = 0;
+  cv.addEventListener('pointerdown', e => {
+    downX = e.clientX; downY = e.clientY; downT = performance.now();
+    if (!S.surface) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    cv.setPointerCapture(e.pointerId);
+    if (pointers.size === 1) { lastX = e.clientX; lastY = e.clientY; }
+    else if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); }
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!S.surface) return;
+    const p = pointers.get(e.pointerId);
+    if (!p) return;
+    p.x = e.clientX; p.y = e.clientY;
+    if (pointers.size >= 2) {
+      // 2 本指: 指の間隔で画角を変える（広げる = 望遠）
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinch > 0 && d > 0) S.fov = Math.max(1.5, Math.min(110, S.fov * pinch / d));
+      pinch = d;
+      return;
+    }
+    // 空をつかんで動かす感覚: 右へ引くと左を向く
+    const k = (S.fov * DEG) / engine.height;
+    S.yaw -= (e.clientX - lastX) * k;
+    S.pitch = Math.max(-0.5, Math.min(Math.PI / 2 - 0.001, S.pitch + (e.clientY - lastY) * k));
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  const end = e => {
+    pointers.delete(e.pointerId);
+    if (pointers.size === 1) { const [p] = pointers.values(); lastX = p.x; lastY = p.y; }
+    pinch = 0;
+  };
+  cv.addEventListener('pointerup', e => {
+    end(e);
+    if (S.surface || S.mission) return;
+    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5 || performance.now() - downT > 500) return;
+    const hit = pick(e.clientX, e.clientY);
+    if (hit) setFocus(hit.type, hit.i);
+  });
+  cv.addEventListener('pointercancel', end);
+  cv.addEventListener('wheel', e => {
+    if (!S.surface) return;
+    e.preventDefault();
+    S.fov = Math.max(1.5, Math.min(110, S.fov * Math.exp(Math.sign(e.deltaY) * 0.1)));
+  }, { passive: false });
+}
+
+// ---------------------------------------------------------------------------
+// ラベル
+// ---------------------------------------------------------------------------
+const bodyLabels = BODIES.map((b, i) => labels.add(b.name, '', () => (S.surface ? null : toggleFocus('body', i))));
+const cometLabels = COMETS.map((c, q) => labels.add(c.name, 'comet', () => (S.surface ? null : toggleFocus('comet', q))));
+const compassLabels = ['北', '東', '南', '西'].map(t => labels.add(t, 'compass', null));
+const _order = new Array(N_VISIBLE);
+
+function updateLabels() {
+  const w = engine.width, h = engine.height;
+  camera.updateMatrixWorld();
+  labels.begin();
+  // 注目している天体を先に置く（重なった時に優先される）
+  const order = _order;
+  for (let i = 0; i < N_VISIBLE; i++) order[i] = i;
+  if (S.focus?.type === 'body') { order[0] = S.focus.i; for (let i = 1, k = 0; i < N_VISIBLE; i++, k++) { if (k === S.focus.i) k++; order[i] = k; } }
+  for (let n = 0; n < N_VISIBLE; n++) {
+    const i = order[n];
+    const item = bodyLabels[i];
+    if (!settings.labels || (S.surface && i === EARTH) || S.mission?.hideLabels) { labels.hide(item); continue; }
+    const pos = bodies.position(i);
+    const rpx = Labels.screenRadius(pos, bodies.radius[i], camera, h);
+    // 画面いっぱいに寄った天体の名前は、じゃまなので出さない
+    if (rpx > h * 0.3) { labels.hide(item); continue; }
+    // 実スケールの全体ビューでは、月の名前が地球に重なるので、寄るまで出さない
+    if (i === MOON && settings.real && !S.surface) {
+      const sep = Labels.screenRadius(pos, pos.distanceTo(bodies.position(EARTH)), camera, h);
+      if (sep < 24) { labels.hide(item); continue; }
+    }
+    const dist = pos.distanceTo(camera.position);
+    const op = Math.max(0.3, Math.min(1, 1 - (dist - 400) / 3000));
+    labels.place(item, pos, camera, w, h, rpx + 4, op);
+    item.el.classList.toggle('active', S.focus?.type === 'body' && S.focus.i === i);
+  }
+  for (let q = 0; q < COMETS.length; q++) {
+    const item = cometLabels[q];
+    const focused = S.focus?.type === 'comet' && S.focus.i === q;
+    if (!settings.labels || !settings.comets || (cometVis.activity(q) < 0.03 && !focused) || S.mission?.hideLabels) { labels.hide(item); continue; }
+    labels.place(item, cometVis.position(q, _w1), camera, w, h, 10, 0.9);
+    item.el.classList.toggle('active', focused);
+  }
+  // 方位（地表モードだけ）: 地平線の少し上に 北・東・南・西
+  for (let k = 0; k < 4; k++) {
+    if (!S.surface || !settings.labels) { labels.hide(compassLabels[k]); continue; }
+    const a = k * Math.PI / 2;
+    _w1.copy(camera.position).addScaledVector(northS, Math.cos(a)).addScaledVector(eastS, Math.sin(a)).addScaledVector(upS, -0.06);
+    labels.place(compassLabels[k], _w1, camera, w, h, 0, 0.9);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// メインループ
+// ---------------------------------------------------------------------------
+/** ミッション（アルテミス II）の部品。js/mission/view.js が入れる */
+S.mission = null;
+/** 毎フレームの最後に呼ぶもの（画面の部品の更新など） */
+export const tickers = [];
+
+let last = performance.now();
+const sunDirS = new THREE.Vector3();
+let frames = 0;
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const realDt = Math.min((now - last) / 1000, 0.1);   // タブに戻った直後に飛びすぎないように
+  last = now;
+  const time = now / 1000;
+  engine.resize();
+
+  tickSearch();
+  if (S.mission) S.mission.beforeStep(realDt);
+  stepSimulation(realDt);
+
+  bodies.place(sys);
+  if (S.mission && S.mission.controlsCamera) S.mission.updateCamera(realDt);
+  else updateCamera(realDt);
+  camera.updateMatrixWorld();
+  bodies.update(sys, camera, { time, hideEarthAtmosphere: S.surface || !!S.mission?.nearGround });
+  if (S.mission) S.mission.update(realDt, time);
+
+  // 地表モード: 空（大気の散乱）と、それに合わせた星の明るさ
+  let starDim = 0, twinkle = 0;
+  if (S.surface) {
+    sunDirS.subVectors(bodies.position(SUN), camera.position).normalize();
+    const vis = sunVisibleFraction(solarEclipseInfo(sys, S.lat, S.lon));
+    sky.update({
+      cameraPos: camera.position, up: upS, sunDir: sunDirS, sunVisible: vis, density: 1,
+      radius: bodies.radius[EARTH] * 12, horizonDip: Math.acos(1 / OBS_EYE),
+    });
+    starDim = sky.starDim; twinkle = 1;
+  } else if (S.mission?.sky) {
+    starDim = S.mission.sky.starDim;
+  }
+  stars.update(sys.t / YEAR, { dim: starDim, fov: camera.fov, twinkle, time });
+  milkyway.setBrightness((1 - starDim) * (1 - starDim) * stars.brightness / 1.3);
+  cometVis.update(sys, camera, {
+    visible: settings.comets, time, pixelRatio: engine.renderer.getPixelRatio(), viewportHeight: engine.height, fov: camera.fov,
+  });
+  trails.finish();
+  updateLabels();
+  engine.render();
+  for (const f of tickers) f(realDt, time);
+  if (++frames === 3) {
+    document.documentElement.dataset.ready = '1';
+    $('boot').classList.add('done');
+  }
+}
+
+/** 起動（設定の反映が済んでから呼ぶ） */
+export function start() {
+  for (const key of Object.keys(settings)) applySetting(key);
+  bodies.place(sys);
+  requestAnimationFrame(frame);
+}
+
+export { lunarEclipseInfo, DAY, M2U };

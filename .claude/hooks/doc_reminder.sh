@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# 文書の更新漏れ・定期の見直し・後片付けを Claude に気付かせる hook（.claude/settings.json から呼ぶ）。
+#
+#   doc_reminder.sh start : SessionStart で、開始時の HEAD と、その時点の変更を記録する。
+#                           コミット前の検査フックが無効なら警告し、定期の見直しの時期なら知らせ、
+#                           このリポジトリの停止済みのコンテナが残っていれば知らせる
+#                           （出力は Claude の文脈に入る。止めはしない）
+#   doc_reminder.sh stop  : Stop で、このセッションでコード・設定が変わったのに文書が変わっていなければ、
+#                           停止を止めて見直しを促す
+#   doc_reminder.sh remind: 定期の見直しと後片付けの知らせだけを出す（確認用）
+#
+# 文書を 1 回直したら以後ずっと通る、ということがないよう、「文書が変わった時点のコードの差分」を覚えておき、
+# それより後にコードが変わったら、また促す。同じコードの差分では 2 回促さない（見直して「直すものは無い」と
+# 判断した時に、毎ターン止めないため）。セッションの開始前からあった変更は、このセッションの変更に数えない。
+# 状態は .git/claude-hooks/ に置く（コミットされない）。jq が無い環境（Git Bash）でも動くよう、入力の JSON は sed / grep で読む。
+set -u
+
+# 定期の見直しの間隔（日）。変えたら CLAUDE.md の「改善の進め方」も直す
+DEPS_DAYS=30
+REVIEW_DAYS=90
+# scripts/*.sh がコンテナに付けるラベル（docker run --label solar_system=1）。変えたら scripts/ と test-hooks.sh も直す
+CONTAINER_LABEL=solar_system
+
+input=$(cat)
+# session_id はファイル名に使うので、英数字と - _ 以外を含む場合は何もしない
+sid=$(printf '%s' "$input" | sed -n 's/.*"session_id" *: *"\([A-Za-z0-9_-]*\)".*/\1/p' | head -n 1)
+
+cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null || exit 0
+gitdir=$(git rev-parse --git-dir 2>/dev/null) || exit 0
+state="$gitdir/claude-hooks"
+
+# 管理している文書（CLAUDE.md の「文書の役割」の表と揃えること）
+docs_re='^(CLAUDE\.md|README\.md|TODO\.md|docs/.*\.md|\.claude/skills/.*)$'
+# 促す対象から外すもの: 管理外のメモ、個人の設定、作業用の worktree、画面の確認のスクリーンショット
+skip_re='^(HANDOFF\.md|\.claude/settings\.local\.json|\.claude/worktrees/.*|shots/.*)$'
+
+# まだ 1 つもコミットが無いリポジトリでは、空のツリーを基準にする
+empty_tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+head_or_empty() { git rev-parse --verify -q HEAD 2>/dev/null || echo "$empty_tree"; }
+
+# $1 = 基準のコミット。変わったファイルの一覧（コミット済み + 作業ツリー + 未追跡）
+changed_files() {
+  { git -c core.quotepath=false diff --name-only "$1" --
+    git -c core.quotepath=false ls-files --others --exclude-standard; } 2>/dev/null | sort -u | grep -v '^$'
+}
+
+# $1 = 基準、標準入力 = ファイルの一覧。その差分（未追跡のファイルは中身も）のダイジェスト。
+# 追跡しているもの・基準にあるものは git diff を 1 回だけ呼ぶ（ファイルごとに git を起動すると、変更が多い時に
+# hook の時間切れで黙って通ってしまう）
+digest_of() {
+  local base=$1 list untracked
+  list=$(cat)
+  [ -n "$list" ] || { echo none; return; }
+  untracked=$(git -c core.quotepath=false ls-files --others --exclude-standard 2>/dev/null)
+  {
+    printf '%s\n' "$list"
+    if [ -n "$untracked" ]; then
+      printf '%s\n' "$list" | grep -v -x -F -e "$untracked"
+    else
+      printf '%s\n' "$list"
+    fi | tr '\n' '\0' | xargs -0 -r git diff "$base" --
+    if [ -n "$untracked" ]; then
+      printf '%s\n' "$list" | grep -x -F -e "$untracked" | while IFS= read -r f; do
+        [ -f "$f" ] && cat -- "$f"
+      done
+    fi
+  } 2>/dev/null | git hash-object --stdin
+}
+
+code_files() { grep -v -E "$docs_re" | grep -v -E "$skip_re"; }
+
+# 件名が $1（ERE。^ は件名の先頭）に当たる、いちばん新しいコミットの時刻（秒）。無ければ空
+subject_time() {
+  git log --format='%s%x09%ct' 2>/dev/null | grep -m 1 -E "$1" | sed 's/.*	//'
+}
+# $1 のファイルを最初に足したコミットの時刻（秒）。無ければ空
+added_time() {
+  git log --diff-filter=A --format=%ct -- "$1" 2>/dev/null | tail -n 1
+}
+
+# 定期の見直しの知らせ。件名の決まりは commit-check スキル:
+#   依存の見直し: 件名が「deps: 」で始まる（上げなかった時も「deps: 見直し（上げるものなし）」で時計が戻る）
+#   定期レビュー: 件名が「review: 」で始まる
+# まだ 1 回も無い時は、それぞれのスキルを足したコミットから数える。$REMIND_NOW で今の時刻（秒）を差し替えられる（確認用）
+remind() {
+  local now last left
+  now=${REMIND_NOW:-$(date +%s)}
+
+  last=$(subject_time '^deps: ')
+  [ -n "$last" ] || last=$(added_time .claude/skills/update-dependencies/SKILL.md)
+  if [ -n "$last" ] && [ $(((now - last) / 86400)) -ge "$DEPS_DAYS" ]; then
+    echo "お知らせ: 固定している版（同梱の Three.js・Docker イメージ）を最後に見直してから ${DEPS_DAYS} 日以上たっています。update-dependencies スキルで見直してください（上げない時も、見直したことをコミットに残す）。"
+  fi
+
+  last=$(subject_time '^review: ')
+  [ -n "$last" ] || last=$(added_time .claude/skills/repo-review/SKILL.md)
+  if [ -n "$last" ] && [ $(((now - last) / 86400)) -ge "$REVIEW_DAYS" ]; then
+    echo "お知らせ: 最後の定期レビューから ${REVIEW_DAYS} 日以上たっています。repo-review スキルで、サプライチェーン・個人情報・文書と実体のずれ・クレジットとライセンスを見直してください。"
+  fi
+
+  # 停止したまま残ったコンテナ（scripts/*.sh が付けるラベルで見分ける）。docker が無い・動いていない時は黙る
+  if command -v docker >/dev/null 2>&1; then
+    left=$(timeout 5 docker ps -a --filter "label=${CONTAINER_LABEL}" \
+      --filter status=exited --filter status=created --filter status=dead \
+      --format '{{.Names}}' 2>/dev/null | head -n 10 | tr '\n' ' ' | sed 's/ *$//')
+    if [ -n "$left" ]; then
+      echo "お知らせ: このリポジトリの停止済みのコンテナが残っています（${left}）。docker rm で消し、報告してください。今後は scripts/*.sh か docker run --rm --pull never で動かす。"
+    fi
+  fi
+}
+
+case "${1:-}" in
+remind)
+  remind
+  exit 0
+  ;;
+start)
+  [ -n "$sid" ] || exit 0
+  mkdir -p "$state" || exit 0
+  # resume / compact でも同じ session_id で呼ばれるので、最初の記録を残す
+  if [ ! -f "$state/$sid.start" ]; then
+    base=$(head_or_empty)
+    printf '%s\n' "$base" > "$state/$sid.start"
+    all=$(changed_files "$base")
+    # 開始前から残っている変更は、このセッションの変更と数えない
+    printf '%s\n' "$all" | grep -E "$docs_re" | digest_of "$base" > "$state/$sid.docs"
+    printf '%s\n' "$all" | code_files | digest_of "$base" > "$state/$sid.covered"
+  fi
+  # 古いセッションの記録を掃除する
+  find "$state" -type f -mtime +30 -delete 2>/dev/null
+
+  if [ "$(git config core.hooksPath 2>/dev/null)" != ".githooks" ]; then
+    echo "警告: core.hooksPath が .githooks ではないので、コミット前の検査（秘密情報・絶対パス・個人情報・大きいファイル）が動きません。このリポジトリは公開しています。コミットの前に、ユーザーに確認してから git config core.hooksPath .githooks を実行してください（CLAUDE.md の「コミット・push」）。"
+  fi
+  remind
+  exit 0
+  ;;
+stop)
+  [ -n "$sid" ] || exit 0
+  mkdir -p "$state" || exit 0
+  active=false
+  printf '%s' "$input" | grep -q '"stop_hook_active" *: *true' && active=true
+
+  # 記録が無い（hook を入れる前に始まったセッション）か壊れている時は、未コミットの変更だけを見る
+  base=$(grep -E -x '[0-9a-f]{40,64}' "$state/$sid.start" 2>/dev/null)
+  [ -n "$base" ] || base=$(head_or_empty)
+
+  all=$(changed_files "$base")
+  code=$(printf '%s\n' "$all" | code_files)
+  [ -n "$code" ] || exit 0
+
+  code_digest=$(printf '%s\n' "$code" | digest_of "$base")
+  docs_digest=$(printf '%s\n' "$all" | grep -E "$docs_re" | digest_of "$base")
+
+  # この hook が止めた直後の停止は通す（無限ループ防止）。ただし、止めた後に文書を直していれば、
+  # その時点のコードを見直し済みとして記録してから通す（記録しないと、次のターンにコードだけ変えても素通りする）
+  if [ "$active" = true ]; then
+    if [ "$docs_digest" != "$(cat "$state/$sid.docs" 2>/dev/null)" ]; then
+      printf '%s\n' "$docs_digest" > "$state/$sid.docs"
+      printf '%s\n' "$code_digest" > "$state/$sid.covered"
+    fi
+    exit 0
+  fi
+
+  # 前回から文書が更新されていれば、今のコードの差分はその時に見直したものとして覚える
+  if [ -f "$state/$sid.docs" ] && [ "$docs_digest" != "$(cat "$state/$sid.docs")" ]; then
+    printf '%s\n' "$docs_digest" > "$state/$sid.docs"
+    printf '%s\n' "$code_digest" > "$state/$sid.covered"
+    exit 0
+  fi
+  [ "$code_digest" = "$(cat "$state/$sid.covered" 2>/dev/null)" ] && exit 0
+  [ "$code_digest" = "$(cat "$state/$sid.notified" 2>/dev/null)" ] && exit 0
+  printf '%s\n' "$code_digest" > "$state/$sid.notified"
+  [ -f "$state/$sid.docs" ] || printf '%s\n' "$docs_digest" > "$state/$sid.docs"
+
+  # JSON の文字列に埋め込むので、" \ と制御文字を落とす
+  files=$(printf '%s\n' "$code" | head -n 20 | tr '\n' ' ' | tr -d '"\\[:cntrl:]' | sed 's/ *$//')
+  cat <<JSON
+{"decision": "block", "reason": "このセッションでコード・設定が変わりました (${files}) が、その後に文書 (CLAUDE.md / README.md / TODO.md / docs/ / スキル) は更新されていません。CLAUDE.md の「文書の役割」の表に照らして見直してください: (1) 使い方・機能・操作・クレジットが変わったなら README.md、(2) 構成・確かめ方・設計判断・精度の検証結果は docs/implementation.md、(3) 対策を足した・やめた・取り込む元が増えたなら docs/security.md、(4) 今後も効く方針・はまりどころは CLAUDE.md、手順はスキル、(5) 残った作業・見つけた候補は TODO.md に、この PC の状態は HANDOFF.md (管理外) に。見直した結果、直すものが無ければ、その旨を一言伝えて終了して構いません。"}
+JSON
+  exit 0
+  ;;
+esac
+exit 0

@@ -1,0 +1,279 @@
+// 重力多体問題の積分器。THREE・DOM に依存しない（Node のテストからも読む）。
+//
+//  - 状態は SI 単位（m, m/s）。座標系は黄道面・J2000.0、原点は太陽系重心。
+//  - 重力はニュートンの万有引力（瞬時作用）＋ 太陽による一般相対論 1PN（Schwarzschild）補正。
+//  - 積分は Yoshida 4 次シンプレクティック（1 ステップで力を 3 回評価）。時間対称なので、負の dt（逆回し）でも
+//    順方向と同じ精度で進む。
+//  - 重力は質量 × G ではなく、各天体の GM を直接使う。
+//  - 試験粒子（彗星など）: 全天体から重力を受けるが、天体側へは影響しない。
+
+import { AU, DAY, C_LIGHT } from './constants.js';
+import { earthPole } from './orientation.js';
+
+// 地球の J2 と、その値の基準の半径（DE440 の値）
+const EARTH_J2 = 1.0826254e-3;
+const EARTH_J2_RADIUS = 6378136.6;
+
+// Yoshida 4 次の係数（位置の更新 c、速度の更新 d）
+const W1 = 1 / (2 - Math.cbrt(2));
+const W0 = -Math.cbrt(2) * W1;
+const Y_C = [W1 / 2, (W0 + W1) / 2, (W0 + W1) / 2, W1 / 2];
+const Y_D = [W1, W0, W1];
+const INV_C2 = 1 / (C_LIGHT * C_LIGHT);
+
+export class NBody {
+  /**
+   * @param {{gm:number,pos:number[],vel:number[]}[]} bodies 先頭が太陽。pos [AU], vel [AU/day]
+   * @param {{pos:number[],vel:number[]}[]} [particles] 試験粒子（彗星）。同じ単位・同じ座標系
+   */
+  constructor(bodies, particles = []) {
+    this.bodies = bodies;
+    this.particles = particles;
+    this.n = bodies.length;
+    this.gm = new Float64Array(this.n);
+    this.p = new Float64Array(this.n * 3);
+    this.v = new Float64Array(this.n * 3);
+    this.a = new Float64Array(this.n * 3);
+    // 試験粒子。重力源にするのは先頭の particleSources 個の天体（既定は全部。彗星には冥王星・小惑星の
+    // 影響はごく小さいので、アプリでは太陽・惑星・月だけにして計算を軽くする）
+    this.particleSources = this.n;
+    const maxParticles = particles.length;
+    this.np = 0;
+    this.pp = new Float64Array(maxParticles * 3);
+    this.pv = new Float64Array(maxParticles * 3);
+    this.pa = new Float64Array(maxParticles * 3);
+    /** 経過シミュレーション秒（元期からの TDB 秒） */
+    this.t = 0;
+    /** 実験用の倍率: 全天体の GM に掛ける（重力定数を変えるのと同じ） */
+    this.gMul = 1;
+    /** 実験用の倍率: 太陽の GM だけに掛ける */
+    this.sunMul = 1;
+    // 地球の扁平（J2）を月にだけ効かせる。地球の北極の向き（歳差で動く）はステップごとに更新する
+    this.iEarth = bodies.findIndex(b => b.id === 'earth');
+    this.iMoon = bodies.findIndex(b => b.id === 'moon');
+    this.earthPole = new Float64Array(3);
+    this.reset();
+  }
+
+  /** 全天体を元期の状態へ戻す。試験粒子は消す。重心の位置と速度を 0 にそろえる */
+  reset() {
+    const { n, bodies, gm, p, v } = this;
+    for (let i = 0; i < n; i++) {
+      const b = bodies[i];
+      gm[i] = b.gm;
+      for (let k = 0; k < 3; k++) {
+        p[i * 3 + k] = b.pos[k] * AU;
+        v[i * 3 + k] = b.vel[k] * AU / DAY;
+      }
+    }
+    // 入力はすでに重心基準だが、丸めで残るわずかなずれを取り除く（重みは GM）
+    let tot = 0;
+    const c = [0, 0, 0], cv = [0, 0, 0];
+    for (let i = 0; i < n; i++) {
+      tot += gm[i];
+      for (let k = 0; k < 3; k++) { c[k] += gm[i] * p[i * 3 + k]; cv[k] += gm[i] * v[i * 3 + k]; }
+    }
+    for (let i = 0; i < n; i++) {
+      for (let k = 0; k < 3; k++) { p[i * 3 + k] -= c[k] / tot; v[i * 3 + k] -= cv[k] / tot; }
+    }
+    // 試験粒子も元期の状態へ（天体と同じだけ原点をずらす）
+    const { particles, pp, pv } = this;
+    this.np = particles.length;
+    for (let q = 0; q < particles.length; q++) {
+      for (let k = 0; k < 3; k++) {
+        pp[q * 3 + k] = particles[q].pos[k] * AU - c[k] / tot;
+        pv[q * 3 + k] = particles[q].vel[k] * AU / DAY - cv[k] / tot;
+      }
+    }
+    this.t = 0;
+    earthPole(0, this.earthPole);
+    this.accel();
+  }
+
+  /** 天体だけ（試験粒子なし）の複製を作る。探索はこの複製の上で進め、本体の状態を汚さない */
+  clone() {
+    const s = new NBody(this.bodies);
+    s.copyFrom(this);
+    return s;
+  }
+
+  /** other の天体の状態・時刻・倍率を写す（試験粒子は写さない） */
+  copyFrom(other) {
+    this.p.set(other.p); this.v.set(other.v); this.a.set(other.a); this.earthPole.set(other.earthPole);
+    this.t = other.t; this.gMul = other.gMul; this.sunMul = other.sunMul;
+    return this;
+  }
+
+  /** 太陽の実効 GM（倍率込み） */
+  get sunGM() { return this.gm[0] * this.gMul * this.sunMul; }
+
+  /** 現在の位置・速度から加速度を計算する */
+  accel() {
+    const { n, gm, p, v, a, gMul, sunMul } = this;
+    a.fill(0);
+    for (let i = 0; i < n; i++) {
+      const ix = i * 3;
+      const gi = (i === 0 ? gm[0] * sunMul : gm[i]) * gMul;
+      const pix = p[ix], piy = p[ix + 1], piz = p[ix + 2];
+      for (let j = i + 1; j < n; j++) {
+        const jx = j * 3;
+        const dx = p[jx] - pix, dy = p[jx + 1] - piy, dz = p[jx + 2] - piz;
+        const r2 = dx * dx + dy * dy + dz * dz;
+        if (r2 === 0) continue;
+        const inv = 1 / (r2 * Math.sqrt(r2));
+        const fj = gm[j] * gMul * inv;   // i が j から受ける
+        const fi = gi * inv;             // j が i から受ける
+        a[ix] += fj * dx; a[ix + 1] += fj * dy; a[ix + 2] += fj * dz;
+        a[jx] -= fi * dx; a[jx + 1] -= fi * dy; a[jx + 2] -= fi * dz;
+      }
+    }
+    // 地球の扁平（J2）が月に及ぼす力と、その反作用。月の近地点・昇交点の動きと平均運動にわずかに効き、
+    // 入れないと月が年に約 0.03° ずつ遅れて、日食・月食の時刻が年に約 0.5 分ずつずれる。
+    //   a = (3 J2 μ R² / 2r⁵) [ (5 z²/r² − 1) r − 2 z ŝ ]   （ŝ = 地球の北極、z = r·ŝ、μ = 地球の GM）
+    const ie = this.iEarth, im = this.iMoon;
+    if (ie >= 0 && im >= 0) {
+      const e = ie * 3, m = im * 3, s = this.earthPole;
+      const rx = p[m] - p[e], ry = p[m + 1] - p[e + 1], rz = p[m + 2] - p[e + 2];
+      const r2 = rx * rx + ry * ry + rz * rz;
+      if (r2 > 0) {
+        const z = rx * s[0] + ry * s[1] + rz * s[2];
+        const k = 1.5 * EARTH_J2 * gm[ie] * gMul * EARTH_J2_RADIUS * EARTH_J2_RADIUS / (r2 * r2 * Math.sqrt(r2));
+        const f = 5 * z * z / r2 - 1;
+        const ax = k * (f * rx - 2 * z * s[0]), ay = k * (f * ry - 2 * z * s[1]), az = k * (f * rz - 2 * z * s[2]);
+        const back = gm[im] / gm[ie];
+        a[m] += ax; a[m + 1] += ay; a[m + 2] += az;
+        a[e] -= ax * back; a[e + 1] -= ay * back; a[e + 2] -= az * back;
+      }
+    }
+    // 試験粒子（一般相対論の補正は速度に依存するので、ここではなく _kick で足す）
+    const { np, pp, pa } = this;
+    for (let q = 0; q < np; q++) {
+      const qx = q * 3;
+      let ax = 0, ay = 0, az = 0;
+      for (let j = 0, ns = this.particleSources; j < ns; j++) {
+        const jx = j * 3;
+        const dx = p[jx] - pp[qx], dy = p[jx + 1] - pp[qx + 1], dz = p[jx + 2] - pp[qx + 2];
+        const r2 = dx * dx + dy * dy + dz * dz;
+        if (r2 === 0) continue;
+        const f = (j === 0 ? gm[0] * sunMul : gm[j]) * gMul / (r2 * Math.sqrt(r2));
+        ax += f * dx; ay += f * dy; az += f * dz;
+      }
+      pa[qx] = ax; pa[qx + 1] = ay; pa[qx + 2] = az;
+    }
+  }
+
+  _drift(dt) {
+    const { p, v, pp, pv } = this;
+    for (let i = 0, m = this.n * 3; i < m; i++) p[i] += v[i] * dt;
+    for (let i = 0, m = this.np * 3; i < m; i++) pp[i] += pv[i] * dt;
+  }
+  // 速度の更新。ニュートンの力（a, pa）に、太陽による一般相対論 1PN（Schwarzschild）補正を足す:
+  //   a_GR = GM/(c² r³) [ (4GM/r − u²) r + 4 (r·u) u ]   （r, u は太陽に対する相対位置・速度）
+  // 水星の近日点移動（43″/世紀）を再現する標準の形。太陽の項だけを考える。
+  //
+  // この力は速度に依存するので、更新前の速度で評価すると、刻み幅に比例した偽の接線加速が残る
+  // （25 年で月が 170 km、地球が 500 km ずれた。刻みを半分にするとずれも半分になることで気付いた）。
+  // 更新の前後の速度の中点で評価する（陰的中点法）と時間対称になり、この誤差が消える。補正は小さいので、
+  // 予測 → 中点で評価し直す、の 1 回で倍精度の限界まで収束する。
+  _kick(dt) {
+    const { n, np, p, v, a, pp, pv, pa, gm } = this;
+    const GM = gm[0] * this.sunMul * this.gMul;
+    const sx = p[0], sy = p[1], sz = p[2], svx = v[0], svy = v[1], svz = v[2];
+    v[0] += a[0] * dt; v[1] += a[1] * dt; v[2] += a[2] * dt;
+    for (let pass = 0; pass < 2; pass++) {
+      const P = pass ? pp : p, V = pass ? pv : v, A = pass ? pa : a;
+      for (let i = pass ? 0 : 1, m = pass ? np : n; i < m; i++) {
+        const ix = i * 3;
+        const ax = A[ix], ay = A[ix + 1], az = A[ix + 2];
+        const rx = P[ix] - sx, ry = P[ix + 1] - sy, rz = P[ix + 2] - sz;
+        const r2 = rx * rx + ry * ry + rz * rz;
+        if (r2 === 0) { V[ix] += ax * dt; V[ix + 1] += ay * dt; V[ix + 2] += az * dt; continue; }
+        const r = Math.sqrt(r2);
+        const k = GM * INV_C2 / (r2 * r), g4 = 4 * GM / r;
+        // 予測: 今の速度で評価
+        let ux = V[ix] - svx, uy = V[ix + 1] - svy, uz = V[ix + 2] - svz;
+        let c1 = k * (g4 - (ux * ux + uy * uy + uz * uz)), c2 = k * 4 * (rx * ux + ry * uy + rz * uz);
+        // 中点の速度で評価し直す
+        ux += 0.5 * dt * (ax + c1 * rx + c2 * ux);
+        uy += 0.5 * dt * (ay + c1 * ry + c2 * uy);
+        uz += 0.5 * dt * (az + c1 * rz + c2 * uz);
+        c1 = k * (g4 - (ux * ux + uy * uy + uz * uz)); c2 = k * 4 * (rx * ux + ry * uy + rz * uz);
+        V[ix] += dt * (ax + c1 * rx + c2 * ux);
+        V[ix + 1] += dt * (ay + c1 * ry + c2 * uy);
+        V[ix + 2] += dt * (az + c1 * rz + c2 * uz);
+      }
+    }
+  }
+
+  /** 1 ステップ進める（dt は負でもよい） */
+  step(dt) {
+    earthPole(this.t, this.earthPole);
+    this._drift(Y_C[0] * dt);
+    this.accel(); this._kick(Y_D[0] * dt);
+    this._drift(Y_C[1] * dt);
+    this.accel(); this._kick(Y_D[1] * dt);
+    this._drift(Y_C[2] * dt);
+    this.accel(); this._kick(Y_D[2] * dt);
+    this._drift(Y_C[3] * dt);
+    this.t += dt;
+  }
+
+  /** 目標の時刻まで、1 ステップ最大 maxDt で進める */
+  advanceTo(target, maxDt) {
+    const span = target - this.t;
+    if (span === 0) return;
+    const steps = Math.max(1, Math.ceil(Math.abs(span) / maxDt));
+    const dt = span / steps;
+    for (let k = 0; k < steps; k++) this.step(dt);
+    this.t = target;
+  }
+
+  /** i 番目の天体の、j 番目の天体に対する相対位置を out に入れる */
+  rel(i, j, out) {
+    const p = this.p, a = i * 3, b = j * 3;
+    out[0] = p[a] - p[b]; out[1] = p[a + 1] - p[b + 1]; out[2] = p[a + 2] - p[b + 2];
+    return out;
+  }
+  relVel(i, j, out) {
+    const v = this.v, a = i * 3, b = j * 3;
+    out[0] = v[a] - v[b]; out[1] = v[a + 1] - v[b + 1]; out[2] = v[a + 2] - v[b + 2];
+    return out;
+  }
+  dist(i, j) {
+    const p = this.p, a = i * 3, b = j * 3;
+    return Math.hypot(p[a] - p[b], p[a + 1] - p[b + 1], p[a + 2] - p[b + 2]);
+  }
+
+  /** 全エネルギー（ニュートンの範囲。質量の代わりに GM を重みに使うので、単位は GM·m²/s²）。保存の確かめ用 */
+  energy() {
+    const { n, gm, p, v, gMul, sunMul } = this;
+    const g = i => (i === 0 ? gm[0] * sunMul : gm[i]) * gMul;
+    let e = 0;
+    for (let i = 0; i < n; i++) {
+      const ix = i * 3;
+      e += 0.5 * g(i) * (v[ix] * v[ix] + v[ix + 1] * v[ix + 1] + v[ix + 2] * v[ix + 2]);
+      for (let j = i + 1; j < n; j++) e -= g(i) * g(j) / this.dist(i, j);
+    }
+    return e;
+  }
+}
+
+/** 物理積分の 1 ステップの上限 [s]（0.05 日）。これでエネルギーの誤差はほぼ倍精度の限界 */
+export const PHYS_DT = 0.05 * DAY;
+
+/**
+ * 相対位置 r [m]・相対速度 v [m/s]・中心の GM から、接触軌道要素を求める（表示用）。
+ * @returns {{a:number,e:number,inc:number,period:number,periapsis:number,apoapsis:number}}
+ */
+export function osculatingElements(r, v, mu) {
+  const rm = Math.hypot(r[0], r[1], r[2]);
+  const v2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+  const energy = v2 / 2 - mu / rm;
+  const a = -mu / (2 * energy);
+  const hx = r[1] * v[2] - r[2] * v[1], hy = r[2] * v[0] - r[0] * v[2], hz = r[0] * v[1] - r[1] * v[0];
+  const h2 = hx * hx + hy * hy + hz * hz;
+  const e = Math.sqrt(Math.max(0, 1 + 2 * energy * h2 / (mu * mu)));
+  const inc = Math.acos(Math.max(-1, Math.min(1, hz / Math.sqrt(h2))));
+  const period = a > 0 ? 2 * Math.PI * Math.sqrt(a * a * a / mu) : Infinity;
+  return { a, e, inc, period, periapsis: a * (1 - e), apoapsis: a > 0 ? a * (1 + e) : Infinity };
+}
