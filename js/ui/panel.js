@@ -499,7 +499,8 @@ export function initPanel() {
   }
   $('obsLat').addEventListener('input', e => app.setObserver(parseFloat(e.target.value), S.lon));
   $('obsLon').addEventListener('input', e => app.setObserver(S.lat, parseFloat(e.target.value)));
-  $('optSurface').addEventListener('change', e => app.setSurface(e.target.checked));
+  // 出る時は、その場から宇宙へ上がって、いた地点を中心に地球を見下ろす視点へつなぐ
+  $('optSurface').addEventListener('change', e => app.setSurface(e.target.checked, { rise: true }));
   const look = fn => () => { if (!S.surface) app.setSurface(true); fn(); };
   $('lookSun').addEventListener('click', look(() => { if (!app.lookAtBody(SUN)) toast('太陽は地平線の下です'); }));
   $('lookMoon').addEventListener('click', look(() => { if (!app.lookAtBody(MOON)) toast('月は地平線の下です'); }));
@@ -603,7 +604,7 @@ export function initPanel() {
       if (uiHidden()) setUiHidden(false);
       else if (gotoOpen()) setGoto(false);
       else if (S.mission) S.mission.close();
-      else if (S.surface) app.setSurface(false);
+      else if (S.surface) app.setSurface(false, { rise: true });
       else app.clearFocus();
     }
     else if (k === ',' || k === '<') app.setSpeedLog(S.speedLog - 0.25);
@@ -612,7 +613,7 @@ export function initPanel() {
     else if (k === 't' || k === 'T') app.setSetting('trails', !settings.trails);
     else if (k === 'l' || k === 'L') app.setSetting('labels', !settings.labels);
     else if ((k === 'r' || k === 'R') && !S.surface) app.setSetting('real', !settings.real);
-    else if (k === 'g' || k === 'G') app.setSurface(!S.surface);
+    else if (k === 'g' || k === 'G') app.setSurface(!S.surface, { rise: true });
     else if ((k === 'a' || k === 'A') && S.surface) app.setSetting('sky', !settings.sky);
     else if (k === 'm' || k === 'M') setCollapsed(!isCollapsed());
     else if (k === 'p' || k === 'P') saveShot();
@@ -631,7 +632,7 @@ export function initPanel() {
   const coarse = window.matchMedia('(pointer: coarse)').matches;
   let hintShown = null;
   const updateHint = () => {
-    const text = coarse ? '' : S.surface ? 'ドラッグで見回す ・ ホイールで望遠'
+    const text = coarse ? '' : S.surface ? 'ドラッグで見回す ・ ホイールで望遠（引ききると宇宙へ）'
       : S.mission ? 'ドラッグで見回す ・ Esc で終える'
         : '天体をクリックで注目 ・ ? で操作の一覧';
     if (text !== hintShown) { hintShown = text; $('hint').textContent = text; }

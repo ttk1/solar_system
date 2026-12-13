@@ -160,13 +160,16 @@ export class SurfaceGround {
   /**
    * 毎フレーム（地表モードの間）。向きは宇宙のシーンの軸で渡す（近景のシーンは、同じ軸を使う）。
    * @param {{east:THREE.Vector3, up:THREE.Vector3, north:THREE.Vector3, sunDir:THREE.Vector3, horizonColor:THREE.Color,
-   *          sunVisible:number, haze:number, opacity:number, time:number}} o
-   *   sunVisible: 太陽の見えている割合（日食で減る）、haze: 大気の濃さ（0 = 大気なし）
+   *          sunVisible:number, haze:number, opacity:number, time:number, height?:number}} o
+   *   sunVisible: 太陽の見えている割合（日食で減る）、haze: 大気の濃さ（0 = 大気なし）、
+   *   height: 目の高さ [m]（省くと EYE_HEIGHT。地表から宇宙へ上がっていく時に、地面を下へ離していく）
    */
   update(o) {
     const u = this.uniforms;
     this._south.copy(o.north).negate();
     this.mesh.quaternion.setFromRotationMatrix(this._m.makeBasis(o.east, o.up, this._south));
+    // 形は目の高さ EYE_HEIGHT で作ってあるので、それより高いぶんだけ下へずらす
+    this.mesh.position.copy(o.up).multiplyScalar(-Math.max(0, (o.height ?? EYE_HEIGHT) - EYE_HEIGHT));
     u.uSunDir.value.copy(o.sunDir);
     const alt = o.sunDir.dot(o.up);
     const k = Math.max(0, Math.min(1, (alt + 0.12) / 0.27));

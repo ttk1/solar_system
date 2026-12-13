@@ -45,6 +45,10 @@ const SCENES = [
     check: s => (s.milkyway ? '切ったのに天の川が出ている' : null) },
   { name: 'surface-day', what: '地表モード: 東京の昼', query: '?t=2026-06-21T03:00Z&jump=1&surface=1&yaw=180&pitch=40', wait: 3000 },
   { name: 'surface-day-noair', what: '地表モード: 東京の昼、大気を切る（昼の星と星座線。太陽のそばの星座が見える）', query: '?t=2026-06-21T03:00Z&jump=1&surface=1&air=0&const=1&look=sun&fov=60', wait: 3000 },
+  { name: 'surface-rise', what: '地表モードから出る → その場から宇宙へ上がり、いた地点（東京）を中心に地球を見下ろす', query: '?t=2026-06-21T03:00Z&jump=1&surface=1&yaw=180&pitch=20', wait: 14000,
+    before: () => window.__app.app.setSurface(false, { rise: true }),
+    check: s => (!s.surface && s.focus?.type === 'body' && s.focus.i === 3 && s.view.kind === 'space' && s.look.cameraFov < 60
+      ? null : `地表 ${s.surface}・注目 ${JSON.stringify(s.focus)}・視点 ${JSON.stringify(s.view)}・画角 ${s.look.cameraFov}`) },
   { name: 'surface-night', what: '地表モード: 東京の夜（星座線つき）', query: '?t=2026-12-13T13:00Z&jump=1&surface=1&const=1&yaw=180&pitch=40', wait: 3000 },
   { name: 'eclipse-2012', what: '地表モード: 2012-05-21 東京の金環日食', query: '?t=2012-05-20T22:34Z&jump=1&surface=1&look=sun&fov=8', wait: 3000 },
   { name: 'search-solar', what: '「次の日食」を押す → 探索 → 移動 → 東京の 2030-06-01 の部分日食で止まる', query: '?t=2026-12-13T00:00Z&jump=1', wait: 30000,

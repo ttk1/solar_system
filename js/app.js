@@ -6,7 +6,7 @@ import { Bodies } from './render/planets.js';
 import { StarField } from './render/stars.js';
 import { MilkyWay } from './render/milkyway.js';
 import { SkyDome } from './render/sky.js';
-import { SurfaceGround, GROUND_HORIZON_DIP } from './render/ground.js';
+import { SurfaceGround, GROUND_HORIZON_DIP, EYE_HEIGHT } from './render/ground.js';
 import { CometVisuals } from './render/comets.js';
 import { Trails, GALAXY_DIR } from './render/trails.js';
 import { SUN_GALACTIC_MOTION, ECLIPTIC_TILT_DEG } from './sim/galaxy.js';
@@ -275,7 +275,8 @@ function startFly(toOffset, dur, toTarget = _zero) {
 /**
  * 対象に注目する（中心にして追う）。視線の向きは今のまま、距離だけ対象の大きさに合わせる。
  * @param {'body'|'comet'} type @param {number} i
- * @param {{quick?:boolean, from?:THREE.Vector3, dist?:number}} [o] from: 対象から見たカメラの向き（描画の座標）
+ * @param {{quick?:boolean, from?:THREE.Vector3, dist?:number, dur?:number}} [o] from: 対象から見たカメラの向き（描画の座標）、
+ *   dur: 視点の移動にかける秒数
  */
 export function setFocus(type, i, o = {}) {
   if (S.surface) return;
@@ -307,7 +308,7 @@ export function setFocus(type, i, o = {}) {
   }
   if (dir.lengthSq() < 1e-12) dir.set(0, 0.5, 1);
   dir.normalize();
-  startFly(dir.multiplyScalar(dist), o.quick ? 0.01 : 0.9);
+  startFly(dir.multiplyScalar(dist), o.quick ? 0.01 : o.dur ?? 0.9);
   controls.minDistance = type === 'body' ? bodies.radius[i] * 1.15 : 0.05;
   focusPosition(focusPrev);
   hooks.onFocus();
@@ -340,6 +341,7 @@ function updateCamera(realDt) {
       .multiplyScalar(Math.exp(Math.log(l0) + (Math.log(l1) - Math.log(l0)) * e));
     controls.target.copy(center).addScaledVector(fly.fromTgt, 1 - e).addScaledVector(fly.toTgt, e);
     camera.position.copy(controls.target).add(_w2);
+    camera.lookAt(controls.target);          // 移動の間も、注視点を見続ける
     if (fly.t >= 1) { fly = null; controls.enabled = true; }
     focusPrev.copy(center);
   } else if (S.focus) {
@@ -401,6 +403,8 @@ let realBeforeSurface = false, fovBeforeSurface = 50;
 // 足元の地面: 濃さ（入った時に 0 から上げて、宇宙から見た地球の絵となめらかに入れ替える）と、
 // 色を決め直す必要があるか（地球のテクスチャを読み終える前は決められないので、読めるまで試す）
 let groundOpacity = 0, groundPending = false;
+/** 地表から宇宙へ上がる途中か（setSurface(false, { rise: true })）: { alt0, fov0, fov1, sky0 } */
+let leaving = null;
 function placeGround() {
   const c = bodies.sampleEarthColor(S.lat, S.lon);
   ground.setPlace(S.lat, S.lon, c);
@@ -421,12 +425,19 @@ function updateSurfaceCamera() {
   camera.lookAt(_w3.copy(camera.position).add(_w2));
   if (camera.fov !== S.fov || camera.near !== 1e-8) { camera.fov = S.fov; camera.near = 1e-8; camera.updateProjectionMatrix(); }
 }
-export function setSurface(on) {
+/**
+ * 地表モードに入る・出る。
+ * @param {boolean} on
+ * @param {{rise?:boolean}} [o] rise: 出る時に、その場から真上へ上がって、いた地点を中心に地球を見下ろす視点へつなぐ
+ *   （省くと、太陽系全体の視点へすぐ戻る。ほかの場面へ移る前の片付けに使う）
+ */
+export function setSurface(on, o = {}) {
   if (S.surface === on) return;
   if (on && S.mission) S.mission.close();
   if (on && S.galaxy) setGalaxyScale(false);
   S.surface = on;
   if (on) {
+    leaving = null;
     S.focus = null; fly = null;
     controls.enabled = false;
     realBeforeSurface = settings.real;
@@ -442,7 +453,20 @@ export function setSurface(on) {
     placeGround();
     groundOpacity = 0;
     engine.localActive = true;
+  } else if (o.rise) {
+    // その場から真上へ上がって、いた地点を中心に地球を見下ろす視点へつなぐ。上がる間は、足元の地面と空を、
+    // 高さに応じて薄くしていく（下の frame の leaving）。大きさは実スケールのまま（戻すと地球の大きさが飛ぶ）
+    updateLocalFrame();
+    const earth = bodies.position(EARTH);
+    controls.enabled = true;
+    camera.up.set(0, 1, 0);
+    camera.near = 0.001;
+    camera.position.copy(earth).addScaledVector(upS, bodies.radius[EARTH] * OBS_EYE);
+    controls.target.copy(earth);
+    leaving = { alt0: bodies.radius[EARTH] * (OBS_EYE - 1) / M2U, fov0: S.fov, fov1: fovBeforeSurface, sky0: skyDensity };
+    setFocus('body', EARTH, { from: upS.clone(), dist: bodies.radius[EARTH] * 4.2, dur: 2.6 });
   } else {
+    leaving = null;
     sky.mesh.visible = false;
     ground.mesh.visible = false;
     engine.localActive = false;
@@ -453,6 +477,41 @@ export function setSurface(on) {
     resetView(true);
   }
   hooks.onFocus(); hooks.onSurface();
+}
+/** 地表から宇宙へ上がる途中の、足元の地面と空（毎コマ。上がりきったら片付ける） */
+function updateLeaving(time) {
+  const earth = bodies.position(EARTH), R = bodies.radius[EARTH];
+  const done = !fly || S.focus?.i !== EARTH || S.surface || S.mission || S.galaxy;
+  // 目の高さ [m]: 地表モードの足元（EYE_HEIGHT）から、カメラが上がったぶんだけ高くなる
+  const h = EYE_HEIGHT + Math.max(0, (camera.position.distanceTo(earth) - R) / M2U - leaving.alt0);
+  const tidy = () => { if (!S.surface && !S.mission) { sky.mesh.visible = false; ground.mesh.visible = false; engine.localActive = false; } };
+  if (done) {
+    camera.fov = leaving.fov1; camera.updateProjectionMatrix();
+    tidy();
+    leaving = null;
+    return 0;
+  }
+  // 画角は、上がりきるまでかけて、宇宙の視点の画角へなめらかに寄せる
+  const k = fly.t * fly.t * (3 - 2 * fly.t);
+  camera.fov = leaving.fov0 + (leaving.fov1 - leaving.fov0) * k;
+  camera.updateProjectionMatrix();
+  // 地面と空は、120 km まで上がったら消えている（その先は、宇宙から見た地球の絵だけ）
+  if (h > 1.2e5) { tidy(); return 0; }
+  sunDirS.subVectors(bodies.position(SUN), camera.position).normalize();
+  const density = leaving.sky0 * Math.exp(-(h - EYE_HEIGHT) / 9000);
+  sky.mesh.visible = density > 0.002;
+  sky.update({
+    cameraPos: camera.position, up: upS, sunDir: sunDirS, sunVisible: 1, density,
+    radius: R * 12, horizonDip: Math.acos(6371e3 / (6371e3 + h)),
+  });
+  engine.localActive = true;
+  engine.localCamera.position.set(0, 0, 0);
+  const f = Math.max(0, Math.min(1, (h - 3000) / 60000));
+  ground.update({
+    east: eastS, up: upS, north: northS, sunDir: sunDirS, horizonColor: sky.horizonColor,
+    sunVisible: 1, haze: leaving.sky0, opacity: 1 - f * f * (3 - 2 * f), time, height: h,
+  });
+  return sky.starDim;
 }
 export function setObserver(lat, lon) {
   S.lat = Math.max(-90, Math.min(90, lat)); S.lon = ((lon + 540) % 360) - 180;
@@ -639,9 +698,16 @@ function pick(clientX, clientY) {
     if (hit) setFocus(hit.type, hit.i);
   });
   cv.addEventListener('pointercancel', end);
+  let wheelOut = 0;
   cv.addEventListener('wheel', e => {
     if (!S.surface) return;
     e.preventDefault();
+    // いちばん広い画角まで引いた後も、さらに引こうとしたら、その場から宇宙へ上がる（地球を見下ろす視点へつなぐ）
+    if (e.deltaY > 0 && S.fov >= 109.9) {
+      if (++wheelOut >= 3) { wheelOut = 0; setSurface(false, { rise: true }); }
+      return;
+    }
+    wheelOut = 0;
     S.fov = Math.max(1.5, Math.min(110, S.fov * Math.exp(Math.sign(e.deltaY) * 0.1)));
   }, { passive: false });
 }
@@ -869,6 +935,8 @@ function frame(now) {
     });
   } else if (S.mission?.sky) {
     starDim = S.mission.sky.starDim;
+  } else if (leaving) {
+    starDim = updateLeaving(time);
   }
   stars.update(sys.t / YEAR, { dim: starDim, fov: camera.fov, twinkle, time });
   // 「天の川」のスイッチが切れている時は 0（setBrightness は、明るさから表示・非表示も決める。
