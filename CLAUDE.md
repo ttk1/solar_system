@@ -30,7 +30,7 @@ NASA/JPL の実データを初期値に、太陽系の天体の運動を重力�
 | --- | --- |
 | `visual-check` | 見た目（描画・シェーダー・テクスチャ・UI の配置）を変えた時。スクリーンショットを撮って自分の目で見る手順と、見る観点 |
 | `commit-check` | コミットの前（フックで拾えないものを目で見る、メッセージの形式） |
-| `update-dependencies` | 同梱の Three.js・Docker イメージの版を上げる時、テクスチャやデータを取り直す・足す時（7 日ルール、ハッシュの照合、上げた後の検証）。30 日ごとの見直し |
+| `update-dependencies` | 同梱の Three.js・Docker イメージの版を上げる時、テクスチャやデータを取り直す・足す時（7 日ルール、ハッシュの照合、上げた後の検証）。30 日ごとの見直し（うるう秒の表の期限も） |
 | `update-iss-data` | ISS の軌道データ（`js/mission/issData.js`）を HORIZONS から取り直す時（hook の知らせ、依頼、取り直しの道具を変えた時）。14 日ごと |
 | `repo-review` | リポジトリ全体の定期レビュー（サプライチェーン・個人情報・文書と実体のずれ・クレジットとライセンス）。観点の一覧をレビューのたびに育てる。90 日ごと |
 
@@ -106,6 +106,7 @@ NASA/JPL の実データを初期値に、太陽系の天体の運動を重力�
   - **テクスチャ**: Solar System Scope（CC BY 4.0）の画像を `textures/` に同梱。
   - **恒星・星座線のデータ**: HYG Database（CC BY-SA 4.0）と d3-celestial（BSD-3-Clause）から生成した `data/*.json` を同梱。元データを取得するのは再生成の時だけ。
   - **NASA/JPL HORIZONS API**: 初期値と、検証用の参照値（数値データ）。コードに転記する値は、出所（問い合わせの形）を README か `docs/implementation.md` に残す。ISS の軌道（状態ベクトルの列）だけは、`scripts/update-iss.sh` で定期的に取り直して、`js/mission/issData.js` と `tests/iss_ref.mjs` を生成する（応答の解析はネットワークなしのコンテナで、数としてだけ読む。過去の部分が変わっていたら採用せずに止まる）。この 2 つは生成物で、手で書き換えない。
+  - **時刻と月の物理の公表値**（IERS のうるう秒の表、NASA の ΔT の式、DE441 のヘッダーの定数）: 数値を `js/sim/` に転記するだけ。出典と取得日はコードのコメント。うるう秒の表には期限があるので、30 日ごとの見直しで延ばす（`update-dependencies` スキル）。
 - **公開（イメージは push）から 7 日以内の版は使わない。** 足す・上げる時は `update-dependencies` スキルに従い、取り込む前に公開日を確かめる。7 日以内の版がどうしても要る時（重大な脆弱性の修正など）は、理由を添えてユーザーに確認する。
 - 固定の仕方: 同梱物は `vendor/three/SHA256SUMS`（`scripts/test.sh` が毎回照合する）、イメージは版のタグとダイジェスト（`@sha256:`）。版を変えていないのにハッシュが変わっていたら、採用せずにユーザーへ報告する。
 - 同梱したファイルを手で書き換えない（書き換えは `scripts/vendor-three.sh` が行う機械的な 1 か所だけ。`vendor/three/README.md` に記録がある）。
@@ -145,6 +146,7 @@ NASA/JPL の実データを初期値に、太陽系の天体の運動を重力�
 | テクスチャ・データの出所とライセンス | `README.md` の「クレジット」 |
 | 恒星・星座線のデータの生成の手順 | `tools/make_stars.js`・`tools/make_constellations.js` の冒頭 |
 | 天体の初期値（状態ベクトル・GM）と取得の手順 | `js/sim/` の天体データのモジュールと、`README.md` の取得方法の節 |
+| うるう秒の表とその期限、ΔT の式 | `js/sim/constants.js` |
 | ISS の軌道データの期間・作った日・点の数 | `js/mission/issData.js` の先頭（生成物） |
 | ISS の軌道データの取得の形、生成と照合の規則、誤差の門 | `tools/make_iss.mjs`・`tools/measure_iss.mjs` の冒頭、`scripts/update-iss.sh` |
 | テストと e2e が確かめていること | `tests/`・`tools/e2e.mjs`（説明は `docs/implementation.md`） |
@@ -157,7 +159,8 @@ NASA/JPL の実データを初期値に、太陽系の天体の運動を重力�
 
 | やりたいこと | コマンド |
 | --- | --- |
-| テスト（構文・同梱物のハッシュ・物理と暦のテスト） | `bash scripts/test.sh` |
+| テスト（構文・同梱物のハッシュ・物理と暦のテスト） | `bash scripts/test.sh`（物理・時刻を変えた時は `--long` も。1000 年前の日食・月食・月） |
+| 月の位置の HORIZONS との差を、−10〜+5 世紀で測り直す（物理を変えた時） | `tools/measure_moon.mjs`（動かし方は冒頭） |
 | 画面の確認（Chromium で開き、エラー・CSP 違反・外部への通信が無いことを確かめ、`shots/` に撮る） | `bash scripts/e2e.sh`（引数は `visual-check` スキル） |
 | 手元のブラウザで見る | `bash scripts/serve.sh` → `http://127.0.0.1:8000/`（確認が出る。終えたら止める） |
 | Three.js の同梱を更新する | `bash scripts/vendor-three.sh <版>`（確認が出る。手順は `update-dependencies` スキル） |

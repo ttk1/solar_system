@@ -9,12 +9,13 @@
 //     ε    = 平均黄道傾斜角（その時点）
 //     ψ    = 黄経の一般歳差の累積（春分点が黄道上を西へ動いた角度）
 //   章動・極運動・黄道面そのものの動き（惑星歳差）は入れていない（合わせて 1′ 未満）。
-//   UT1 は「一様に進む UTC」（js/sim/constants.js の TDB_MINUS_UTC）で代える。
+//   UT1 は、画面の時計と同じ世界時（js/sim/constants.js の simToUt。1972 年からは UTC で、UT1 との差は 0.9 秒以内。
+//   それより前と、うるう秒の表の期限より先は、ΔT の近似式）で代える。
 // ほかの天体: IAU（WGCCRE 2015）の極の向き（赤経 α0・赤緯 δ0）と本初子午線の角 W = w0 + wRate·d。
 //   M = Rx(−ε0) · Rz(α0 + 90°) · Rx(90° − δ0) · Rz(W)
 //   極の歳差や章動の項は省いている（月の秤動は W が平均運動で進むことから自然に出る）。
 
-import { DAY, DEG, ARCSEC, TDB_MINUS_UTC, OBLIQUITY_J2000 } from './constants.js';
+import { DAY, DEG, ARCSEC, simToUt, OBLIQUITY_J2000 } from './constants.js';
 
 const TWO_PI = 2 * Math.PI;
 const COS_E0 = Math.cos(OBLIQUITY_J2000), SIN_E0 = Math.sin(OBLIQUITY_J2000);
@@ -30,7 +31,7 @@ function zxz(a, b, c, out) {
 
 /** 地球回転角 ERA [rad]（0〜2π）。t はシミュレーション秒 */
 export function earthRotationAngle(t) {
-  const tu = (t - TDB_MINUS_UTC) / DAY - 0.5;           // J2000.0 からの UT1 日数
+  const tu = simToUt(t) / DAY - 0.5;                    // J2000.0 からの UT1 日数
   const turns = 0.7790572732640 + 0.00273781191135448 * tu + (tu - Math.floor(tu));
   return (turns - Math.floor(turns)) * TWO_PI;
 }

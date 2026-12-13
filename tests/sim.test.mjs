@@ -27,7 +27,7 @@ test('エネルギー保存: 100 年の積分で、ニュートンのエネル�
   assert.ok(rel < 1e-8, `相対変化 ${rel}`);
 });
 
-test('時間対称: 50 年進めて戻すと元の位置に戻る（1 km 未満）', () => {
+test('時間対称: 50 年進めて戻すと元の位置に戻る（200 m 未満）', () => {
   const sys = newSystem();
   const p0 = Float64Array.from(sys.p);
   sys.advanceTo(50 * YEAR, PHYS_DT);
@@ -35,7 +35,7 @@ test('時間対称: 50 年進めて戻すと元の位置に戻る（1 km 未満�
   let worst = 0;
   for (let i = 0; i < BODIES.length * 3; i++) worst = Math.max(worst, Math.abs(sys.p[i] - p0[i]));
   console.log(`  最大のずれ ${worst.toFixed(1)} m`);
-  assert.ok(worst < 1000, `最大のずれ ${worst} m`);
+  assert.ok(worst < 200, `最大のずれ ${worst} m`);
 });
 
 test('HORIZONS との突き合わせ: 2026-04-06 の地球と月（太陽系重心基準）', () => {
@@ -59,17 +59,18 @@ test('HORIZONS との突き合わせ: 2026-04-06 の地球と月（太陽系重�
   const e = run(true);
   console.log(`  地球 ${e.earth.toFixed(0)} km / 月 ${e.moon.toFixed(0)} km / 地球から見た月 ${e.rel.toFixed(0)} km`);
   assert.ok(e.earth < 500, `地球 ${e.earth} km`);
-  assert.ok(e.rel < 30, `地球から見た月 ${e.rel} km`);
-  // 地球と月の相対論の項（太陽・地球・月の 3 体の 1PN）を切ると、月が軌道の上で 約 90 km 先へ進む
+  assert.ok(e.rel < 10, `地球から見た月 ${e.rel} km`);
+  // 地球と月の相対論の項（太陽・地球・月の 3 体の 1PN）を切ると、月が軌道の上で 約 100 km 先へ進む
   const off = run(false);
   console.log(`  地球と月の相対論の項なし: 地球から見た月 ${off.rel.toFixed(0)} km`);
-  assert.ok(off.rel > 60 && off.rel < 130, `相対論の項なしの時の月 ${off.rel} km`);
+  assert.ok(off.rel > 70 && off.rel < 140, `相対論の項なしの時の月 ${off.rel} km`);
 });
 
 test('グリニッジ恒星時: J2000.0（2000-01-01 12:00 UT1）で 280.4606°', () => {
-  // UT1 ≒ UTC として扱うので、2000 年当時のうるう秒との差（5 秒 = 0.02°）は許す
+  // UT1 は UTC で代えている（うるう秒の表）。UT1 − UTC は、うるう秒の決まりで 0.9 秒以内（= 0.004°）
   const gmst = greenwichSiderealTime(utc('2000-01-01T12:00:00Z')) / DEG;
-  assert.ok(Math.abs(gmst - 280.4606) < 0.03, `GMST ${gmst}`);
+  console.log(`  GMST ${gmst.toFixed(5)}°（差 ${((gmst - 280.4606) * 3600).toFixed(1)}″）`);
+  assert.ok(Math.abs(gmst - 280.4606) < 0.005, `GMST ${gmst}`);
 });
 
 test('太陽直下点: 2026 年の春分の日の 12:00 UTC に、赤道のほぼ真上・東経 1.9° 付近', () => {
@@ -117,7 +118,7 @@ test('日食: 2012-05-21 朝、東京で金環日食（最大食 07:34 JST ご�
   const dMin = minutesBetween(r.t, '2012-05-20T22:34:30Z');
   console.log(`  ${iso(r.t)} ${r.kind} 食分 ${r.magnitude.toFixed(3)}（実際との差 ${dMin.toFixed(1)} 分）`);
   assert.equal(r.kind, 'annular');
-  assert.ok(Math.abs(dMin) < 1, `最大食の時刻の差 ${dMin} 分`);
+  assert.ok(Math.abs(dMin) < 0.5, `最大食の時刻の差 ${dMin} 分`);
 });
 
 test('日食: 2030-06-01 夕方、東京で部分日食（最大食 17:07 JST ごろ）', () => {
@@ -134,7 +135,7 @@ test('日食: 過去向きの探索で、2012-06-01 から 2012-05-21 の金環�
   const sys = systemAt('2012-06-01T00:00:00Z');
   const r = runSync(searchSolarEclipse(sys, ...TOKYO, { dir: -1 }));
   assert.ok(r, '見つからない');
-  assert.ok(Math.abs(minutesBetween(r.t, '2012-05-20T22:34:30Z')) < 1, iso(r.t));
+  assert.ok(Math.abs(minutesBetween(r.t, '2012-05-20T22:34:30Z')) < 0.5, iso(r.t));
 });
 
 test('月食: 2025-03-14 の皆既月食（最大 06:58:47 UTC、本影食分 1.18）', () => {
@@ -144,7 +145,7 @@ test('月食: 2025-03-14 の皆既月食（最大 06:58:47 UTC、本影食分 1.
   const dMin = minutesBetween(r.t, '2025-03-14T06:58:47Z');
   console.log(`  ${iso(r.t)} ${r.kind} 食分 ${r.magnitude.toFixed(3)}（実際との差 ${dMin.toFixed(1)} 分）`);
   assert.equal(r.kind, 'total');
-  assert.ok(Math.abs(dMin) < 1, `最大の時刻の差 ${dMin} 分`);
+  assert.ok(Math.abs(dMin) < 0.5, `最大の時刻の差 ${dMin} 分`);
   assert.ok(Math.abs(r.magnitude - 1.178) < 0.05, `食分 ${r.magnitude}`);
 });
 
@@ -155,7 +156,7 @@ test('月食: 2026-03-03 の皆既月食（最大 11:33:40 UTC）', () => {
   const dMin = minutesBetween(r.t, '2026-03-03T11:33:40Z');
   console.log(`  ${iso(r.t)} ${r.kind} 食分 ${r.magnitude.toFixed(3)}（実際との差 ${dMin.toFixed(1)} 分）`);
   assert.equal(r.kind, 'total');
-  assert.ok(Math.abs(dMin) < 1, `最大の時刻の差 ${dMin} 分`);
+  assert.ok(Math.abs(dMin) < 0.5, `最大の時刻の差 ${dMin} 分`);
 });
 
 test('惑星直列: 元期から探すと 2161 年 5 月（全惑星が約 69° の弧）', () => {

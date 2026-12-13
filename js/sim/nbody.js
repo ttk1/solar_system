@@ -13,6 +13,15 @@ import { earthPole } from './orientation.js';
 // 地球の J2 と、その値の基準の半径（DE440 の値）
 const EARTH_J2 = 1.0826254e-3;
 const EARTH_J2_RADIUS = 6378136.6;
+// 月の形（重力場の 2 次の項）と、その値の基準の半径。JPL の暦 DE441 のヘッダーの定数 J2M・C22M・AM
+// （https://ssd.jpl.nasa.gov/ftp/eph/planets/ascii/de441/header.441、2026-12-14 に取得）
+const MOON_J2 = 2.03214360135e-4;
+const MOON_C22 = 2.2380850528e-5;
+const MOON_FIGURE_RADIUS = 1738000;
+// 地球の自転の角速度 [rad/s]（地球回転角の定義式の、1 日あたりの回転数から。orientation.js と同じ値）
+const EARTH_SPIN = 2 * Math.PI * 1.00273781191135448 / DAY;
+// 地球の潮汐の強さ: ラブ数 k2 × 遅れの時間 [s]（下の accel の「潮汐」）。測って決めた値で、決め方は docs/implementation.md の「物理」
+const TIDE_K2_DT = 184;
 
 // Yoshida 4 次の係数（位置の更新 c、速度の更新 d）
 const W1 = 1 / (2 - Math.cbrt(2));
@@ -56,6 +65,10 @@ export class NBody {
     this.earthPole = new Float64Array(3);
     /** 地球と月を、太陽・地球・月の 3 体の 1PN の式で進めるか（偽にすると、太陽だけを相手にした補正。効き目を確かめるテスト用） */
     this.earthMoonPN = true;
+    /** 月の形（J2・C22）の引力の倍率（0 で切る。効き目を確かめるテスト用） */
+    this.moonFigure = 1;
+    /** 地球の潮汐の強さ（k2 × 遅れの時間 [s]。0 で切る） */
+    this.tideK2Dt = TIDE_K2_DT;
     this.reset();
   }
 
@@ -105,6 +118,7 @@ export class NBody {
   copyFrom(other) {
     this.p.set(other.p); this.v.set(other.v); this.a.set(other.a); this.earthPole.set(other.earthPole);
     this.t = other.t; this.gMul = other.gMul; this.sunMul = other.sunMul;
+    this.earthMoonPN = other.earthMoonPN; this.moonFigure = other.moonFigure; this.tideK2Dt = other.tideK2Dt;
     return this;
   }
 
@@ -147,6 +161,25 @@ export class NBody {
         const back = gm[im] / gm[ie];
         a[m] += ax; a[m + 1] += ay; a[m + 2] += az;
         a[e] -= ax * back; a[e + 1] -= ay * back; a[e + 2] -= az * back;
+        // 月の形（J2・C22）が地球を引く力と、その反作用。月はいつも同じ面を地球へ向けているので、長い軸が地球を
+        // 向いているものとして扱う（月の向きの揺れ（秤動、±8° ほど）は入れない）。すると、月の赤道の上・経度 0° に
+        // 地球がある時の式になり、地球と月を結ぶ向きの力（1/r⁴）だけが残る:
+        //   引き合う力 = (μ/r²) [1 + 3 (R/r)² (J2/2 + 3 C22)]
+        // 引き合いが 1 億分の 1 ほど強くなり、月の公転が 1 億分の 2 ほど速くなる（100 年で、軌道の上の位置にして 約 60 km）
+        const kf = this.moonFigure * 3 * (0.5 * MOON_J2 + 3 * MOON_C22) * MOON_FIGURE_RADIUS * MOON_FIGURE_RADIUS * gMul / (r2 * r2 * Math.sqrt(r2));
+        const fm = kf * gm[ie], fe = kf * gm[im];
+        a[m] -= fm * rx; a[m + 1] -= fm * ry; a[m + 2] -= fm * rz;
+        a[e] += fe * rx; a[e + 1] += fe * ry; a[e + 2] += fe * rz;
+        // 潮汐: 月が地球に作る潮のふくらみは、地球の自転（月の公転より速い）に引きずられて、月の先へずれる。
+        // そのふくらみが月を前へ引き、月は少しずつ遠ざかって、公転が遅くなる（月の平均運動の変化 約 −26″/世紀²）。
+        // 遅れの時間が一定の潮汐の式（Mignard 1979, "The evolution of the lunar orbit revisited. I", Moon and Planets 20, 301–315）のうち、いちばん大きい項（地球の自転に比例する項）だけを入れる:
+        //   a_月 = 3 k2 Δt Ω μ_月 R⁵ (ŝ × r) / r⁸   （Ω = 地球の自転の角速度、ŝ = 地球の北極、R = 地球の半径）
+        // 位置だけで決まる形なので、積分の時間対称は崩れない（エネルギーは保存しない。実際にも、潮汐の摩擦で失われる）
+        const r8 = r2 * r2 * r2 * r2;
+        const kt = 3 * this.tideK2Dt * EARTH_SPIN * gm[im] * gMul * EARTH_J2_RADIUS ** 5 / r8;
+        const tx = kt * (s[1] * rz - s[2] * ry), ty = kt * (s[2] * rx - s[0] * rz), tz = kt * (s[0] * ry - s[1] * rx);
+        a[m] += tx; a[m + 1] += ty; a[m + 2] += tz;
+        a[e] -= tx * back; a[e + 1] -= ty * back; a[e + 2] -= tz * back;
       }
     }
     // 試験粒子（一般相対論の補正は速度に依存するので、ここではなく _kick で足す）
