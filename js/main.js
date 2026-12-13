@@ -29,6 +29,7 @@ window.__app = {
     mission: mission.active,
     iss: iss.active ? { camera: iss.camera, place: iss.place, eye: iss.eye, telemetry: document.getElementById('issTelemetry').textContent } : null,
     milkyway: app.milkyway.mesh.visible,
+    galaxyArrow: app.galaxyArrowVisible(),
     approach: app.approachState(),
     view: (a => ({ el: Math.round(a.el * 180 / Math.PI), kind: a.kind }))(app.viewAngles()),
     galaxy: app.S.galaxy ? { mode: galaxy.mode, view: app.S.galaxy.view, tMyr: app.S.galaxy.tMyr, stage: app.S.galaxy.readout().stageId } : null,

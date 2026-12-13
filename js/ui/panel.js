@@ -23,7 +23,7 @@ const TOGGLES = [
   ['hiRes', 'optHiRes', 'hires', false], ['stars', 'optStars', 'stars', true], ['milkyway', 'optMilkyWay', 'mw', true],
   ['constLines', 'optConst', 'const', false], ['asterisms', 'optAster', 'aster', false],
   ['comets', 'optComets', 'comets', true], ['galaxy', 'optGalaxy', 'galaxy', false],
-  ['sky', 'optSky', 'air', true], ['clouds', 'optClouds', 'clouds', true],
+  ['sky', 'optSky', 'air', true], ['clouds', 'optClouds', 'clouds', true], ['galaxyArrow', 'optGalaxyArrow', 'garrow', true],
 ];
 // 観測地点の候補: [名前, 緯度, 経度, その土地の標準時（IANA のタイムゾーン名。現地時刻の表示に使う）]
 const CITIES = [
@@ -400,10 +400,14 @@ export function initPanel() {
     $(id).checked = settings[key];
     $(id).addEventListener('change', e => app.setSetting(key, e.target.checked));
   }
+  // 「進む向きの矢印」は、銀河公転の軌跡を出している時だけ押せる
+  const syncGalaxyArrow = () => { $('optGalaxyArrow').disabled = !settings.galaxy; };
   hooks.onSettings = key => {
     const t = TOGGLES.find(x => x[0] === key);
     if (t) $(t[1]).checked = settings[key];
+    if (key === 'galaxy') syncGalaxyArrow();
   };
+  syncGalaxyArrow();
 
   // 時計を押すと、日時の入力が出る
   const setGoto = open => {

@@ -68,6 +68,7 @@ export const settings = {
   constLines: false, asterisms: false, comets: true, galaxy: false,
   sky: true,                 // 地表モードで、大気（空の色・星のまたたき）を描く
   clouds: true,              // 地球の雲
+  galaxyArrow: true,         // 銀河公転の軌跡を出している時の、進む向きの矢印と名前
 };
 /** 画面の部品が登録する、状態が変わった時の知らせ先 */
 export const hooks = {
@@ -114,6 +115,7 @@ function applySetting(key) {
     case 'stars': stars.setVisible(v); break;
     case 'milkyway': break;      // 毎コマの明るさの更新（frame）が、この設定を見て表示・非表示を決める
     case 'clouds': bodies.setClouds(v); break;
+    case 'galaxyArrow': break;   // 毎コマのラベルの更新（updateLabels）が、この設定を見る
     case 'constLines': stars.constellations.visible = v; break;
     case 'asterisms': stars.asterisms.visible = v; break;
     case 'comets': trails.setCometsVisible(v); if (!v && S.focus?.type === 'comet') clearFocus(); break;
@@ -921,6 +923,8 @@ const galaxyArrow = new THREE.LineSegments(
 galaxyArrow.frustumCulled = false;
 galaxyArrow.visible = false;
 scene.add(galaxyArrow);
+/** 進む向きの矢印を出しているか（確認用） */
+export const galaxyArrowVisible = () => galaxyArrow.visible;
 function updateGalaxyArrow() {
   const a = galaxyArrow.geometry.attributes.position.array;
   const sun = bodies.position(SUN);
@@ -972,13 +976,17 @@ function updateLabels() {
   for (let q = 0; q < COMETS.length; q++) {
     const item = cometLabels[q];
     const focused = S.focus?.type === 'comet' && S.focus.i === q;
-    if (!settings.labels || !settings.comets || (cometVis.activity(q) < 0.03 && !focused) || S.mission?.hideLabels
+    // 彗星の名前は、ふだんは、太陽に近づいて光っている時だけ出す。銀河公転の軌跡を出している間は、遠くにいる彗星にも
+    // 淡く出す（どの彗星も長い軌跡を引くので、名前が無いと、何の線か分からない）
+    const dormant = cometVis.activity(q) < 0.03 && !focused;
+    if (!settings.labels || !settings.comets || (dormant && !settings.galaxy) || S.mission?.hideLabels
       || (S.surface && belowHorizon(cometVis.position(q, _w1)))) { labels.hide(item); continue; }
-    labels.place(item, cometVis.position(q, _w1), camera, w, h, 10, 0.9);
+    labels.place(item, cometVis.position(q, _w1), camera, w, h, 10, dormant ? 0.55 : 0.9);
     item.el.classList.toggle('active', focused);
   }
   // 銀河公転の軌跡を出している時: 太陽系が進む向きの目印
-  galaxyArrow.visible = settings.galaxy && !S.surface && !S.mission;
+  // （「進む向きの矢印」のスイッチで、矢印と名前をまとめて消せる。名前だけなら「天体名」でも消える）
+  galaxyArrow.visible = settings.galaxy && settings.galaxyArrow && !S.surface && !S.mission;
   if (galaxyArrow.visible) updateGalaxyArrow();
   if (galaxyArrow.visible && settings.labels) {
     labels.place(galaxyDirLabel, _w1.copy(bodies.position(SUN)).addScaledVector(GALAXY_DIR, GALAXY_ARROW_LEN * 1.03), camera, w, h, 6, 0.9);
