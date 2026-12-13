@@ -41,6 +41,7 @@ const SCENES = [
   { name: 'saturn', what: '土星に注目（環が開いた 2032 年。環と本体の相互の影）', query: '?t=2032-05-01T00:00Z&jump=1&real=1&focus=7', wait: 3000 },
   { name: 'jupiter', what: '木星に注目', query: '?t=2026-12-13T00:00Z&jump=1&real=1&focus=6', wait: 3000 },
   { name: 'surface-day', what: '地表モード: 東京の昼', query: '?t=2026-06-21T03:00Z&jump=1&surface=1&yaw=180&pitch=40', wait: 3000 },
+  { name: 'surface-day-noair', what: '地表モード: 東京の昼、大気を切る（昼の星と星座線。太陽のそばの星座が見える）', query: '?t=2026-06-21T03:00Z&jump=1&surface=1&air=0&const=1&look=sun&fov=60', wait: 3000 },
   { name: 'surface-night', what: '地表モード: 東京の夜（星座線つき）', query: '?t=2026-12-13T13:00Z&jump=1&surface=1&const=1&yaw=180&pitch=40', wait: 3000 },
   { name: 'eclipse-2012', what: '地表モード: 2012-05-21 東京の金環日食', query: '?t=2012-05-20T22:34Z&jump=1&surface=1&look=sun&fov=8', wait: 3000 },
   { name: 'search-solar', what: '「次の日食」を押す → 探索 → 移動 → 東京の 2030-06-01 の部分日食で止まる', query: '?t=2026-12-13T00:00Z&jump=1', wait: 30000,

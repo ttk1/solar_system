@@ -62,6 +62,7 @@ export const S = {
 export const settings = {
   trails: true, labels: true, real: false, hiRes: false, stars: true, milkyway: true,
   constLines: false, asterisms: false, comets: true, galaxy: false,
+  sky: true,                 // 地表モードで、大気（空の色・星のまたたき）を描く
 };
 /** 画面の部品が登録する、状態が変わった時の知らせ先 */
 export const hooks = {
@@ -376,7 +377,8 @@ export function setSurface(on) {
       setSpeedLog(SURFACE_MAX_SPEED_LOG);
       toast('空が回りすぎないよう、速さを 1 秒 = 1 時間 に下げました');
     }
-    sky.mesh.visible = true;
+    skyDensity = settings.sky ? 1 : 0;
+    sky.mesh.visible = settings.sky;
   } else {
     sky.mesh.visible = false;
     controls.enabled = true;
@@ -671,6 +673,7 @@ S.mission = null;
 export const tickers = [];
 
 let last = performance.now();
+let skyDensity = 1;          // 地表モードの大気の濃さ（設定「大気」で 1 ⇄ 0）
 const sunDirS = new THREE.Vector3();
 let frames = 0;
 
@@ -739,11 +742,16 @@ function frame(now) {
   if (S.surface) {
     sunDirS.subVectors(bodies.position(SUN), camera.position).normalize();
     const vis = sunVisibleFraction(solarEclipseInfo(sys, S.lat, S.lon));
+    // 「大気」を切ると、空の色を描かず、昼でも星が見える（空気の無い天体から見上げたような空）。
+    // 切り替えは、大気の濃さを 0.3 秒ほどでなめらかに変える
+    skyDensity += ((settings.sky ? 1 : 0) - skyDensity) * Math.min(1, realDt * 8);
+    if (Math.abs((settings.sky ? 1 : 0) - skyDensity) < 0.003) skyDensity = settings.sky ? 1 : 0;
+    sky.mesh.visible = skyDensity > 0;
     sky.update({
-      cameraPos: camera.position, up: upS, sunDir: sunDirS, sunVisible: vis, density: 1,
+      cameraPos: camera.position, up: upS, sunDir: sunDirS, sunVisible: vis, density: skyDensity,
       radius: bodies.radius[EARTH] * 12, horizonDip: Math.acos(1 / OBS_EYE),
     });
-    starDim = sky.starDim; twinkle = 1;
+    starDim = sky.starDim; twinkle = skyDensity;        // 星のまたたきも大気のせいなので、一緒に消える
   } else if (S.mission?.sky) {
     starDim = S.mission.sky.starDim;
   }

@@ -22,6 +22,7 @@ const TOGGLES = [
   ['hiRes', 'optHiRes', 'hires', false], ['stars', 'optStars', 'stars', true], ['milkyway', 'optMilkyWay', 'mw', true],
   ['constLines', 'optConst', 'const', false], ['asterisms', 'optAster', 'aster', false],
   ['comets', 'optComets', 'comets', true], ['galaxy', 'optGalaxy', 'galaxy', false],
+  ['sky', 'optSky', 'air', true],
 ];
 const CITIES = [
   ['東京', 35.68, 139.77], ['札幌', 43.06, 141.35], ['仙台', 38.27, 140.87], ['名古屋', 35.18, 136.91], ['大阪', 34.69, 135.50],
@@ -334,7 +335,7 @@ const HELP = [
   ['キーボード'],
   ['Space', '再生・一時停止'], [', ／ .', '遅く・速く'], ['N', '現在の日時へ'], ['0 〜 9', '太陽・水星 … 海王星に注目'],
   ['Esc', '注目をやめる。地表・ミッション・銀河スケールの表示を終える'], ['T ／ L ／ R', '軌跡 ／ 天体名 ／ 実スケール'],
-  ['G', '地表から見る'], ['M', 'パネルの表示切替'], ['H', '操作を隠して、絵だけにする'], ['P', '画像を保存'], ['?', 'この一覧'],
+  ['G', '地表から見る'], ['A', '地表で、大気（青空）を描く・描かない'], ['M', 'パネルの表示切替'], ['H', '操作を隠して、絵だけにする'], ['P', '画像を保存'], ['?', 'この一覧'],
 ];
 
 // ---------------------------------------------------------------------------
@@ -570,6 +571,7 @@ export function initPanel() {
     else if (k === 'l' || k === 'L') app.setSetting('labels', !settings.labels);
     else if ((k === 'r' || k === 'R') && !S.surface) app.setSetting('real', !settings.real);
     else if (k === 'g' || k === 'G') app.setSurface(!S.surface);
+    else if ((k === 'a' || k === 'A') && S.surface) app.setSetting('sky', !settings.sky);
     else if (k === 'm' || k === 'M') setCollapsed(!isCollapsed());
     else if (k === 'p' || k === 'P') saveShot();
     else if (k === '?' || k === '/') setHelp(true);
@@ -587,7 +589,7 @@ export function initPanel() {
   const coarse = window.matchMedia('(pointer: coarse)').matches;
   let hintShown = null;
   const updateHint = () => {
-    const text = coarse ? '' : S.surface ? 'ドラッグで見回す ・ ホイールで望遠 ・ Esc で宇宙へ戻る'
+    const text = coarse ? '' : S.surface ? 'ドラッグで見回す ・ ホイールで望遠'
       : S.mission ? 'ドラッグで見回す ・ Esc で終える'
         : '天体をクリックで注目 ・ ? で操作の一覧';
     if (text !== hintShown) { hintShown = text; $('hint').textContent = text; }
