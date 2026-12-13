@@ -7,7 +7,7 @@
 import * as app from '../app.js';
 import { engine, sys, bodies, S, settings, sky, labels } from '../app.js';
 import * as Models from './models.js';
-import { buildMission, phaseAt, missionEvents, padState, R_EARTH, T0, EVENTS, PAD } from './artemis2.js';
+import { buildMission, phaseAt, missionEvents, padState, flyDebris, R_EARTH, T0, EVENTS, PAD } from './artemis2.js';
 import { THREE } from '../render/engine.js';
 import { vecToScene, M2U, U2M } from '../render/coords.js';
 import { EARTH, MOON, SUN, BODIES } from '../sim/bodies.js';
@@ -65,6 +65,8 @@ const frameQ = new THREE.Quaternion();         // 外からのカメラの基準
 const baseQ = new THREE.Quaternion();          // 機内の基準の向き（窓の正面）
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3();
+const _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3(), _e3 = new THREE.Vector3();
+let bankShown = 0;           // 計器へ渡すバンク角 [rad]（再突入の間だけ。ほかは 0）
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion();
 const _M = new Float64Array(9), _u = [0, 0, 0], _e = [0, 0, 0], _n = [0, 0, 0], _ps = new Float64Array(6);
 
@@ -105,15 +107,36 @@ function compute(force = false) {
   const vax = y[3] - w * (pole[1] * y[2] - pole[2] * y[1]), vay = y[4] - w * (pole[2] * y[0] - pole[0] * y[2]), vaz = y[5] - w * (pole[0] * y[1] - pole[1] * y[0]);
   const vAir = _c.set(vax, vaz, -vay), vIn = _d.set(y[3], y[5], -y[4]);
   const nose = _a;
+  let z = null;
+  bankShown = 0;
   if (phase.id === 'pad' || phase.id === 'ignition' || phase.id === 'splash') nose.copy(upS);
   else if (phase.id === 'ascent') {
     // 離床の直後は真上、速度が付いたら大気に対する速度の向き
     const k = Math.min(1, Math.max(0, (s - 6) / 20));
     nose.copy(upS).multiplyScalar(1 - k).addScaledVector(vAir.clone().normalize(), k).normalize();
-  } else if (phase.id === 'entry') {
-    // 再突入: 耐熱シールド（底）を進行方向へ。パラシュートが開いたら真上
+  } else if (t >= EVENTS.smSep) {
+    // 再突入（サービスモジュールを切り離した後から）: 耐熱シールド（底）を大気に対する進行方向へ向け、
+    // 揚力の向きに ENTRY_TRIM だけ傾けた姿勢（迎角）で飛ぶ。揚力の向きは、速度のまわりにバンク角だけ回す
+    // （0 = 真上、正 = 進行方向の右）。窓のある側（機体の +Z）を揚力の側に置く（どちらの側かは推定。docs/mission.md）。
+    // パラシュートが開いて遅くなると、機首（頂部）を真上へ
+    const v = _e1.copy(vAir).normalize();
+    const lu = _e2.copy(upS).addScaledVector(v, -upS.dot(v)).normalize();     // 速度に直交する上
+    const right = _e3.crossVectors(v, lu);                                     // 進行方向の右
+    const bank = entryBank(t);
+    if (phase.id === 'entry') bankShown = bank;
+    const lift = lu.multiplyScalar(Math.cos(bank)).addScaledVector(right, Math.sin(bank));
     const k = Math.min(1, Math.max(0, (vAir.length() - 120) / 300));
-    nose.copy(upS).multiplyScalar(1 - k).addScaledVector(vAir.clone().normalize(), -k).normalize();
+    const ca = Math.cos(ENTRY_TRIM), sa = Math.sin(ENTRY_TRIM);
+    nose.copy(v).multiplyScalar(-ca).addScaledVector(lift, sa).multiplyScalar(k).addScaledVector(upS, 1 - k).normalize();
+    z = _b.copy(lift).multiplyScalar(ca).addScaledVector(v, sa);
+  } else if (phase.config === 'orion' && t >= EVENTS.icpsSep + PROX_FLIP && t < EVENTS.uss) {
+    // ICPS のそばでの操縦の試験: 宙返りして、機首（ドッキングの側）を ICPS の目標へ向ける。回るのは ICPS の
+    // 左右の軸（X）のまわりだけ（proxOffset の経路は、ICPS の Y・Z の面の中）
+    const R = icpsFrame();
+    const q = proxOffset(t, _e1).applyQuaternion(R).normalize();
+    nose.copy(q).negate();
+    const ax = _e2.set(1, 0, 0).applyQuaternion(R);
+    z = _b.crossVectors(ax, nose);
   } else if (phase.id === 'arb') {
     // 遠地点上昇噴射: 進行方向から外向きに傾けて噴く（傾きは軌道計算が解いた値）
     const v = vIn.clone().normalize();
@@ -129,9 +152,9 @@ function compute(force = false) {
   //   噴射の間: 上のまま（推力の向き）
   // 姿勢の時系列データは公開されていないので、機首のまわりの回転の角度は分からない。ここでは、窓のある側（機体の +Z）を
   // 黄道の北の側へ向けて、動かさない（勝手に回って見えないように）
+  //   サービスモジュールの切り離しの SM_PREP 秒前から: 進行方向へ（切り離しの姿勢。推定）
   const burning = phase.thrust.esm > 0 || phase.thrust.icps > 0;
-  const cruise = t >= EVENTS.uss && t < EVENTS.smSep && !burning;
-  let z = null;
+  const cruise = !z && t >= EVENTS.uss && t < EVENTS.smSep - SM_PREP && !burning;
   if (cruise && t >= EVENTS.obsStart && t < EVENTS.obsEnd) {
     // 窓の向き（機首から窓の側へ WINDOW_TILT 傾いた向き）を、月へ。機首は、月から WINDOW_TILT 離れた向きのうち、太陽の反対にいちばん近い向き
     const tilt = windowTilt();
@@ -151,7 +174,7 @@ function compute(force = false) {
     z = _b.copy(upS).addScaledVector(noseS, -upS.dot(noseS));
     if (z.lengthSq() < 1e-6) z.copy(northS).multiplyScalar(-1).addScaledVector(noseS, northS.dot(noseS));   // 真上を向いている時は南を基準に
   }
-  z.normalize();
+  z.addScaledVector(noseS, -z.dot(noseS)).normalize();
   const x = _c.crossVectors(noseS, z).normalize();
   attitudeTarget.setFromRotationMatrix(_m4.makeBasis(x, noseS, z));
 }
@@ -164,7 +187,9 @@ function updateCamera(realDt) {
   // 姿勢は、決まった速さ（シミュレーションの時間で 1 秒に SLEW_RATE まで）で向きを変える。巡航の姿勢と噴射・観測の姿勢の
   // 間は、実際の機体と同じく、ゆっくり回って移る（時刻を飛ばした直後は、すぐ合わせる。止めている間は回らない）
   const jumped = !(Math.abs(sys.t - prevT) < 30);
-  if (jumped) attitude.copy(attitudeTarget); else attitude.rotateTowards(attitudeTarget, Math.abs(sys.t - prevT) * SLEW_RATE);
+  // 再突入の間は、バンクの切り替え（15°/s。js/mission/artemis2.js の ENTRY_ROLL_RATE）に付いて行ける速さで回す
+  const rate = phase.id === 'entry' ? ENTRY_SLEW : SLEW_RATE;
+  if (jumped) attitude.copy(attitudeTarget); else attitude.rotateTowards(attitudeTarget, Math.abs(sys.t - prevT) * rate);
   const focus = vehicle ? vehicle.focusY(phase.config) : 40;
   noseS.set(0, 1, 0).applyQuaternion(attitude);
 
@@ -231,6 +256,30 @@ function updateCamera(realDt) {
 }
 /** 姿勢を変える速さの上限 [rad/秒]（シミュレーションの時間で。約 3°/秒。実機の値ではなく、見た目に無理のない速さ） */
 const SLEW_RATE = 3 * Math.PI / 180;
+const ENTRY_SLEW = 16 * Math.PI / 180;
+/**
+ * 再突入の迎角（機体の軸と、大気に対する速度の逆向きのなす角）[rad]。NASA の技術報告 AIAA 2008-0356
+ * （「Aerodynamic Analysis of Simulated Heat Shield Recession for the Orion Command Module」、
+ * https://ntrs.nasa.gov/citations/20080008345 ）の「hypersonic L/D ratio of 0.3, and corresponding trim angle of attack
+ * of α_trim ∼ 160°」（迎角は頂部から測り、180° で耐熱シールドの中心に風が当たる）から、180° − 160° = 20°
+ */
+const ENTRY_TRIM = 20 * Math.PI / 180;
+/** サービスモジュールを切り離す何秒前に、切り離しの姿勢（進行方向）へ移り始めるか（推定） */
+const SM_PREP = 180;
+/** ICPS から離れ始めてから、宙返りを始めるまで [s]（推定。機体どうしが十分に離れてから） */
+const PROX_FLIP = 200;
+
+/** 時刻 t のバンク角 [rad]。誘導の前は最初の値、誘導の後（秒速 600 m より遅い）は最後の値のまま */
+let bankEnds = null;
+function entryBank(t) {
+  const b = mission.entryBankAt(t);
+  if (b !== null) return b;
+  if (!bankEnds) {
+    const list = (mission.log.splash?.bank ?? []).filter(e => Number.isFinite(e[1]));
+    bankEnds = list.length ? { t0: list[0][0], b0: list[0][1], b1: list[list.length - 1][1] } : { t0: Infinity, b0: 0, b1: 0 };
+  }
+  return t < bankEnds.t0 ? bankEnds.b0 : bankEnds.b1;
+}
 /** 機首と、窓の正面の向きのなす角 [rad]（機内のモデルの配置から。js/mission/cockpit.js の noseAxis。寸法は写真からの目測） */
 function windowTilt() {
   const n = cockpit?.noseAxis;
@@ -255,14 +304,12 @@ function update(realDt, time) {
   const playing = Number.isFinite(dtSim) && dtSim !== 0;
   const smooth = Number.isFinite(dtSim) && dtSim > 0 && dtSim < 30;
 
-  // 形態の切り替えと、切り離しの演出（ふつうに再生していて、その時刻をまたいだ時だけ）
+  // 形態の切り替えと、打ち上げ脱出システム・フェアリングの投棄の演出（ふつうに再生していて、その時刻をまたいだ時だけ。
+  // 機体の座標で決まった動きをする js/mission/models.js の JETTISON）。ブースター・コア段・ICPS・サービスモジュールは、
+  // 自分の軌道を持つ（placeDebris）
   if (smooth) {
     const crossed = e => prevT < e && t >= e;
-    if (crossed(EVENTS.srbSep)) vehicle.jettison('srbs');
     if (crossed(EVENTS.lasJettison)) { vehicle.jettison('las'); vehicle.jettison('fairings'); }
-    if (crossed(EVENTS.coreSep)) vehicle.jettison('core');
-    if (crossed(EVENTS.icpsSep)) vehicle.jettison('icps');
-    if (crossed(EVENTS.smSep)) vehicle.jettison('sm');
   }
   if (phase.config !== config) {
     config = phase.config;
@@ -284,6 +331,7 @@ function update(realDt, time) {
   engine.localActive = !overview;
   vehicle.group.visible = !inside && !overview;
   vehicle.group.quaternion.copy(attitude);
+  placeDebris(inside, overview);
   if (cockpit) {
     cockpit.group.visible = inside;
     cockpit.group.quaternion.copy(baseQ);
@@ -375,6 +423,162 @@ function smoothstep(a, b, x) {
 }
 
 // ---------------------------------------------------------------------------
+// 切り離した物（固体ブースター・コア段・ICPS・サービスモジュール）
+// ---------------------------------------------------------------------------
+// 切り離した瞬間の状態から、自分の軌道を持たせる（重力と空気抵抗。js/mission/artemis2.js の flyDebris）。
+// 位置は時刻だけで決まる（再生・出来事への移動・共有リンクのどれでも同じ所に出る）。形は機体の部品の複製。
+// 表示の位置: 機体の絵の中心（focusY）を、ミッションの軌道の点とみなす。切り離した物の位置は
+//   （その物の地心の位置 − ミッションの軌道の位置）＋（いまの機体の絵の中心）
+// で、切り離した瞬間は、部品が付いていた場所にぴったり重なる。値の根拠と推定の線引きは docs/mission.md の「切り離した物」
+const SRB_PUSH = 6;          // 分離用モーター（BSM）が押す加速度 [m/s²]、1 秒（推定。向きは「上と外へ」= AAS 25-122）
+const DEBRIS_DEFS = [
+  // part: 機体の部品の名前、ev: 切り離しの出来事、after: 切り離した後の機体の形態、air: 切り離しの時の機首が対気速度の向きか、
+  // dv: 機首の向きに沿った切り離しの速さ [m/s]（負 = 後ろへ）、beta: 弾道係数 [kg/m²]、span: 計算する長さ [s]、
+  // burn: これより低い高度では描かない（燃え尽き・分解。推定）、spin: 回る速さ [rad/s]（機体の軸ごと。推定）
+  { part: 'srbL', ev: 'srbSep', after: 'core', air: true, out: -1, dv: 0, beta: 1000, span: 900, spin: [0.01, 0.03, 0.03] },
+  { part: 'srbR', ev: 'srbSep', after: 'core', air: true, out: 1, dv: 0, beta: 1000, span: 900, spin: [-0.01, -0.03, -0.03] },
+  { part: 'core', ev: 'coreSep', after: 'upper', dv: -1.0, beta: 200, span: 3 * 3600, burn: 70e3, spin: [0.004, 0.002, 0.003] },
+  { part: 'icps', ev: 'icpsSep', after: 'orion', prox: true, beta: 100, span: 6 * 3600, spin: [0, 0, 0] },
+  { part: 'esm', ev: 'smSep', after: 'cm', dv: -0.5, beta: 200, span: 3600, burn: 75e3, spin: [0.02, 0.008, 0.012] },
+];
+const DEBRIS_FAR = 300e3;    // これより遠い物は描かない [m]（画面の上では点にもならない）
+const debris = DEBRIS_DEFS.map(def => ({ def, q: null, path: null, obj: null }));
+let debrisGroup = null;
+const _sy = new Float64Array(6), _sp = [0, 0, 0], _m4b = new THREE.Matrix4();
+const _f1 = new THREE.Vector3(), _f2 = new THREE.Vector3(), _f3 = new THREE.Vector3(), _f4 = new THREE.Vector3();
+const _qs = new THREE.Quaternion(), _eu = new THREE.Euler();
+
+/**
+ * 切り離しの時の機体の姿勢（宇宙のシーンの軸）: 機首は慣性の速度（air なら大気に対する速度）の向き、+Z はその場の上。
+ * compute の、その時刻の姿勢と同じ決め方（打ち上げ中は対気速度、軌道上は進行方向）
+ */
+function sepFrame(t, air, out) {
+  mission.stateAt(t, _sy);
+  let vx = _sy[3], vy = _sy[4], vz = _sy[5];
+  if (air) {
+    const p = earthPole(t, _sp), w = 7.2921159e-5;
+    vx -= w * (p[1] * _sy[2] - p[2] * _sy[1]); vy -= w * (p[2] * _sy[0] - p[0] * _sy[2]); vz -= w * (p[0] * _sy[1] - p[1] * _sy[0]);
+  }
+  const n = _f1.set(vx, vz, -vy).normalize();
+  const up = _f2.set(_sy[0], _sy[2], -_sy[1]).normalize();
+  const z = _f3.copy(up).addScaledVector(n, -up.dot(n)).normalize();
+  const x = _f4.crossVectors(n, z).normalize();
+  return out.setFromRotationMatrix(_m4b.makeBasis(x, n, z));
+}
+function icpsFrame() {
+  const d = debris[3];
+  return d.q ??= sepFrame(EVENTS.icpsSep, false, new THREE.Quaternion());
+}
+
+// ICPS のそばでの操縦の試験（NASA「Key Test Drive of Orion on NASA's Artemis II to Aid Future Missions」）:
+// ばねで離れ、宙返りして ICPS へ向き、約 300 ft で止まる → ゆっくり約 30 ft まで寄る（ICPS の上端の目標）→ 止まって
+// 操縦の確かめ → 側面の目標へ回って約 30 ft まで寄る → 確かめ → 離れる → 自動の離脱噴射。距離は資料の値、時刻の配分は推定。
+// 経路は ICPS の軸（切り離しの時の姿勢のまま、向きを保つ）の Y・Z の面の中で、[時刻（切り離しからの秒）, 距離 r, 角 θ]
+// （ICPS の中心から Orion の絵の中心まで。θ = 0 は ICPS の上端の側、90° は側面（+Z））。距離は、
+// ICPS の中心から端まで（上端 8.5 m・側面 2.55 m）＋ 機体どうしのすき間 ＋ Orion の中心から機首まで（4.9 m）
+const FT = 0.3048;
+const PROX_KEYS = [
+  [0, null, 0],                                   // 切り離しの瞬間（距離は機体の形から）
+  [900, 8.5 + 300 * FT + 4.9, 0],                 // 約 300 ft まで離れて止まる
+  [1300, 8.5 + 300 * FT + 4.9, 0],
+  [2500, 8.5 + 30 * FT + 4.9, 0],                 // 上端の目標へ約 30 ft まで
+  [3100, 8.5 + 30 * FT + 4.9, 0],
+  [3700, 30, Math.PI / 2],                        // 側面へ回る
+  [4300, 2.55 + 30 * FT + 4.9, Math.PI / 2],      // 側面の目標へ約 30 ft まで
+  [4800, 2.55 + 30 * FT + 4.9, Math.PI / 2],
+  [5100, 40, Math.PI / 2],                        // 離れる
+];
+const PROX_SPAN = 5130;      // 上の時刻の配分の基準（切り離し 01:59:30 から離脱噴射 03:25 UTC まで）
+/** 時刻 t の、ICPS の中心から見た Orion の絵の中心の位置（ICPS の軸で）[m] */
+function proxOffset(t, out) {
+  const k = (EVENTS.uss - EVENTS.icpsSep) / PROX_SPAN;
+  const s = Math.max(0, t - EVENTS.icpsSep) / k;
+  const r0 = vehicle.focusY('orion') - vehicle.parts.icps.userData.rest.y;
+  const key = j => [PROX_KEYS[j][0], PROX_KEYS[j][1] ?? r0, PROX_KEYS[j][2]];
+  let j = 0;
+  while (j < PROX_KEYS.length - 1 && s >= PROX_KEYS[j + 1][0]) j++;
+  const [ta, ra, aa] = key(j);
+  let r = ra, a = aa;
+  if (j < PROX_KEYS.length - 1) {
+    const [tb, rb, ab] = key(j + 1), f = smoothstep(ta, tb, s);
+    r = ra + (rb - ra) * f; a = aa + (ab - aa) * f;
+  }
+  return out.set(0, r * Math.cos(a), r * Math.sin(a));
+}
+
+/** 切り離した物の軌道（初めて要る時に計算する） */
+function debrisPath(d) {
+  if (d.path) return d.path;
+  const def = d.def, tSep = EVENTS[def.ev];
+  const q = d.q ??= sepFrame(tSep, def.air, new THREE.Quaternion());
+  const y0 = new Float64Array(6);
+  const add = (v, o) => { y0[o] += v.x; y0[o + 1] -= v.z; y0[o + 2] += v.y; };      // シーンの軸 → 黄道
+  let t0 = tSep, push = null;
+  if (def.prox) {
+    // 離脱噴射の時刻から: Orion の噴射の前の状態から、操縦の試験の最後の相対位置を引いた所（ICPS は試験の間、受け身の目標）
+    t0 = EVENTS.uss;
+    mission.stateAt(t0 - 1e-3, y0);
+    add(proxOffset(t0, _f1).applyQuaternion(q).negate(), 0);
+  } else {
+    mission.stateAt(tSep, y0);
+    add(_f1.copy(vehicle.parts[def.part].userData.rest).sub(_f2.set(0, vehicle.focusY(def.after), 0)).applyQuaternion(q), 0);
+    add(_f1.set(0, def.dv, 0).applyQuaternion(q), 3);
+    if (def.out) {
+      // 分離用モーター: 機体の外（±X）と上（+Z）へ押す
+      const p = _f1.set(def.out, 0, 1).normalize().multiplyScalar(SRB_PUSH).applyQuaternion(q);
+      push = { acc: [p.x, -p.z, p.y], dur: 1 };
+    }
+  }
+  d.path = flyDebris(mission.eph, t0, y0, { beta: def.beta, push, span: def.span });
+  return d.path;
+}
+
+/** 部品の複製（形と材質は共有する）。噴射炎は消しておく */
+function debrisObject(d) {
+  if (d.obj) return d.obj;
+  const o = vehicle.parts[d.def.part].clone(true);
+  o.position.set(0, 0, 0); o.rotation.set(0, 0, 0);
+  o.visible = true;
+  o.traverse(c => { if (c.isSprite || c.material?.uniforms?.uIntensity) c.visible = false; });
+  debrisGroup.add(o);
+  return (d.obj = o);
+}
+
+/** 切り離した物を置く。inside（機内の視点）の時は、目（機体の絵の中心）を原点に */
+function placeDebris(inside, overview) {
+  const t = sys.t;
+  debrisGroup.visible = !overview;
+  // 切り離しの時の姿勢を先に求めておく（sepFrame は下で使う作業用のベクトルを書き換える）
+  for (const d of debris) d.q ??= sepFrame(EVENTS[d.def.ev], d.def.air, new THREE.Quaternion());
+  const C = _f3.copy(noseS).multiplyScalar(vehicle.focusY(config));
+  for (const d of debris) {
+    const def = d.def, tSep = EVENTS[def.ev];
+    let pos = null;
+    if (!overview && t >= tSep) {
+      if (def.prox && t < EVENTS.uss) {
+        pos = proxOffset(t, _f4).applyQuaternion(icpsFrame()).negate().add(C);
+      } else {
+        const p = debrisPath(d);
+        if (t <= p.tEnd) {
+          p.stateAt(t, _sy);
+          const alt = Math.hypot(_sy[0], _sy[1], _sy[2]) - R_EARTH;
+          if (!(def.burn && alt < def.burn && t > tSep + 60)) pos = _f4.set(_sy[0] - y[0], _sy[2] - y[2], -(_sy[1] - y[1])).add(C);
+        }
+      }
+      if (pos && pos.lengthSq() > DEBRIS_FAR * DEBRIS_FAR) pos = null;
+    }
+    if (!pos) { if (d.obj) d.obj.visible = false; continue; }
+    const o = debrisObject(d);
+    o.visible = true;
+    o.position.copy(pos);
+    if (inside) o.position.sub(C);
+    const dt = t - tSep;
+    o.quaternion.copy(d.q)
+      .multiply(_qs.setFromEuler(_eu.set(def.spin[0] * dt, def.spin[1] * dt, def.spin[2] * dt)));
+  }
+}
+
+// ---------------------------------------------------------------------------
 // 計器
 // ---------------------------------------------------------------------------
 const pad2 = n => String(Math.floor(n)).padStart(2, '0');
@@ -449,7 +653,7 @@ function updateHud() {
   // 機内の計器へも同じ値を渡す
   cockpit?.setTelemetry?.({
     met: s, phase: phase.name, phaseId: phase.id, altitude, speed: low ? vGround : vIn, accelG,
-    earthDistance: r, moonDistance: dMoon, pitch: Math.asin(Math.max(-1, Math.min(1, noseS.dot(upS)))), yaw: 0, roll: 0,
+    earthDistance: r, moonDistance: dMoon, pitch: Math.asin(Math.max(-1, Math.min(1, noseS.dot(upS)))), yaw: 0, roll: bankShown,
     thrust: Math.max(phase.thrust.srb, phase.thrust.core, phase.thrust.icps, phase.thrust.esm),
   });
 }
@@ -462,7 +666,8 @@ function build3d() {
   site = Models.createLaunchSite();
   cockpit = Models.createCockpit();
   cockpit.group.visible = false;
-  localScene.add(vehicle.group, site.group, cockpit.group);
+  debrisGroup = new THREE.Group();
+  localScene.add(vehicle.group, site.group, cockpit.group, debrisGroup);
   if (Models.createLocalLighting) {
     lighting = Models.createLocalLighting();
     localScene.add(lighting.group);
@@ -688,6 +893,7 @@ function close() {
   engine.localActive = false;
   // 近景のシーンは地表モードの地面も使うので、機体・発射台・機内は隠しておく
   for (const o of [vehicle, site, cockpit]) if (o) o.group.visible = false;
+  if (debrisGroup) debrisGroup.visible = false;
   (lighting?.group ?? fallbackSun).visible = false;
   sky.mesh.visible = false;
   setLinesVisible(false);

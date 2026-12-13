@@ -44,7 +44,7 @@ function materials() {
   if (_mats) return _mats;
 
   // 周囲の映り込み用の、ごく簡単な環境（上は暗い宇宙、水平に淡い明るみ、下は地球の青い照り返し）。
-  // 金属の質感（銀色のタイル・金色の断熱材）は、映り込むものが無いと真っ黒になる
+  // 金属の質感（銀色の反射テープ・ノズル）は、映り込むものが無いと真っ黒になる
   const env = canvasTexture(256, 128, (ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, 0, h);
     g.addColorStop(0, '#05070c');
@@ -114,53 +114,84 @@ function materials() {
   }, { repeat: false });
   srb.wrapS = THREE.RepeatWrapping;
 
-  // クルーモジュール: 銀色の反射テープを貼った耐熱タイル
+  // クルーモジュール: 耐熱タイルの上に貼った銀色の反射テープ（飛行中の写真 art002e004357）。
+  // 大きな板が段ごとに並び（継ぎ目は細い線）、継ぎ目に沿って小さな黒い印（タイルのすき間の詰め物・留め具の穴）が
+  // 点々と並ぶ。板ごとに、銀の色合いが青緑・紫へ少しずれる（薄膜の虹色は材質の iridescence で足す）。1 枚 = 1.3 m
   const tile = canvasTexture(512, 512, (ctx, w, h) => {
     const r = rng(41);
-    ctx.fillStyle = '#b4b8be'; ctx.fillRect(0, 0, w, h);
-    const c = 32;
-    for (let y = 0; y < h; y += c) for (let x = 0; x < w; x += c) {
-      const l = 178 + r() * 22;
-      ctx.fillStyle = `rgb(${l | 0},${(l + 3) | 0},${(l + 8) | 0})`;
-      ctx.fillRect(x + 1, y + 1, c - 2, c - 2);
+    ctx.fillStyle = '#c3ccd2'; ctx.fillRect(0, 0, w, h);
+    const rows = 4, rh = h / rows;
+    for (let j = 0; j < rows; j++) {
+      let x = -r() * 120;
+      while (x < w) {
+        const pw = 110 + r() * 110, q = r(), l = 192 + r() * 22;
+        const col = q < 0.3 ? [l - 6, l + 2, l + 6] : q < 0.5 ? [l, l - 2, l + 6] : [l, l + 2, l + 4];
+        ctx.fillStyle = `rgb(${col[0] | 0},${col[1] | 0},${col[2] | 0})`;
+        // 端をまたぐ板は反対側にも描く（継ぎ目が出ないように）
+        for (const dx of [0, w]) ctx.fillRect(x - dx, j * rh, pw, rh);
+        ctx.fillStyle = 'rgba(30,36,46,0.55)';
+        for (const dx of [0, w]) ctx.fillRect(x - dx, j * rh, 1.5, rh);
+        x += pw;
+      }
     }
-    ctx.strokeStyle = 'rgba(40,42,48,0.4)'; ctx.lineWidth = 1.2;
-    for (let k = 0; k <= w / c; k++) {
-      ctx.beginPath(); ctx.moveTo(k * c, 0); ctx.lineTo(k * c, h); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, k * c); ctx.lineTo(w, k * c); ctx.stroke();
+    mottle(ctx, w, h, r, 260, q => { const l = 170 + q() * 70; return [l, l + 6, l + 12]; }, 0.12, 6, 40);
+    // 板の中の細かな筋（テープの重ね目）
+    for (let i = 0; i < 240; i++) { ctx.fillStyle = r() < 0.5 ? 'rgba(255,255,255,0.10)' : 'rgba(40,50,60,0.10)'; ctx.fillRect(r() * w, r() * h, 8 + r() * 40, 1); }
+    // 段の継ぎ目と、それに沿う黒い印の列
+    for (let j = 0; j <= rows; j++) {
+      const y = j * rh;
+      ctx.fillStyle = 'rgba(28,32,40,0.65)'; ctx.fillRect(0, y - 1, w, 2);
+      ctx.fillStyle = 'rgba(16,18,24,0.85)';
+      for (let x = r() * 10; x < w; x += 11 + r() * 3) {
+        if (r() < 0.82) ctx.fillRect(x, y + 4, 3, 4);
+        if (r() < 0.5) ctx.fillRect(x + 5, y - 9, 3, 4);
+      }
     }
+    // 板の中に散らばる印
+    for (let i = 0; i < 90; i++) { ctx.fillStyle = 'rgba(16,18,24,0.8)'; ctx.fillRect(r() * w, r() * h, 3, 3 + r() * 3); }
+    for (let i = 0; i < 60; i++) { ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.fillRect(r() * w, r() * h, 2, 2); }
   });
 
-  // 金色の多層断熱材（MLI）: しわの寄った箔
-  const mli = canvasTexture(256, 256, (ctx, w, h) => {
-    const r = rng(53);
-    ctx.fillStyle = '#a9812f'; ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 420; i++) {
-      const x = r() * w, y = r() * h, s = 8 + r() * 26, l = r();
-      ctx.fillStyle = l < 0.5 ? `rgba(240,200,110,${(0.10 + r() * 0.22).toFixed(3)})` : `rgba(70,45,10,${(0.10 + r() * 0.22).toFixed(3)})`;
+  // 白い多層断熱材（ESM の上下の帯と底面。飛行中の写真 art002e012489 では白い。縫い目の格子と、しわ）
+  const mliWhite = canvasTexture(256, 256, (ctx, w, h) => {
+    const r = rng(59);
+    ctx.fillStyle = '#e4e4e0'; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 300; i++) {
+      const x = r() * w, y = r() * h, s = 8 + r() * 30;
+      ctx.fillStyle = r() < 0.5 ? `rgba(255,255,255,${(0.2 + r() * 0.3).toFixed(3)})` : `rgba(120,120,116,${(0.08 + r() * 0.16).toFixed(3)})`;
       ctx.beginPath();
-      ctx.moveTo(x + (r() - 0.5) * s, y + (r() - 0.5) * s);
-      ctx.lineTo(x + (r() - 0.5) * s, y + (r() - 0.5) * s);
-      ctx.lineTo(x + (r() - 0.5) * s, y + (r() - 0.5) * s);
+      ctx.moveTo(x + (r() - 0.5) * s, y + (r() - 0.5) * s); ctx.lineTo(x + (r() - 0.5) * s, y + (r() - 0.5) * s); ctx.lineTo(x + (r() - 0.5) * s, y + (r() - 0.5) * s);
       ctx.closePath(); ctx.fill();
     }
+    ctx.strokeStyle = 'rgba(110,110,104,0.45)'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+    for (let k = 0; k < 4; k++) {
+      ctx.beginPath(); ctx.moveTo(k * w / 4 + 0.5, 0); ctx.lineTo(k * w / 4 + 0.5, h); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, k * h / 4 + 0.5); ctx.lineTo(w, k * h / 4 + 0.5); ctx.stroke();
+    }
+    ctx.setLineDash([]);
   });
 
-  // 太陽電池パドル: 左半分が表（セル）、右半分が裏
+  // 太陽電池パドル: 左半分が表（セル）、右半分が裏。
+  // 表は、飛行中の写真（art002e012489）では黒に近いセルが細かく並び、セルの間の配線が細い金色の線に見える。
+  // パネル 1 枚の中は、縦の太い区切りで 3 列に分かれ、ところどころに明るい小さな四角（配線の端子）がある
   const solar = canvasTexture(512, 256, (ctx, w, h) => {
     const r = rng(67), hw = w / 2;
-    ctx.fillStyle = '#b58f3c'; ctx.fillRect(0, 0, hw, h);              // 金色の縁
+    ctx.fillStyle = '#3a3a3c'; ctx.fillRect(0, 0, hw, h);              // 縁の枠（暗い灰色）
     const g = ctx.createLinearGradient(0, 0, hw, h);
-    g.addColorStop(0, '#0b1740'); g.addColorStop(1, '#122a63');
-    ctx.fillStyle = g; ctx.fillRect(8, 8, hw - 16, h - 16);
-    const nx = 10, ny = 8, cw = (hw - 16) / nx, ch = (h - 16) / ny;
+    g.addColorStop(0, '#0c0d12'); g.addColorStop(1, '#16171f');
+    ctx.fillStyle = g; ctx.fillRect(6, 6, hw - 12, h - 12);
+    const nx = 24, ny = 14, cw = (hw - 12) / nx, ch = (h - 12) / ny;
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-      ctx.fillStyle = `rgba(${40 + r() * 30 | 0},${70 + r() * 40 | 0},${150 + r() * 50 | 0},${(0.08 + r() * 0.12).toFixed(3)})`;
-      ctx.fillRect(8 + i * cw + 1, 8 + j * ch + 1, cw - 2, ch - 2);
+      ctx.fillStyle = `rgba(${30 + r() * 20 | 0},${34 + r() * 20 | 0},${52 + r() * 30 | 0},${(0.15 + r() * 0.2).toFixed(3)})`;
+      ctx.fillRect(6 + i * cw + 0.6, 6 + j * ch + 0.6, cw - 1.2, ch - 1.2);
     }
-    ctx.strokeStyle = 'rgba(150,165,205,0.55)'; ctx.lineWidth = 1;
-    for (let i = 0; i <= nx; i++) { ctx.beginPath(); ctx.moveTo(8 + i * cw, 8); ctx.lineTo(8 + i * cw, h - 8); ctx.stroke(); }
-    for (let j = 0; j <= ny; j++) { ctx.beginPath(); ctx.moveTo(8, 8 + j * ch); ctx.lineTo(hw - 8, 8 + j * ch); ctx.stroke(); }
+    ctx.strokeStyle = 'rgba(168,136,84,0.45)'; ctx.lineWidth = 0.8;
+    for (let i = 0; i <= nx; i++) { ctx.beginPath(); ctx.moveTo(6 + i * cw, 6); ctx.lineTo(6 + i * cw, h - 6); ctx.stroke(); }
+    for (let j = 0; j <= ny; j++) { ctx.beginPath(); ctx.moveTo(6, 6 + j * ch); ctx.lineTo(hw - 6, 6 + j * ch); ctx.stroke(); }
+    ctx.fillStyle = '#4a4a4e';
+    for (const k of [1, 2]) ctx.fillRect(6 + k * (hw - 12) / 3 - 2, 6, 4, h - 12);
+    ctx.fillStyle = 'rgba(214,196,150,0.85)';
+    for (let k = 0; k < 14; k++) ctx.fillRect(10 + r() * (hw - 24), 10 + r() * (h - 24), 3, 3);
     // 裏: 濃い灰色の基板に、金色の配線
     ctx.fillStyle = '#26282c'; ctx.fillRect(hw, 0, hw, h);
     ctx.strokeStyle = '#8f7433'; ctx.lineWidth = 2;
@@ -242,10 +273,14 @@ function materials() {
     hazard: std({ color: 0xd8a81e, roughness: 0.7, envMapIntensity: 0.1 }),
     base: std({ color: 0xb9b8b0, roughness: 0.85 }),
     black: std({ color: 0x0c0d0f, roughness: 0.9, envMapIntensity: 0.05, side: THREE.DoubleSide }),
-    tile: std({ map: tile, roughness: 0.34, metalness: 0.6, envMapIntensity: 1.5 }),
+    // 反射テープ: 見る角度で青緑〜紫に色づく（写真 art002e004357）のを、薄膜の干渉（iridescence）で出す
+    tile: new THREE.MeshPhysicalMaterial({
+      map: tile, envMap: env, envMapIntensity: 1.5, roughness: 0.3, metalness: 0.62,
+      iridescence: 0.55, iridescenceIOR: 1.4, iridescenceThicknessRange: [260, 460],
+    }),
+    mliWhite: std({ map: mliWhite, bumpMap: mliWhite, bumpScale: 0.4, roughness: 0.6, metalness: 0.08, envMapIntensity: 0.35, side: THREE.DoubleSide }),
     heatShield: std({ color: 0x5a4c40, roughness: 0.92, envMapIntensity: 0.1 }),
     glass: std({ color: 0x05070a, roughness: 0.06, metalness: 0.95, envMapIntensity: 1.3 }),
-    gold: std({ map: mli, bumpMap: mli, bumpScale: 0.6, roughness: 0.36, metalness: 0.9, envMapIntensity: 1.0, side: THREE.DoubleSide }),
     radiator: std({ map: white, roughness: 0.3, metalness: 0.15, envMapIntensity: 0.5 }),
     solar: std({ map: solar, roughness: 0.28, metalness: 0.45, envMapIntensity: 0.9 }),
     concrete: std({ map: concrete, roughness: 0.95, envMapIntensity: 0.05 }),
@@ -556,14 +591,14 @@ function buildEsm(M) {
     .add(revolve([[ESM_R, ESM_BOTTOM + 0.45], [ESM_R, ESM_TOP - 0.3]], { tile: 2.15 }))
     .add(revolve([[ESM_R + 0.02, ESM_TOP], [2.42, 82.75], [2.47, CM_BASE - 0.05]], { tile: 2.6 }));
   inner.add(body.mesh(M.radiatorPanel));
-  // 金色の断熱材: 胴の上下の帯、底面、エンジンまわり
-  const gold = new Builder()
+  // 白い断熱材（飛行中の写真 art002e012489）: 胴の上下の帯、底面、エンジンまわり
+  const blanket = new Builder()
     .add(revolve([[ESM_R + 0.025, ESM_BOTTOM], [ESM_R + 0.025, ESM_BOTTOM + 0.45]], { tile: 1.2 }))
     .add(revolve([[ESM_R + 0.025, ESM_TOP - 0.3], [ESM_R + 0.025, ESM_TOP]], { tile: 1.2 }))
     // 底の断熱材は、主エンジンのノズルの外側で止める（中心の近くまで延ばすと、ノズルの鐘の内側へ突き抜けて、
-    // 後ろからのぞいた時に、ノズルの奥に金色の輪が見える。この高さでのノズルの半径は 約 0.39）
+    // 後ろからのぞいた時に、ノズルの奥に断熱材の輪が見える。この高さでのノズルの半径は 約 0.39）
     .add(revolve([[0.45, ESM_BOTTOM - 0.2], [1.2, ESM_BOTTOM - 0.05], [ESM_R + 0.025, ESM_BOTTOM]], { tile: 1.2 }));
-  inner.add(gold.mesh(M.gold));
+  inner.add(blanket.mesh(M.mliWhite));
   const metal = new Builder();
   // 姿勢制御スラスターの台（4 か所）と小さなノズル
   for (let k = 0; k < 4; k++) {
@@ -676,21 +711,29 @@ function buildCm(M) {
   }
   // 側面のハッチ（塔の側）の枠と窓
   place(HATCH_A, 84.78, windowShape(0.22, 0.22, 0.22, 0.1), windowShape(1.0, 0.84, 0.95, 0.18));
-  // 姿勢制御スラスターの噴射口（暗い丸）: 下の縁の近くに 2 つずつ 4 か所、上部に 4 か所
-  const port = (a, y, size) => {
+  // 姿勢制御スラスター: 楕円の台に、噴射口が 2 つ並ぶ（飛行中の写真 art002e004357。周方向に長い楕円で、
+  // 中に銀の縁の丸い口が 2 つ）。下の縁の近くに 4 か所、上部に 4 か所（上部は口 1 つ）
+  const ring = new Builder(), hole = new Builder();
+  const pod = (a, y, nozzles) => {
     const r = CM_R + slope * (y - CM_BASE - 0.05);
     const n = new THREE.Vector3(Math.cos(a) * cn, sn, Math.sin(a) * cn);
     const t = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
     const u = new THREE.Vector3().crossVectors(n, t);
-    frame.add(new THREE.CircleGeometry(size, 14),
-      new THREE.Matrix4().makeBasis(t, u, n).setPosition(Math.cos(a) * r + n.x * 0.012, y + n.y * 0.012, Math.sin(a) * r + n.z * 0.012));
+    const at = (dt, d) => new THREE.Matrix4().makeBasis(t, u, n).setPosition(
+      Math.cos(a) * r + t.x * dt + n.x * d, y + n.y * d, Math.sin(a) * r + t.z * dt + n.z * d);
+    const half = nozzles === 2 ? 0.17 : 0.1;
+    frame.add(new THREE.CircleGeometry(1, 28), at(0, 0.012).multiply(new THREE.Matrix4().makeScale(half, 0.1, 1)));
+    for (const dt of nozzles === 2 ? [-0.075, 0.075] : [0]) {
+      ring.add(new THREE.RingGeometry(0.043, 0.06, 20), at(dt, 0.016));
+      hole.add(new THREE.CircleGeometry(0.044, 20), at(dt, 0.014));
+    }
   };
   for (let k = 0; k < 4; k++) {
     const a = k * Math.PI / 2 + Math.PI / 4;
-    port(a - 0.09, 83.5, 0.085); port(a + 0.09, 83.5, 0.085);
-    port(a + Math.PI / 4, 85.5, 0.06);
+    pod(a, 83.55, 2);
+    pod(a + Math.PI / 4, 85.45, 1);
   }
-  inner.add(glass.mesh(M.glass), frame.mesh(M.darkSteel));
+  inner.add(glass.mesh(M.glass), frame.mesh(M.darkSteel), ring.mesh(M.steel), hole.mesh(M.black));
   return { part };
 }
 

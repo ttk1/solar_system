@@ -14,6 +14,7 @@
 
 import { DAY, DEG, unixMsToSim } from '../sim/constants.js';
 import { EARTH, MOON, SUN, BODIES } from '../sim/bodies.js';
+import { PHYS_DT } from '../sim/nbody.js';
 import { earthMatrix, earthPole, surfaceDirection, mulMTV } from '../sim/orientation.js';
 
 const MU_E = BODIES[EARTH].gm, MU_M = BODIES[MOON].gm, MU_S = BODIES[SUN].gm;
@@ -124,7 +125,7 @@ export class Ephemeris {
   /** @param sys NBody（複製して使う。元の系は変えない） */
   constructor(sys, tStart, tEnd) {
     const s = sys.clone();
-    s.advanceTo(tStart, 0.05 * DAY);
+    s.advanceTo(tStart, PHYS_DT);
     const n = Math.ceil((tEnd - tStart) / EPH_STEP) + 2;
     this.t0 = tStart; this.n = n;
     this.moon = new Float64Array(n * 6);   // 地球から見た月の位置・速度
@@ -135,7 +136,7 @@ export class Ephemeris {
         this.moon[i * 6 + k] = s.p[m + k] - s.p[e + k]; this.moon[i * 6 + 3 + k] = s.v[m + k] - s.v[e + k];
         this.sun[i * 6 + k] = s.p[k] - s.p[e + k]; this.sun[i * 6 + 3 + k] = s.v[k] - s.v[e + k];
       }
-      s.step(EPH_STEP);
+      s.stepLight(EPH_STEP);   // 刻みが短いので、軽い方の積分で足りる
     }
   }
   /** 時刻 t の位置を 3 次エルミート補間で求める。arr は this.moon か this.sun */
@@ -463,6 +464,89 @@ export function flyEntry(eph, t0, y0, record, guide = { until: 135, g: 4, side: 
   const out = { t, lat: Math.asin(b[2] / rr) / DEG, lon: Math.atan2(b[1], b[0]) / DEG, peakG, drogueT, mainT, splashSpeed: norm(vRel) };
   if (bank) out.bank = bank;
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// 切り離した物（ブースター・コア段・ICPS・サービスモジュール）の軌道
+// ---------------------------------------------------------------------------
+/**
+ * 切り離した物を、切り離した瞬間の状態から、Orion と同じ重力（地球・J2・月・太陽）と、空気抵抗で進める。
+ * Orion の軌道の計算には使わない（ミッションの数字は変えない）。表示（js/mission/view.js）が、Orion から見た位置を引く。
+ * @param eph Ephemeris（mission.eph）
+ * @param {number} t0 始める時刻
+ * @param {ArrayLike<number>} y0 地心の位置・速度 [m, m/s]（黄道 J2000）
+ * @param {object} [o]
+ *   beta: 弾道係数 [kg/m²]（質量 ÷ (抗力係数 × 面積)。省くと抗力なし）、
+ *   push: { acc: [3] [m/s²]（黄道 J2000）, dur: [s] } 切り離しの直後に加える加速度（分離用のモーター）、
+ *   span: 計算する長さ [s]（既定 3600。地面・海面に落ちたら、そこで止める）
+ * @returns {Debris}
+ */
+export function flyDebris(eph, t0, y0, o = {}) {
+  const span = o.span ?? 3600, beta = o.beta ?? Infinity, push = o.push ?? null;
+  const w = 7.2921159e-5, pole = [0, 0, 0];
+  const extra = (tt, yy, acc) => {
+    acc[0] = acc[1] = acc[2] = 0;
+    if (push && tt - t0 < push.dur) { acc[0] = push.acc[0]; acc[1] = push.acc[1]; acc[2] = push.acc[2]; }
+    const h = norm(yy) - R_EARTH;
+    if (beta < Infinity && h < 150000) {
+      earthPole(tt, pole);
+      const vx = yy[3] - w * (pole[1] * yy[2] - pole[2] * yy[1]);
+      const vy = yy[4] - w * (pole[2] * yy[0] - pole[0] * yy[2]);
+      const vz = yy[5] - w * (pole[0] * yy[1] - pole[1] * yy[0]);
+      const v = Math.hypot(vx, vy, vz) || 1;
+      const k = 0.5 * airDensity(Math.max(h, 0)) * v / beta;     // 抗力の加速度 ÷ 速さ
+      acc[0] -= k * vx; acc[1] -= k * vy; acc[2] -= k * vz;
+    }
+  };
+  const y = Float64Array.from(y0);
+  const T = [t0], Y = [...y];
+  let t = t0, landed = false;
+  while (t < t0 + span - 1e-9) {
+    const h = norm(y) - R_EARTH;
+    // 刻み: 押している間は細かく、大気の中はその場の濃さに合わせて、それ以外は Orion と同じ刻み
+    let dt = stepSize(eph, t, y);
+    if (h < 150000) dt = Math.min(dt, h < 80000 ? 0.5 : 2);
+    if (push && t - t0 < push.dur) dt = Math.min(dt, 0.1, t0 + push.dur - t);
+    dt = Math.min(dt, t0 + span - t);
+    rk4(eph, t, y, dt, extra);
+    t += dt;
+    T.push(t); Y.push(...y);
+    if (norm(y) - R_EARTH < 0) { landed = true; break; }
+  }
+  return new Debris(Float64Array.from(T), Float64Array.from(Y), landed);
+}
+
+/** 切り離した物の、計算済みの軌道（時刻 → 状態） */
+export class Debris {
+  constructor(t, y, landed) {
+    this.t = t; this.y = y; this.n = t.length;
+    this.tStart = t[0]; this.tEnd = t[t.length - 1];
+    /** 地面・海面に落ちて止まったか（tEnd がその時刻） */
+    this.landed = landed;
+    this._i = 0;
+  }
+  /** 時刻 t の地心の状態を out に入れる（3 次エルミート補間。範囲の外は端の状態） */
+  stateAt(t, out) {
+    const T = this.t, Y = this.y, n = this.n;
+    if (t <= T[0] || n < 2) { for (let j = 0; j < 6; j++) out[j] = Y[j]; return out; }
+    if (t >= T[n - 1]) { for (let j = 0; j < 6; j++) out[j] = Y[(n - 1) * 6 + j]; return out; }
+    let i = this._i;
+    if (!(T[i] <= t && t < T[i + 1])) {
+      let lo = 0, hi = n - 1;
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (T[mid] <= t) lo = mid; else hi = mid; }
+      i = lo;
+    }
+    this._i = i;
+    const h = T[i + 1] - T[i], x = (t - T[i]) / h, x2 = x * x, x3 = x2 * x;
+    const a = i * 6, b = a + 6;
+    const h00 = 2 * x3 - 3 * x2 + 1, h10 = (x3 - 2 * x2 + x) * h, h01 = -2 * x3 + 3 * x2, h11 = (x3 - x2) * h;
+    const d00 = (6 * x2 - 6 * x) / h, d10 = 3 * x2 - 4 * x + 1, d11 = 3 * x2 - 2 * x;
+    for (let j = 0; j < 3; j++) {
+      out[j] = h00 * Y[a + j] + h10 * Y[a + 3 + j] + h01 * Y[b + j] + h11 * Y[b + 3 + j];
+      out[3 + j] = d00 * (Y[a + j] - Y[b + j]) + d10 * Y[a + 3 + j] + d11 * Y[b + 3 + j];
+    }
+    return out;
+  }
 }
 
 /**

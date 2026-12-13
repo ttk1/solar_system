@@ -264,62 +264,75 @@ function textures() {
       }
     }
   });
-  // 計器盤の面: 紫がかった紺のスイッチ盤 7 枚（白い札）と、表示装置 3 面の枠の地
-  const panel = canvasTexture(CON.TW, CON.TH, (ctx, w, h) => {
+  // 計器盤の面: 黒いスイッチ盤 7 枚（白い札）と、表示装置 3 面の枠の地。
+  // 実機（飛行中の写真 art002e004439・art002e042105）は、盤の地が黒く、札が盤の中の灯りで橙に光る
+  // （実物大模型 jsc2022e044970 の盤は紫がかった紺だが、実機に合わせた）。glow = true で、光る札だけを描く（emissiveMap）
+  const drawPanel = (ctx, w, h, glow) => {
     const r = rng(173);
-    ctx.fillStyle = '#131418'; ctx.fillRect(0, 0, w, h);
+    const ink = glow ? '#ff9a45' : '#eef0f4', inkDim = glow ? 'rgba(255,154,69,0.8)' : 'rgba(242,243,246,0.75)';
+    ctx.fillStyle = glow ? '#000' : '#141518'; ctx.fillRect(0, 0, w, h);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (const [x, y, pw, ph, title] of CON_PANELS) {
-      ctx.fillStyle = '#2b2643'; ctx.fillRect(x, y, pw, ph);
-      ctx.strokeStyle = 'rgba(8,8,12,0.95)'; ctx.lineWidth = 3; ctx.strokeRect(x + 1.5, y + 1.5, pw - 3, ph - 3);
-      ctx.strokeStyle = 'rgba(150,146,180,0.35)'; ctx.lineWidth = 1; ctx.strokeRect(x + 5.5, y + 5.5, pw - 11, ph - 11);
-      ctx.fillStyle = 'rgba(176,180,188,0.9)';
-      for (const [dx, dy] of [[11, 11], [pw - 11, 11], [11, ph - 11], [pw - 11, ph - 11]]) { ctx.beginPath(); ctx.arc(x + dx, y + dy, 3.2, 0, Math.PI * 2); ctx.fill(); }
-      ctx.fillStyle = '#eef0f4'; ctx.font = `bold 15px ${LABEL_FONT}`;
+      if (!glow) {
+        ctx.fillStyle = '#25262b'; ctx.fillRect(x, y, pw, ph);
+        ctx.strokeStyle = 'rgba(6,6,8,0.95)'; ctx.lineWidth = 3; ctx.strokeRect(x + 1.5, y + 1.5, pw - 3, ph - 3);
+        ctx.strokeStyle = 'rgba(150,152,160,0.3)'; ctx.lineWidth = 1; ctx.strokeRect(x + 5.5, y + 5.5, pw - 11, ph - 11);
+        ctx.fillStyle = 'rgba(176,180,188,0.9)';
+        for (const [dx, dy] of [[11, 11], [pw - 11, 11], [11, ph - 11], [pw - 11, ph - 11]]) { ctx.beginPath(); ctx.arc(x + dx, y + dy, 3.2, 0, Math.PI * 2); ctx.fill(); }
+      }
+      ctx.fillStyle = ink; ctx.font = `bold 15px ${LABEL_FONT}`;
       ctx.fillText(title, x + pw / 2, y + (ph > 300 && pw < 200 ? 28 : 26));
-      ctx.strokeStyle = 'rgba(238,240,244,0.7)'; ctx.lineWidth = 1.2;
+      ctx.strokeStyle = glow ? 'rgba(255,154,69,0.75)' : 'rgba(238,240,244,0.7)'; ctx.lineWidth = 1.2;
       ctx.beginPath(); ctx.moveTo(x + 14, y + 40); ctx.lineTo(x + pw - 14, y + 40); ctx.stroke();
     }
-    mottle(ctx, w, h, r, 160, q => { const l = 30 + q() * 30; return [l, l, l + 8]; }, 0.14, 14, 80);
-    // 表示装置の枠の地（画面と縁のキーは立体で置く）
-    for (const x0 of CON.DUX) { ctx.fillStyle = '#0b0b0d'; ctx.fillRect(x0 + 3, CON.DUY, CON.DUW - 6, CON.DUH); }
+    if (!glow) {
+      mottle(ctx, w, h, r, 160, q => { const l = 26 + q() * 26; return [l, l, l + 4]; }, 0.14, 14, 80);
+      // 表示装置の枠の地（画面と縁のキーは立体で置く）
+      for (const x0 of CON.DUX) { ctx.fillStyle = '#0b0b0d'; ctx.fillRect(x0 + 3, CON.DUY, CON.DUW - 6, CON.DUH); }
+    }
     // スイッチ: 保護枠の台と、上の札
     for (const s of consoleSwitches()) {
-      if (s.striped) {
-        ctx.save(); ctx.beginPath(); ctx.rect(s.px - 24, s.py - 28, 48, 56); ctx.rect(s.px - 18, s.py - 22, 36, 44); ctx.clip('evenodd');
-        ctx.fillStyle = '#e2bd1c'; ctx.fillRect(s.px - 24, s.py - 28, 48, 56);
-        ctx.strokeStyle = '#111'; ctx.lineWidth = 5;
-        for (let k = -80; k < 80; k += 12) { ctx.beginPath(); ctx.moveTo(s.px + k, s.py - 30); ctx.lineTo(s.px + k + 40, s.py + 30); ctx.stroke(); }
-        ctx.restore();
+      if (!glow) {
+        if (s.striped) {
+          ctx.save(); ctx.beginPath(); ctx.rect(s.px - 24, s.py - 28, 48, 56); ctx.rect(s.px - 18, s.py - 22, 36, 44); ctx.clip('evenodd');
+          ctx.fillStyle = '#e2bd1c'; ctx.fillRect(s.px - 24, s.py - 28, 48, 56);
+          ctx.strokeStyle = '#111'; ctx.lineWidth = 5;
+          for (let k = -80; k < 80; k += 12) { ctx.beginPath(); ctx.moveTo(s.px + k, s.py - 30); ctx.lineTo(s.px + k + 40, s.py + 30); ctx.stroke(); }
+          ctx.restore();
+        }
+        ctx.fillStyle = '#0d0d11'; ctx.fillRect(s.px - 17, s.py - 21, 34, 42);
+        ctx.strokeStyle = 'rgba(190,194,202,0.8)'; ctx.lineWidth = 1.5; ctx.strokeRect(s.px - 16.5, s.py - 20.5, 33, 41);
       }
-      ctx.fillStyle = '#0d0d11'; ctx.fillRect(s.px - 17, s.py - 21, 34, 42);
-      ctx.strokeStyle = 'rgba(190,194,202,0.8)'; ctx.lineWidth = 1.5; ctx.strokeRect(s.px - 16.5, s.py - 20.5, 33, 41);
-      ctx.fillStyle = '#f2f3f6'; ctx.font = `bold 11px ${LABEL_FONT}`;
+      ctx.fillStyle = ink; ctx.font = `bold 11px ${LABEL_FONT}`;
       ctx.fillText(s.label, s.px, s.py - (s.striped ? 37 : 30));
-      ctx.fillStyle = 'rgba(242,243,246,0.75)'; ctx.font = `9px ${LABEL_FONT}`;
+      ctx.fillStyle = inkDim; ctx.font = `9px ${LABEL_FONT}`;
       ctx.fillText('ON', s.px - 24, s.py - 12); ctx.fillText('OFF', s.px - 25, s.py + 14);
     }
     // 回すつまみの目盛りと札
     for (const [x, y] of CON_KNOBS) {
-      ctx.strokeStyle = 'rgba(238,240,244,0.85)'; ctx.lineWidth = 1.6;
+      ctx.strokeStyle = glow ? 'rgba(255,154,69,0.85)' : 'rgba(238,240,244,0.85)'; ctx.lineWidth = 1.6;
       for (let k = 0; k < 7; k++) {
         const a = Math.PI * (0.8 + 1.4 * k / 6);
         ctx.beginPath(); ctx.moveTo(x + Math.cos(a) * 27, y + Math.sin(a) * 27); ctx.lineTo(x + Math.cos(a) * 33, y + Math.sin(a) * 33); ctx.stroke();
       }
-      ctx.fillStyle = '#f2f3f6'; ctx.font = `9px ${LABEL_FONT}`;
+      ctx.fillStyle = ink; ctx.font = `9px ${LABEL_FONT}`;
       ctx.fillText('OFF', x - 38, y + 22); ctx.fillText('MAX', x + 39, y + 22);
     }
-    // 警報の押しボタン（左の、画面の間の盤）
-    const lamp = (x, y, text, bg, fg) => {
-      ctx.fillStyle = bg; ctx.fillRect(x, y, 64, 32);
-      ctx.strokeStyle = 'rgba(200,204,212,0.8)'; ctx.lineWidth = 1.5; ctx.strokeRect(x + 0.5, y + 0.5, 63, 31);
-      ctx.fillStyle = fg; ctx.font = `bold 11px ${LABEL_FONT}`; ctx.fillText(text, x + 32, y + 17);
+    // 警報の押しボタン（左の、画面の間の盤）。光る札の側では、点いている 2 つ（MAIN A・B）だけを明るく
+    const lamp = (x, y, text, bg, fg, lit) => {
+      if (!glow) {
+        ctx.fillStyle = bg; ctx.fillRect(x, y, 64, 32);
+        ctx.strokeStyle = 'rgba(200,204,212,0.8)'; ctx.lineWidth = 1.5; ctx.strokeRect(x + 0.5, y + 0.5, 63, 31);
+      } else if (lit) { ctx.fillStyle = 'rgba(40,160,90,0.55)'; ctx.fillRect(x + 2, y + 2, 60, 28); }
+      ctx.fillStyle = glow && !lit ? 'rgba(255,154,69,0.25)' : fg; ctx.font = `bold 11px ${LABEL_FONT}`; ctx.fillText(text, x + 32, y + 17);
     };
-    lamp(641, 140, 'WARNING', '#3a0d0d', '#ff6a5a'); lamp(709, 140, 'CAUTION', '#3a2c08', '#ffc94a');
-    lamp(1274, 140, 'MAIN A', '#0d2a18', '#5fe39a'); lamp(1342, 140, 'MAIN B', '#0d2a18', '#5fe39a');
-    ctx.fillStyle = '#f2f3f6'; ctx.font = `bold 11px ${LABEL_FONT}`;
+    lamp(641, 140, 'WARNING', '#3a0d0d', '#ff6a5a', false); lamp(709, 140, 'CAUTION', '#3a2c08', '#ffc94a', false);
+    lamp(1274, 140, 'MAIN A', '#0d2a18', '#5fe39a', true); lamp(1342, 140, 'MAIN B', '#0d2a18', '#5fe39a', true);
+    ctx.fillStyle = ink; ctx.font = `bold 11px ${LABEL_FONT}`;
     ctx.fillText('MASTER ALARM', 707, 186); ctx.fillText('BUS STATUS', 1340, 186);
-  }, { repeat: false });
+  };
+  const panel = canvasTexture(CON.TW, CON.TH, (ctx, w, h) => drawPanel(ctx, w, h, false), { repeat: false });
+  const panelGlow = canvasTexture(CON.TW, CON.TH, (ctx, w, h) => drawPanel(ctx, w, h, true), { repeat: false });
   // 布: 収納袋に使う、織り目のある地
   const fabric = canvasTexture(256, 256, (ctx, w, h) => {
     const r = rng(191);
@@ -345,16 +358,27 @@ function textures() {
     ctx.strokeStyle = 'rgba(60,50,30,0.35)'; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
     ctx.beginPath(); ctx.moveTo(6, 0); ctx.lineTo(6, h); ctx.moveTo(w - 6, 0); ctx.lineTo(w - 6, h); ctx.stroke(); ctx.setLineDash([]);
   });
-  // 座席の当て物（白い、横に縫い目の入ったキルト）
-  const seat = canvasTexture(128, 256, (ctx, w, h) => {
+  // 座席の当て物: 白い布。縁の縫い目、中の横の縫い目 2 本、面ファスナーの白い小片（飛行中の写真 art002e025756）。
+  // 当て物 1 つの各面に、0〜1 で 1 枚ずつ貼る（softBox の uv）
+  const seat = canvasTexture(256, 256, (ctx, w, h) => {
     const r = rng(199);
-    ctx.fillStyle = '#d9d7cf'; ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 900; i++) { ctx.fillStyle = r() < 0.5 ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.06)'; ctx.fillRect(r() * w, r() * h, 1 + r() * 6, 1); }
-    for (let k = 0; k < 5; k++) {
-      const y = k * h / 5;
-      const g = ctx.createLinearGradient(0, y, 0, y + h / 5);
-      g.addColorStop(0, 'rgba(0,0,0,0.30)'); g.addColorStop(0.18, 'rgba(255,255,255,0.12)'); g.addColorStop(0.8, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.30)');
-      ctx.fillStyle = g; ctx.fillRect(0, y, w, h / 5);
+    ctx.fillStyle = '#e2e0d8'; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 2600; i++) { ctx.fillStyle = r() < 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)'; ctx.fillRect(r() * w, r() * h, 1 + r() * 5, 1); }
+    mottle(ctx, w, h, r, 40, q => { const l = 200 + q() * 40; return [l, l, l - 6]; }, 0.12, 20, 70);
+    // 縫い目で区切られた面のふくらみ（縫い目の際を暗く）
+    for (const [y0, y1] of [[0, 0.36], [0.36, 0.68], [0.68, 1]]) {
+      const g = ctx.createLinearGradient(0, y0 * h, 0, y1 * h);
+      g.addColorStop(0, 'rgba(60,56,48,0.16)'); g.addColorStop(0.15, 'rgba(255,255,255,0.05)'); g.addColorStop(0.85, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(60,56,48,0.14)');
+      ctx.fillStyle = g; ctx.fillRect(0, y0 * h, w, (y1 - y0) * h);
+    }
+    ctx.strokeStyle = 'rgba(96,92,82,0.55)'; ctx.lineWidth = 1.4; ctx.setLineDash([4, 3]);
+    ctx.strokeRect(12, 12, w - 24, h - 24);
+    for (const y of [0.36, 0.68]) { ctx.beginPath(); ctx.moveTo(12, y * h); ctx.lineTo(w - 12, y * h); ctx.stroke(); }
+    ctx.setLineDash([]);
+    // 面ファスナーの小片（毛羽立った、少し灰色がかった白）
+    for (const [x, y, pw, ph] of [[30, 30, 54, 26], [w - 84, h - 60, 50, 24]]) {
+      ctx.fillStyle = 'rgba(205,203,196,0.95)'; ctx.fillRect(x, y, pw, ph);
+      for (let i = 0; i < 160; i++) { ctx.fillStyle = r() < 0.5 ? 'rgba(255,255,255,0.25)' : 'rgba(120,118,110,0.25)'; ctx.fillRect(x + r() * pw, y + r() * ph, 1, 1); }
     }
   }, { repeat: false });
   // 座席の枠のレール（位置合わせの穴と番号）
@@ -422,7 +446,7 @@ function textures() {
       ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + (r() - 0.5) * 40, y + (r() - 0.5) * 12); ctx.stroke();
     }
   }, { repeat: false });
-  return { wall, panel, fabric, quilt, seat, rail, locker, floor, cover, glass };
+  return { wall, panel, panelGlow, fabric, quilt, seat, rail, locker, floor, cover, glass };
 }
 
 // ---------------------------------------------------------------------------
@@ -585,53 +609,206 @@ function drawSystems(ctx, d, time) {
 // 置く時に LYING で回して、仰向け（顔が頂部、頭が窓の側）にする。乗組員（人の形）は描かない
 // ---------------------------------------------------------------------------
 /**
- * 座席 1 つ。当て物（背もたれ・くぼんだ頭の受け・肩と腰の両脇・腰の下・ふくらはぎの下）、アルミの枠と
- * 番号つきのレール、ひじ掛け、足の板、5 点式のベルト、床との間の衝撃吸収の支柱。
+ * 角を丸めた箱（当て物）。w・h・d は外寸、r は角の丸み、puff は +Z の面（表）のふくらみ [m]。
+ * 角の丸みの帯に n 区間ずつ格子を割り当てて、丸みをなめらかにする。法線は丸みの中心から計算する。
+ * uv は面ごとに位置から 0〜1 で貼る（当て物の模様が、面ごとに 1 枚ずつ乗る）
+ */
+function softBox(w, h, d, r, puff = 0, n = 2) {
+  const half = [w / 2, h / 2, d / 2];
+  const rr = Math.min(r, half[0] - 1e-4, half[1] - 1e-4, half[2] - 1e-4);
+  const S = 2 * n + 2;
+  const coord = (i, hh) => (i <= n ? -hh + rr * i / n : i >= S - n ? hh - rr * (S - i) / n : -hh + rr + (2 * hh - 2 * rr) * (i - n) / (S - 2 * n));
+  const g = new THREE.BoxGeometry(1, 1, 1, S, S, S);
+  const pos = g.attributes.position, nor = g.attributes.normal, uv = g.attributes.uv;
+  const p = new THREE.Vector3(), q = new THREE.Vector3(), dir = new THREE.Vector3(), fn = new THREE.Vector3();
+  const lim = half.map(v => v - rr);
+  for (let k = 0; k < pos.count; k++) {
+    const ix = Math.round((pos.getX(k) + 0.5) * S), iy = Math.round((pos.getY(k) + 0.5) * S), iz = Math.round((pos.getZ(k) + 0.5) * S);
+    p.set(coord(ix, half[0]), coord(iy, half[1]), coord(iz, half[2]));
+    fn.fromBufferAttribute(nor, k);
+    q.set(Math.max(-lim[0], Math.min(lim[0], p.x)), Math.max(-lim[1], Math.min(lim[1], p.y)), Math.max(-lim[2], Math.min(lim[2], p.z)));
+    dir.subVectors(p, q);
+    if (dir.lengthSq() > 1e-14) dir.normalize(); else dir.copy(fn);
+    p.copy(q).addScaledVector(dir, rr);
+    if (puff && fn.z > 0.5) {
+      // 表の面のふくらみ（平らな部分の中心で puff、丸みの帯の手前で 0）。法線もふくらみに合わせて傾ける
+      const u = Math.max(-1, Math.min(1, p.x / lim[0])), v = Math.max(-1, Math.min(1, p.y / lim[1]));
+      const a = 1 - u * u, b = 1 - v * v;
+      p.z += puff * a * b;
+      if (dir.z > 0.999) dir.set(puff * 2 * u / lim[0] * b, puff * 2 * v / lim[1] * a, 1).normalize();
+    }
+    pos.setXYZ(k, p.x, p.y, p.z);
+    nor.setXYZ(k, dir.x, dir.y, dir.z);
+    const ax = Math.abs(fn.x) > 0.5 ? 0 : Math.abs(fn.y) > 0.5 ? 1 : 2;
+    const [ua, va] = ax === 0 ? [2, 1] : ax === 1 ? [0, 2] : [0, 1];
+    uv.setXY(k, p.getComponent(ua) / (2 * half[ua]) + 0.5, p.getComponent(va) / (2 * half[va]) + 0.5);
+  }
+  return g;
+}
+
+/**
+ * 穴をあけた板（押し出し）。outline は外形の点の列 [[u, v], …]、holes は穴（点の列か、{ c: [u, v], r } の丸）。
+ * 板の厚み depth は、面の法線の向き（押し出しの向き）に、中心から ±depth/2
+ */
+function plate(outline, holes, depth) {
+  const s = new THREE.Shape(outline.map(([u, v]) => new THREE.Vector2(u, v)));
+  for (const h of holes) {
+    if (h.r) { const p = new THREE.Path(); p.absarc(h.c[0], h.c[1], h.r, 0, Math.PI * 2, true); s.holes.push(p); }
+    else s.holes.push(new THREE.Path(h.map(([u, v]) => new THREE.Vector2(u, v))));
+  }
+  const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 8 });
+  g.translate(0, 0, -depth / 2);
+  return g;
+}
+/** 板の置き方: 形の u 軸・v 軸を、与えた向きへ。押し出しの向きは u × v（右手系を保つ） */
+function onPlane(u, v, x, y, z) {
+  const U = new THREE.Vector3(...u), Vv = new THREE.Vector3(...v);
+  return new THREE.Matrix4().makeBasis(U, Vv, new THREE.Vector3().crossVectors(U, Vv)).setPosition(x, y, z);
+}
+/** 長方形の穴（中心 cu・cv、幅 w・高さ h） */
+const slot = (cu, cv, w, h) => [[cu - w / 2, cv - h / 2], [cu + w / 2, cv - h / 2], [cu + w / 2, cv + h / 2], [cu - w / 2, cv + h / 2]];
+/** 2 点 a → b を結ぶ、平たい帯（ベルト）。幅の向きは、なるべく x 軸に沿わせる */
+function band(a, b, width, thick) {
+  const d = new THREE.Vector3().subVectors(b, a), len = d.length();
+  d.normalize();
+  const xw = new THREE.Vector3(1, 0, 0).addScaledVector(d, -d.x).normalize();
+  const zt = new THREE.Vector3().crossVectors(xw, d);
+  const m = new THREE.Matrix4().makeBasis(xw, d, zt).setPosition(a.clone().add(b).multiplyScalar(0.5));
+  return [new THREE.BoxGeometry(width, len, thick), m];
+}
+/** つる巻きばね（軸は +Y、高さ 0〜len） */
+class Helix extends THREE.Curve {
+  constructor(radius, len, turns) { super(); this.radius = radius; this.len = len; this.turns = turns; }
+  getPoint(t, out = new THREE.Vector3()) {
+    const a = t * this.turns * Math.PI * 2;
+    return out.set(Math.cos(a) * this.radius, t * this.len, Math.sin(a) * this.radius);
+  }
+}
+/**
+ * 衝撃吸収の支柱（a → b）: 太い筒、細い棒、そのまわりのつる巻きばね（実機の写真 art002e042105 に、座席の脇の
+ * 大きなばねが写っている）。筒と棒は body に、ばねは spring に足す
+ */
+function attenuator(body, spring, a, b, r = 0.024) {
+  const d = new THREE.Vector3().subVectors(b, a), len = d.length();
+  const m = a.clone().lerp(b, 0.5);
+  body.add(...strut(a, m, r, 12));
+  body.add(...strut(m, b, r * 0.45, 8));
+  body.add(new THREE.CylinderGeometry(r * 1.9, r * 1.9, 0.012, 14), new THREE.Matrix4().compose(a.clone().lerp(b, 0.04), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize()), new THREE.Vector3(1, 1, 1)));
+  body.add(new THREE.CylinderGeometry(r * 1.9, r * 1.9, 0.012, 14), new THREE.Matrix4().compose(a.clone().lerp(b, 0.96), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize()), new THREE.Vector3(1, 1, 1)));
+  const turns = Math.max(3, Math.round(len / 0.028));
+  const g = new THREE.TubeGeometry(new Helix(r * 1.6, len * 0.9, turns), turns * 8, 0.0055, 4);
+  spring.add(g, new THREE.Matrix4().compose(a.clone().lerp(b, 0.05), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()), new THREE.Vector3(1, 1, 1)));
+}
+
+/**
+ * 座席 1 つ。形は、NASA の座席の写真（jsc2022e046353〜046361: アルテミス I・II の座席の枠、
+ * KSC-20220803-PH-FMX01_0031・0051: 機内に据えた座席、art002e025756・art002e042105: 飛行中）に寄せた:
+ *   ・背中の下は、機械加工のアルミの長い板（パレット）。側面に、番号つきの調整の穴の列
+ *   ・頭の受けは、穴のあいた湾曲した板 2 枚（ヘルメットの両脇）
+ *   ・腰の下（寝た姿勢では、腰の先に立ち上がる）は、リブを並べたかご。両脇に、穴の並んだはしご形の側板が膝まで伸びる
+ *   ・膝の先に、すねを受ける板（X 字に肉抜きした枠）と、穴あきの足の板（靴を留める突起つき）
+ *   ・当て物は、白い布の座布団（縫い目と面ファスナーの小片）。5 点式の黒いベルトと、丸い留め金
+ *   ・床との間は、ばねのついた衝撃吸収の支柱
+ * 手元の座標は「座った人」の向き（原点 = 目、+Y = 頭の上、−Z = 顔の向き、+X = 右）。寝た姿勢では、
+ * 太ももが頂部へ立ち、すねが足の側へ水平に伸びる（打ち上げの姿勢、写真 KSC-20220803-PH-FMX01_0031）。
  *   front: 前列（回転用のハンドコントローラーと、カーソル操作の装置が付く）
- *   self: 自分の席（目のすぐ脇に来る、頭の両脇の当て物を省く）、drop: 背もたれの面から床までの距離
+ *   self: 自分の席（目のすぐ脇に来る、頭の受けの湾曲した板を省く）、drop: 背もたれの面から床までの距離
+ *   knee: 背中の板から膝までの距離、calf: 膝から足の板までの長さ
  * 戻り値: { group, footPan（足の板） }
  */
-function buildSeat(mats, { front = true, self = false, drop = 0.5 } = {}) {
+function buildSeat(mats, { front = true, self = false, drop = 0.5, knee = 0.42, calf = 0.36 } = {}) {
   const g = new THREE.Group();
   const pad = new Builder(), metal = new Builder(), rail = new Builder(), dark = new Builder(), blue = new Builder();
+  const ti = new Builder(), coil = new Builder(), label = new Builder();
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
-  // 当て物（白いキルト）
-  pad.add(new THREE.BoxGeometry(0.44, 0.66, 0.05), TRS(0, -0.47, 0.215));                 // 背もたれ
-  pad.add(new THREE.BoxGeometry(0.24, 0.2, 0.05), TRS(0, 0.0, 0.2));                      // 頭の受け
-  if (!self) for (const s of [-1, 1]) pad.add(new THREE.BoxGeometry(0.04, 0.17, 0.13), TRS(s * 0.19, 0, 0.13, 0, -s * 0.3, 0));
-  pad.add(new THREE.BoxGeometry(0.42, 0.05, 0.3), TRS(0, -0.9, 0.04));                    // 腰の下
-  pad.add(new THREE.BoxGeometry(0.38, 0.4, 0.04), TRS(0, -1.0, -0.275));                  // ふくらはぎの下
+  const PZ = 0.25;                                       // パレットの上面（背中の当て物を載せる面）
+  const KY = -0.955, KZ = -knee;                         // 膝の軸
+  const FY = KY - calf - 0.02;                           // 足の板の高さ
+  const back = (x, y, z) => TRS(x, y, z, 0, Math.PI, 0); // 表（+Z の面）を顔の側（−Z）へ向ける
+  // ---- 当て物（白い布） ----
+  pad.add(softBox(0.40, 0.70, 0.055, 0.022, 0.012), back(0, -0.5, PZ - 0.0275));                      // 背中
+  pad.add(softBox(0.25, 0.24, 0.05, 0.02, 0.008), back(0, 0.01, PZ - 0.025));                         // 頭
+  pad.add(softBox(0.38, 0.62 - (0.42 - knee), 0.05, 0.02, 0.01), TRS(0, -0.928, (0.21 - knee + 0.02) / 2 + 0.0, -Math.PI / 2, 0, 0));   // 腰の下
+  pad.add(softBox(0.32, calf - 0.06, 0.045, 0.02, 0.01), back(0, KY - 0.03 - (calf - 0.06) / 2, KZ + 0.04));                      // すね
   for (const s of [-1, 1]) {
-    pad.add(new THREE.BoxGeometry(0.035, 0.2, 0.12), TRS(s * 0.235, -0.26, 0.14, 0, -s * 0.15, 0));   // 肩の両脇
-    pad.add(new THREE.BoxGeometry(0.035, 0.18, 0.15), TRS(s * 0.235, -0.82, 0.11));         // 腰の両脇
-    pad.add(new THREE.BoxGeometry(0.07, 0.26, 0.03), TRS(s * 0.31, -0.5, 0.12));            // ひじ掛け
+    // 小さな当て物は、丸みの帯を 1 区間にして三角形を減らす
+    pad.add(softBox(0.06, 0.24, 0.10, 0.022, 0, 1), TRS(s * 0.205, -0.30, PZ - 0.06, 0, s * 0.3, 0));     // 肩の両脇
+    pad.add(softBox(0.06, 0.20, 0.12, 0.022, 0, 1), TRS(s * 0.205, -0.78, PZ - 0.07, 0, s * 0.15, 0));    // 腰の両脇
+    pad.add(softBox(0.07, 0.26, 0.035, 0.014, 0, 1), TRS(s * 0.31, -0.5, 0.125));                          // ひじ掛け
+    if (!self) pad.add(softBox(0.03, 0.17, 0.09, 0.012, 0, 1), TRS(s * 0.125, 0.02, PZ - 0.075));            // 頭の両脇
   }
-  // 当て物を受ける板（アルミ）と、枠
-  metal.add(new THREE.BoxGeometry(0.47, 0.98, 0.012), TRS(0, -0.45, 0.247));
-  metal.add(new THREE.BoxGeometry(0.4, 0.42, 0.012), TRS(0, -1.0, -0.249));
+  // ---- パレット（機械加工のアルミの板）と、番号つきの調整の穴の列 ----
+  metal.add(new THREE.BoxGeometry(0.44, 1.10, 0.03), TRS(0, -0.39, PZ + 0.015));
+  for (const x of [-0.12, 0.12]) metal.add(new THREE.BoxGeometry(0.03, 1.02, 0.05), TRS(x, -0.4, PZ + 0.055));   // 裏の補強
+  for (const s of [-1, 1]) rail.add(new THREE.BoxGeometry(0.03, 1.06, 0.07), TRS(s * 0.235, -0.4, PZ + 0.02));
+  // ---- 頭の受けの、穴のあいた湾曲した板（ヘルメットの両脇） ----
+  if (!self) {
+    const ear = plate([[-0.13, 0], [0.15, 0], [0.15, 0.06], [0.11, 0.15], [0.05, 0.18], [-0.03, 0.175], [-0.1, 0.12], [-0.13, 0.06]],
+      [{ c: [0.07, 0.06], r: 0.014 }, { c: [0.0, 0.07], r: 0.014 }, { c: [-0.07, 0.045], r: 0.013 }, { c: [0.04, 0.125], r: 0.013 }, { c: [0.1, 0.1], r: 0.011 }], 0.01);
+    for (const s of [-1, 1]) ti.add(ear.clone(), onPlane([0, 1, 0], [0, 0, -1], s * 0.145, 0, PZ));
+    ear.dispose();
+  }
+  // ---- 腰の下のかご（リブ）と、膝まで伸びるはしご形の側板 ----
+  const pan0 = PZ - 0.01, pan1 = KZ + 0.02;               // かごの奥行きの範囲（z）
+  for (const x of [-0.15, -0.075, 0, 0.075, 0.15]) ti.add(new THREE.BoxGeometry(0.012, 0.045, pan0 - pan1), TRS(x, KY - 0.02, (pan0 + pan1) / 2));
+  for (const z of [pan0 - 0.04, (pan0 + pan1) / 2, pan1 + 0.03]) ti.add(new THREE.BoxGeometry(0.36, 0.03, 0.012), TRS(0, KY - 0.025, z));
+  {
+    const u0 = -PZ - 0.01, u1 = knee + 0.03;             // u = −z（前へ）
+    const slots = [];
+    for (let k = 0; k < 6; k++) { const cu = u0 + 0.1 + k * (u1 - u0 - 0.22) / 5; slots.push(slot(cu, KY, 0.055, 0.045)); }
+    slots.push({ c: [knee, KY], r: 0.012 });
+    const side = plate([[u0, KY - 0.055], [u1, KY - 0.055], [u1 + 0.035, KY - 0.025], [u1 + 0.035, KY + 0.025], [u1, KY + 0.05], [u0 + 0.22, KY + 0.05], [u0 + 0.05, KY + 0.17], [u0, KY + 0.17]], slots, 0.012);
+    for (const s of [-1, 1]) ti.add(side.clone(), onPlane([0, 0, -1], [0, 1, 0], s * 0.205, 0, 0));
+    side.dispose();
+  }
+  metal.add(new THREE.CylinderGeometry(0.02, 0.02, 0.46, 14), TRS(0, KY, KZ, 0, 0, Math.PI / 2));     // 膝の軸
+  for (const s of [-1, 1]) metal.add(new THREE.CylinderGeometry(0.03, 0.03, 0.02, 16), TRS(s * 0.222, KY, KZ, 0, 0, Math.PI / 2));
+  // ---- すねの受け: X 字に肉抜きした板と、穴の並んだ両脇の梁 ----
+  {
+    const y0 = KY - 0.01, y1 = FY + 0.02, yc = (y0 + y1) / 2, hw = 0.17, e = 0.025;
+    const xPlate = plate([[-hw, y1], [hw, y1], [hw, y0], [-hw, y0]], [
+      [[-hw + e + 0.02, y0 - e], [0, yc + 0.03], [hw - e - 0.02, y0 - e]],
+      [[-hw + e + 0.02, y1 + e], [hw - e - 0.02, y1 + e], [0, yc - 0.03]],
+      [[-hw + e, y0 - e - 0.025], [-hw + e, y1 + e + 0.025], [-0.035, yc]],
+      [[hw - e, y0 - e - 0.025], [0.035, yc], [hw - e, y1 + e + 0.025]],
+    ], 0.008);
+    ti.add(xPlate, onPlane([1, 0, 0], [0, 1, 0], 0, 0, KZ + 0.07));
+    // 札（黄色。文字は入れない）
+    label.add(new THREE.BoxGeometry(0.05, 0.02, 0.002), TRS(0, yc, KZ + 0.0755));
+    label.add(new THREE.BoxGeometry(0.07, 0.016, 0.002), TRS(0, y0 - 0.0125, KZ + 0.0755));
+    const beamSlots = [];
+    for (let k = 0; k < 5; k++) beamSlots.push(slot(-(y0 - 0.05 - k * (y0 - y1 - 0.1) / 4), -KZ - 0.035, 0.05, 0.02));
+    const beam = plate([[-y0, -KZ - 0.065], [-y1 + 0.03, -KZ - 0.065], [-y1 + 0.03, -KZ - 0.005], [-y0, -KZ - 0.005]], beamSlots, 0.012);
+    for (const s of [-1, 1]) ti.add(beam.clone(), onPlane([0, -1, 0], [0, 0, -1], s * 0.185, 0, 0));
+    beam.dispose();
+  }
+  // ---- 肩のベルトの出口、ひじ掛けの支え、床との間の支柱（ばねつき） ----
   for (const s of [-1, 1]) {
-    rail.add(new THREE.BoxGeometry(0.035, 1.02, 0.06), TRS(s * 0.25, -0.5, 0.275));        // 側面のレール（穴と番号）
-    rail.add(new THREE.BoxGeometry(0.03, 0.46, 0.05), TRS(s * 0.215, -1.0, -0.225));       // 脚の受けのレール
-    metal.add(...strut(V(s * 0.215, -0.84, 0.2), V(s * 0.215, -0.8, -0.2), 0.018));         // 腰から脚の受けへ立ち上がる柱
+    dark.add(new THREE.BoxGeometry(0.06, 0.012, 0.01), TRS(s * 0.075, -0.13, PZ - 0.057));
+    metal.add(...strut(V(s * 0.235, -0.44, PZ), V(s * 0.31, -0.5, 0.14), 0.012, 6));
     metal.add(new THREE.BoxGeometry(0.012, 0.13, 0.13), TRS(s * 0.262, -0.84, 0.13));       // 腰の調整の板
-    metal.add(new THREE.CylinderGeometry(0.016, 0.016, 0.05, 10), TRS(s * 0.285, -0.84, 0.13, 0, 0, Math.PI / 2));   // 調整のつまみ
-    metal.add(...strut(V(s * 0.25, -0.44, 0.25), V(s * 0.31, -0.5, 0.135), 0.012, 6));      // ひじ掛けの支え
-    metal.add(new THREE.BoxGeometry(0.05, 0.03, 0.05), TRS(s * 0.1, 0.12, 0.2));            // 肩のベルトの巻き取り
-    // 床との間の支柱（着水の衝撃を吸収する。太い筒と細い棒）
-    for (const [y0, y1] of [[-0.08, 0.06], [-0.92, -1.04]]) {
-      const a = V(s * 0.25, y0, 0.3), b = V(s * 0.27, y1, drop), m = a.clone().lerp(b, 0.55);
-      metal.add(...strut(a, b, 0.013)); metal.add(...strut(a, m, 0.024, 10));
-      metal.add(new THREE.CylinderGeometry(0.04, 0.045, 0.02, 12), TRS(b.x, b.y, drop - 0.01, Math.PI / 2, 0, 0));
+    metal.add(new THREE.CylinderGeometry(0.016, 0.016, 0.05, 10), TRS(s * 0.285, -0.84, 0.13, 0, 0, Math.PI / 2));
+    for (const [y0, y1] of [[-0.08, 0.06], [-0.86, -0.98]]) {
+      const a = V(s * 0.235, y0, PZ + 0.07), b = V(s * 0.27, y1, drop);
+      attenuator(metal, coil, a, b);
+      dark.add(new THREE.CylinderGeometry(0.04, 0.045, 0.02, 12), TRS(b.x, b.y, drop - 0.01, Math.PI / 2, 0, 0));
     }
   }
   // 枠を横につなぐ太い管
   for (const y of [-0.2, -0.8]) metal.add(new THREE.CylinderGeometry(0.035, 0.035, 0.62, 14), TRS(0, y, Math.min(drop - 0.07, 0.36), 0, 0, Math.PI / 2));
-  // 足の板（靴を留める突起つき）。打ち上げ・帰還の時だけ使い、前列のものは、飛行中は外してしまっておく
+  // ---- 足の板（穴あき。靴を留める突起つき）。打ち上げ・帰還の時だけ使い、前列のものは、飛行中は外してしまっておく ----
   const fp = new Builder();
-  fp.add(new THREE.BoxGeometry(0.38, 0.02, 0.27), TRS(0, -1.25, -0.39));
-  for (const s of [-1, 1]) {
-    fp.add(new THREE.CylinderGeometry(0.012, 0.012, 0.03, 8), TRS(s * 0.1, -1.235, -0.38));
-    fp.add(...strut(V(s * 0.215, -1.22, -0.225), V(s * 0.19, -1.25, -0.3), 0.012, 6));
+  {
+    const v0 = -KZ - 0.05, v1 = -KZ + 0.2;                 // v = −z（前へ）
+    const holes = [];
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) holes.push({ c: [-0.105 + i * 0.07, v0 + 0.06 + j * 0.065], r: 0.013 });
+    fp.add(plate([[-0.16, v0], [0.16, v0], [0.17, v0 + 0.02], [0.17, v1 - 0.03], [0.14, v1], [-0.14, v1], [-0.17, v1 - 0.03], [-0.17, v0 + 0.02]], holes, 0.01),
+      onPlane([1, 0, 0], [0, 0, -1], 0, FY, 0));
+    for (const s of [-1, 1]) {
+      fp.add(new THREE.BoxGeometry(0.05, 0.02, 0.03), TRS(s * 0.07, FY + 0.012, KZ - 0.09));      // 靴を留める突起
+      fp.add(new THREE.BoxGeometry(0.012, 0.05, 0.22), TRS(s * 0.17, FY + 0.02, KZ - 0.07));      // 縁の立ち上がり
+      fp.add(...strut(V(s * 0.185, FY + 0.04, KZ + 0.035), V(s * 0.17, FY + 0.01, KZ - 0.06), 0.01, 6));
+    }
   }
   const footPan = fp.mesh(mats.metal);
   if (front) {
@@ -646,16 +823,20 @@ function buildSeat(mats, { front = true, self = false, drop = 0.5 } = {}) {
     dark.add(new THREE.BoxGeometry(0.075, 0.11, 0.035), TRS(-0.3, -0.65, -0.07));
     for (const [dx, dy] of [[-0.016, 0.025], [0.016, 0.025], [0, -0.005]]) blue.add(new THREE.CylinderGeometry(0.009, 0.009, 0.008, 10), TRS(-0.3 + dx, -0.65 + dy, -0.09, Math.PI / 2, 0, 0));
   }
-  // 5 点式のベルト（黒い帯を、当て物の上に置いてある）と、銀の留め金
+  // 5 点式のベルト（黒い帯を、当て物の上に置いてある。当て物のふくらみに沿わせる）と、丸い留め金
   const strap = new Builder();
   for (const s of [-1, 1]) {
-    strap.add(new THREE.BoxGeometry(0.045, 0.56, 0.008), TRS(s * 0.085, -0.36, 0.186, 0, 0, s * 0.05));   // 肩
-    strap.add(new THREE.BoxGeometry(0.2, 0.045, 0.008), TRS(s * 0.13, -0.7, 0.186, 0, 0, s * 0.25));     // 腰
-    metal.add(new THREE.BoxGeometry(0.05, 0.035, 0.012), TRS(s * 0.07, -0.62, 0.182, 0, 0, s * 0.05));   // 差し込みの金具
+    strap.add(...band(V(s * 0.07, -0.14, 0.191), V(s * 0.045, -0.64, 0.181), 0.045, 0.006));            // 肩
+    strap.add(...band(V(s * 0.195, -0.83, 0.19), V(s * 0.05, -0.7, 0.181), 0.045, 0.006));              // 腰
+    metal.add(new THREE.BoxGeometry(0.052, 0.03, 0.01), TRS(s * 0.06, -0.4, 0.181, 0, 0, s * 0.05));      // 長さの調整の金具
+    metal.add(new THREE.BoxGeometry(0.05, 0.035, 0.01), TRS(s * 0.05, -0.62, 0.178, 0, 0, s * 0.05));     // 差し込みの金具
   }
-  strap.add(new THREE.BoxGeometry(0.045, 0.14, 0.008), TRS(0, -0.79, 0.186));               // 股
-  metal.add(new THREE.CylinderGeometry(0.035, 0.035, 0.018, 16), TRS(0, -0.69, 0.178, Math.PI / 2, 0, 0));
-  g.add(pad.mesh(mats.seat), metal.mesh(mats.metal), rail.mesh(mats.rail), dark.mesh(mats.dark), blue.mesh(mats.blue), strap.mesh(mats.belt), footPan);
+  strap.add(...band(V(0, -0.885, -0.06), V(0, -0.885, 0.17), 0.045, 0.006));                            // 股（腰の下の当て物の上）
+  strap.add(...band(V(0, -0.89, 0.175), V(0, -0.715, 0.181), 0.045, 0.006));
+  metal.add(new THREE.CylinderGeometry(0.04, 0.04, 0.016, 20), TRS(0, -0.68, 0.174, Math.PI / 2, 0, 0));   // 丸い留め金
+  dark.add(new THREE.CylinderGeometry(0.016, 0.016, 0.006, 12), TRS(0, -0.68, 0.165, Math.PI / 2, 0, 0));
+  g.add(pad.mesh(mats.seat), metal.mesh(mats.metal), rail.mesh(mats.rail), dark.mesh(mats.dark), blue.mesh(mats.blue), strap.mesh(mats.belt),
+    ti.mesh(mats.ti), coil.mesh(mats.spring), label.mesh(mats.yellow), footPan);
   return { group: g, footPan };
 }
 
@@ -678,13 +859,17 @@ export function createCockpit() {
   const mats = {
     wall: std({ map: T.wall, vertexColors: true, roughness: 0.85 }),
     white: std({ color: 0xd9dad6, roughness: 0.75 }),
-    panel: std({ map: T.panel, roughness: 0.6 }),
+    // 札は盤の中の灯りで光る（明るさは update で、機内灯が暗いほど強く）
+    panel: std({ map: T.panel, emissiveMap: T.panelGlow, emissive: 0xffffff, emissiveIntensity: 0.3, roughness: 0.6 }),
     dark: std({ color: 0x18191d, roughness: 0.7 }),
     black: std({ color: 0x0b0c0e, roughness: 0.75 }),
     // 金属は、映り込む環境が無いと黒く沈むので、金属らしさ（metalness）は控えめにしてある
     trim: std({ color: 0x9b9fa6, roughness: 0.5, metalness: 0.3 }),
     metal: std({ color: 0xc3c6cb, roughness: 0.4, metalness: 0.35 }),
     rail: std({ map: T.rail, roughness: 0.45, metalness: 0.3 }),
+    // 座席の枠（チタン。写真では、アルミのパレットより暖かい灰色で、つやが少ない）と、衝撃吸収のばね
+    ti: std({ color: 0x9d968a, roughness: 0.5, metalness: 0.22 }),
+    spring: std({ color: 0xa2a6ab, roughness: 0.32, metalness: 0.55 }),
     key: std({ color: 0xb6b9bf, roughness: 0.6 }),
     seat: std({ map: T.seat, color: 0xf2efe6 }),
     belt: std({ color: 0x141518, roughness: 0.8 }),
@@ -963,6 +1148,28 @@ export function createCockpit() {
     consoleG.add(lamps.mesh(mats.lamp));
   }
 
+  // ---- 計器盤の裏から天井へ走る、黒いケーブル（白い札の筒つき）。実機の写真（art002e025756・art002e042105・
+  //      KSC-20220803-PH-FMX01_0039）では、盤のまわりに黒いケーブルがたるんで走り、白い札が巻いてある。本数と経路は推定 ----
+  {
+    const black = new Builder(), tags = new Builder();
+    const runs = [
+      [[-0.62, 1.6, -0.86], [-0.7, 1.74, -0.7], [-0.6, 1.93, -0.55]],
+      [[-0.4, 1.61, -0.66], [-0.46, 1.7, -0.5], [-0.42, 1.95, -0.42]],
+      [[0.38, 1.61, -0.66], [0.5, 1.72, -0.56], [0.55, 1.94, -0.5]],
+      [[0.64, 1.6, -0.88], [0.78, 1.7, -0.82], [0.75, 1.92, -0.7]],
+      [[0.1, 1.62, -0.92], [0.18, 1.78, -0.98], [0.3, 1.95, -0.9]],
+    ];
+    for (const pts of runs) {
+      const c = new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(...p)));
+      black.add(new THREE.TubeGeometry(c, 20, 0.0075, 6));
+      for (const t of [0.3, 0.72]) {
+        const tg = c.getTangent(t);
+        tags.add(new THREE.CylinderGeometry(0.0105, 0.0105, 0.035, 8), new THREE.Matrix4().compose(c.getPoint(t), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), tg), new THREE.Vector3(1, 1, 1)));
+      }
+    }
+    add(cabin, black.mesh(mats.belt)); add(cabin, tags.mesh(mats.white));
+  }
+
   // ---- 座席 4 つ（乗組員は描かない） ----
   // 前列（頭が窓の側）: 船長（左 = +X）とパイロット（右）。後列は足の側で、一段低い
   const place = (obj, x, y, z) => { obj.position.set(x, y, z); obj.quaternion.copy(LYING); cabin.add(obj); return obj; };
@@ -1058,6 +1265,8 @@ export function createCockpit() {
       lampC.intensity = (covered ? 0.5 : 0.36) * flick;
       fill.intensity = 0.07 * (0.12 + 0.88 * cabinLight);      // 消灯の時も、目が慣れた暗がりのぶんだけ残す
       mats.led.color.copy(LED_ON).multiplyScalar(0.02 + 0.98 * cabinLight);
+      // スイッチ盤の札の灯り: 明るい機内では目立たず、消灯すると橙の札が浮かぶ（写真 art002e004439・art002e016186）
+      mats.panel.emissiveIntensity = 0.25 + 0.75 * (1 - cabinLight);
       screenGlow.intensity = (0.1 + 0.01 * Math.sin(time * 2.3)) * (1 + 0.6 * (1 - cabinLight));
     },
     /**

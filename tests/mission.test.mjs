@@ -5,8 +5,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildMission, phaseAt, missionEvents, groundDistance, R_EARTH, T0, EVENTS, SPLASH } from '../js/mission/artemis2.js';
-import { earthPole } from '../js/sim/orientation.js';
+import { buildMission, phaseAt, missionEvents, groundDistance, flyDebris, R_EARTH, T0, EVENTS, SPLASH } from '../js/mission/artemis2.js';
+import { earthPole, earthMatrix, mulMTV } from '../js/sim/orientation.js';
+import { DEG } from '../js/sim/constants.js';
 import { runSync } from '../js/sim/events.js';
 import { newSystem, utc, iso } from './helpers.mjs';
 
@@ -149,6 +150,35 @@ test('段階と出来事: 時刻の順に並び、機体の形態が切り替わ
   assert.equal(phaseAt(mission, L.flyby.t).id, 'flyby');
   assert.equal(phaseAt(mission, L.splash.t + 10).id, 'splash');
   assert.equal(phaseAt(mission, L.splash.t - 60).config, 'cm');
+});
+
+test('切り離した物の軌道（flyDebris）: 抗力なしなら Orion と同じ道をたどり、ブースターは大西洋、コア段は太平洋へ落ちる', () => {
+  const eph = mission.eph, a = new Float64Array(6), b = new Float64Array(6);
+  const latLon = (t, s) => { const M = earthMatrix(t, new Float64Array(9)), p = mulMTV(M, s, [0, 0, 0]), r = Math.hypot(...p); return [Math.asin(p[2] / r) / DEG, Math.atan2(p[1], p[0]) / DEG]; };
+  // 1) 同じ重力で進めるので、月へ向かう途中（噴射の無い区間）の状態から始めると、1 時間後も Orion の軌道に重なる
+  const t0 = EVENTS.tliEnd + 3 * 3600;
+  const same = flyDebris(eph, t0, mission.stateAt(t0, a), { span: 3600 });
+  same.stateAt(t0 + 3600, a); mission.stateAt(t0 + 3600, b);
+  const gap = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  console.log(`  抗力なし・1 時間後の Orion とのずれ ${gap.toFixed(3)} m`);
+  assert.ok(gap < 5, `ずれ ${gap} m`);
+  // 2) ブースター: 分離の状態から、外へ 6 m/s 押して、空気抵抗で落とす。AAS 25-122 は「打ち上げの約 6 分後に大西洋に落ちる」
+  mission.stateAt(EVENTS.srbSep, a);
+  const srb = flyDebris(eph, EVENTS.srbSep, a, { beta: 1000, span: 900 });
+  srb.stateAt(srb.tEnd, b);
+  const [sLat, sLon] = latLon(srb.tEnd, b);
+  console.log(`  ブースター: T+${(srb.tEnd - T0).toFixed(0)} 秒に北緯 ${sLat.toFixed(2)}°・西経 ${(-sLon).toFixed(2)}° に落ちる`);
+  assert.ok(srb.landed, 'ブースターが落ちない');
+  near((srb.tEnd - T0) / 60, 7, 1.5, 'ブースターが落ちる時刻 [分]');
+  assert.ok(sLon > -80.5 && sLon < -75 && sLat > 26 && sLat < 30.5, 'ブースターが大西洋（発射台の東）に落ちない');
+  // 3) コア段: 近地点が大気の中（約 27 km）の軌道なので、1 周しないうちに落ちる（アルテミス I と同じく太平洋）
+  mission.stateAt(EVENTS.coreSep, a);
+  const core = flyDebris(eph, EVENTS.coreSep, a, { beta: 200, span: 3 * 3600 });
+  core.stateAt(core.tEnd, b);
+  const [cLat, cLon] = latLon(core.tEnd, b);
+  console.log(`  コア段: ${iso(core.tEnd)}（打ち上げから ${((core.tEnd - T0) / 60).toFixed(0)} 分）に北緯 ${cLat.toFixed(1)}°・経度 ${cLon.toFixed(1)}° に落ちる`);
+  assert.ok(core.landed && core.tEnd - T0 < 3 * 3600, 'コア段が落ちない');
+  assert.ok(cLon < -110 || cLon > 150, 'コア段が太平洋に落ちない');
 });
 
 test('着水の後: 海面の同じ場所に留まる（地球と一緒に回る）', () => {
