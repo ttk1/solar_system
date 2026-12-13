@@ -11,6 +11,7 @@ set -eu
 cd "$(dirname "$0")/.."
 . scripts/_images.sh
 ROOT=$(pwd -W 2>/dev/null || pwd)
+need_image "$NODE_IMAGE"
 
 only=all
 grep_pat=

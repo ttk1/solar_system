@@ -11,6 +11,7 @@ cd "$(dirname "$0")/.."
 . scripts/_images.sh
 ROOT=$(pwd -W 2>/dev/null || pwd)
 PORT=${1:-8000}
+need_image "$NODE_IMAGE"
 
 echo "http://127.0.0.1:${PORT}/ を開いてください（Ctrl+C で止める）"
 MSYS_NO_PATHCONV=1 docker run --rm --pull never --init --label "$DOCKER_LABEL" \

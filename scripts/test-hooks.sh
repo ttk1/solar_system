@@ -201,3 +201,35 @@ printf '%s' "$out" | grep -q 'update-dependencies' && echo "NG   deps: のコミ
 git commit -q --allow-empty -m "review: 定期レビュー（指摘なし）"
 out=$(REMIND_NOW=$((now + 80 * 86400)) bash .claude/hooks/doc_reminder.sh remind </dev/null)
 printf '%s' "$out" | grep -q 'repo-review' && echo "NG   review: のコミットの後なのに知らせた" || echo "OK   review: のコミットで時計が戻る"
+
+echo "== doc_reminder (署名の無いコミット)"
+out=$(bash .claude/hooks/doc_reminder.sh remind </dev/null)
+printf '%s' "$out" | grep -q '署名がありません' && echo "NG   署名しない設定なのに知らせた" || echo "OK   署名しない設定なら知らせない"
+# 設定だけを「署名する」に見せる（この後、この使い捨てのリポジトリではコミットしない）
+git config commit.gpgsign true
+out=$(bash .claude/hooks/doc_reminder.sh remind </dev/null)
+printf '%s' "$out" | grep -q '署名がありません' && echo "OK   署名する設定で、署名の無い未 push のコミットを知らせる" || echo "NG   署名の無い未 push のコミットを知らせない"
+git config commit.gpgsign false
+
+# scripts/*.sh がコンテナを起動する形（オプションが抜けたら NG。隔離を弱める変更に気付くため）
+echo "== scripts のコンテナの起動の形"
+for f in test e2e serve; do
+  # 行の継続をつないで、コンテナを起動する行を取り出す
+  line=$(sed -e ':a' -e '/\\$/{N;s/\\\n/ /;ba}' "$REPO/scripts/$f.sh" | grep -E '(^|[[:space:]])docker run ')
+  [ -n "$line" ] || { echo "NG   scripts/$f.sh にコンテナの起動が見つからない"; continue; }
+  miss=''
+  for need in '--rm' '--pull never' '--label "$DOCKER_LABEL"' '--cap-drop ALL' 'no-new-privileges' ':/work:ro'; do
+    printf '%s\n' "$line" | grep -q -F -e "$need" || miss="$miss [$need]"
+  done
+  if [ "$f" = serve ]; then
+    # 手元のブラウザから見るためのサーバーだけは、この PC の中（127.0.0.1）に限ってポートを公開する
+    printf '%s\n' "$line" | grep -q -F -e '-p "127.0.0.1:' || miss="$miss [-p 127.0.0.1:…]"
+  else
+    printf '%s\n' "$line" | grep -q -F -e '--network none' || miss="$miss [--network none]"
+    printf '%s\n' "$line" | grep -q -E -e '(^|[[:space:]])(-p|--publish)[[:space:]=]' && miss="$miss [ポートを公開している]"
+  fi
+  [ -z "$miss" ] && echo "OK   scripts/$f.sh の起動の形" || echo "NG   scripts/$f.sh に無い・余計なもの:$miss"
+done
+grep -q -x "DOCKER_LABEL='solar_system=1'" "$REPO/scripts/_images.sh" && echo "OK   ラベルは solar_system=1" || echo "NG   scripts/_images.sh のラベルが変わっている（doc_reminder.sh の CONTAINER_LABEL と揃える）"
+bad=$(grep -E '^[A-Z_]+_IMAGE=' "$REPO/scripts/_images.sh" | grep -c -v -E "@sha256:[0-9a-f]{64}'$")
+[ "$bad" = 0 ] && echo "OK   イメージはダイジェストで固定してある" || echo "NG   ダイジェストで固定していないイメージが ${bad} 個ある"

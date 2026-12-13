@@ -11,6 +11,7 @@ set -eu
 cd "$(dirname "$0")/.."
 . scripts/_images.sh
 ROOT=$(pwd -W 2>/dev/null || pwd)
+need_image "$PW_IMAGE"
 mkdir -p shots
 
 MSYS_NO_PATHCONV=1 docker run --rm --pull never --network none --label "$DOCKER_LABEL" \

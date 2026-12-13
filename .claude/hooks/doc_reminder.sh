@@ -3,6 +3,7 @@
 #
 #   doc_reminder.sh start : SessionStart で、開始時の HEAD と、その時点の変更を記録する。
 #                           コミット前の検査フックが無効なら警告し、定期の見直しの時期なら知らせ、
+#                           署名の無い、まだ push していないコミットがあれば知らせ、
 #                           このリポジトリの停止済みのコンテナが残っていれば知らせる
 #                           （出力は Claude の文脈に入る。止めはしない）
 #   doc_reminder.sh stop  : Stop で、このセッションでコード・設定が変わったのに文書が変わっていなければ、
@@ -96,6 +97,19 @@ remind() {
   [ -n "$last" ] || last=$(added_time .claude/skills/repo-review/SKILL.md)
   if [ -n "$last" ] && [ $(((now - last) / 86400)) -ge "$REVIEW_DAYS" ]; then
     echo "お知らせ: 最後の定期レビューから ${REVIEW_DAYS} 日以上たっています。repo-review スキルで、サプライチェーン・個人情報・文書と実体のずれ・クレジットとライセンスを見直してください。"
+  fi
+
+  # 署名する設定なのに署名の無い、まだどのリモートにも無いコミット（署名の認証で止まった時に、署名なしで作ったもの。
+  # push の前に、ユーザーがいる時に署名し直す。CLAUDE.md の「コミット・push」）。
+  # git は 2 回だけ呼ぶ（コミットごとに呼ぶと、数が多い時に hook の時間切れになる）
+  if [ "$(git config --get commit.gpgsign 2>/dev/null)" = true ]; then
+    local raw total signed
+    raw=$(git rev-list --max-count=100 HEAD --not --remotes 2>/dev/null | git cat-file --batch 2>/dev/null)
+    total=$(printf '%s\n' "$raw" | grep -c -E '^[0-9a-f]{40,64} commit [0-9]+$')
+    signed=$(printf '%s\n' "$raw" | grep -c -E '^gpgsig(-sha256)? ')
+    if [ "$total" -gt "$signed" ]; then
+      echo "お知らせ: まだ push していないコミットのうち $((total - signed)) 件に署名がありません。push の前に、ユーザーがいる時に署名し直してください（CLAUDE.md の「コミット・push」）。"
+    fi
   fi
 
   # 停止したまま残ったコンテナ（scripts/*.sh が付けるラベルで見分ける）。docker が無い・動いていない時は黙る

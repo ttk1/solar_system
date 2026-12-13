@@ -14,3 +14,27 @@ PW_IMAGE='mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03
 
 # コンテナに付けるラベル（停止したまま残ったものを hook が見つけるのに使う）
 DOCKER_LABEL='solar_system=1'
+
+# $1 のイメージが手元にあるかを確かめる。Docker が無い・動いていない・イメージが無い時は、どうすればよいかを
+# 伝えて 1 を返す（黙って取りに行かない。初めての人が「--pull never」のエラーだけを見て詰まらないように）
+need_image() {
+  if ! command -v docker >/dev/null 2>&1; then
+    echo "docker が見つかりません。Docker（Docker Desktop など）を入れて、起動してから実行してください。" >&2
+    return 1
+  fi
+  if ! docker version --format '{{.Server.Version}}' >/dev/null 2>&1; then
+    echo "Docker が起動していません。起動してから、もう一度実行してください。" >&2
+    return 1
+  fi
+  # 「名前:版@ダイジェスト」から、名前とダイジェストを取り出して、手元の一覧と突き合わせる
+  local repo=${1%%@*} digest=${1#*@}
+  repo=${repo%:*}
+  if ! docker image ls --digests --format '{{.Repository}}@{{.Digest}}' | grep -q -x -F -e "$repo@$digest"; then
+    {
+      echo "使うイメージが手元にありません: $1"
+      echo "初めての時は、次のコマンドで取得してください（版とダイジェストで固定してあるので、取れるのはこの 1 つだけ）:"
+      echo "  docker pull $1"
+    } >&2
+    return 1
+  fi
+}
