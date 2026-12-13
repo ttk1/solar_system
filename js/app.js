@@ -5,7 +5,8 @@ import { Engine, THREE } from './render/engine.js';
 import { Bodies } from './render/planets.js';
 import { StarField } from './render/stars.js';
 import { MilkyWay } from './render/milkyway.js';
-import { SkyDome } from './render/sky.js';
+import { SkyDome, MOON_LIFT } from './render/sky.js';
+import { moonlightRatio } from './sim/moonlight.js';
 import { SurfaceGround, GROUND_HORIZON_DIP, EYE_HEIGHT } from './render/ground.js';
 import { CometVisuals } from './render/comets.js';
 import { Trails, GALAXY_DIR } from './render/trails.js';
@@ -213,7 +214,9 @@ function stepSimulation(realDt) {
   }
   S.lagging = false;
   if (adv !== 0) {
-    const steps = Math.ceil(Math.abs(adv) / PHYS_DT);
+    // 1 ステップの上限。重力を強くする実験の間は、公転が速くなるぶん（周期 ∝ 1/√GM）縮める
+    const maxDt = PHYS_DT / Math.sqrt(Math.max(1, sys.gMul * sys.sunMul));
+    const steps = Math.ceil(Math.abs(adv) / maxDt);
     const dt = adv / steps;
     // 軌跡の基準の原点を、このフレームの基準へ寄せる（注目中はその天体へ）
     if (trails.visible) {
@@ -223,10 +226,11 @@ function stepSimulation(realDt) {
     // 時刻を飛ばしている間・時間を巻き戻している間・とても速い再生の間は、軌跡に点を足さない。巻き戻しで足すと、
     // 天体の「これから進む側」に線が残り（銀河公転の表示では、らせんが進行方向の前へ伸びる）、速い再生では点がまばらで
     // 折れ線になる。代わりに、毎コマ、いまの位置から過去へ遡った道筋で埋め直す（trails.fill。frame の中で呼ぶ）
-    const refill = adv < 0 || !!S.jump || steps > 512;   // 512 ステップ = 1 コマに 12.8 日
+    const refill = adv < 0 || !!S.jump || steps * maxDt > 12.8 * DAY;   // 1 コマに 12.8 日より多く進む時
     if (refill) trails.needFill = true;
-    // このフレームで点を打つ回数（早送りでも 64 回まで。ステップ全体へ等間隔に配る）
-    const plots = trails.visible && !refill ? Math.min(Math.ceil(steps / 4), 64) : 0;
+    // このフレームで点を打つ回数（1 ステップ（最大 0.2 日）ごとに 1 点、早送りでも 64 回まで。ステップ全体へ等間隔に配る。
+    // 月は 1 周 27.3 日なので、1 周に 約 140 点）
+    const plots = trails.visible && !refill ? Math.min(steps, 64) : 0;
     let plotted = 0, done = 0;
     const t0 = performance.now();
     for (let k = 0; k < steps; k++) {
@@ -235,7 +239,7 @@ function stepSimulation(realDt) {
       done++;
       if (plotted < plots && (k + 1) >= Math.round((plotted + 1) * steps / plots)) { plotted++; trails.plot(sys); }
       // 計算が重い時は、このフレームはここまで（画面を止めない）
-      if ((k & 15) === 15 && performance.now() - t0 > PHYS_BUDGET_MS) break;
+      if ((k & 3) === 3 && performance.now() - t0 > PHYS_BUDGET_MS) break;
     }
     if (done < steps) {
       S.lagging = true;
@@ -441,10 +445,39 @@ let realBeforeSurface = false, fovBeforeSurface = 50;
 // 足元の地面: 濃さ（入った時に 0 から上げて、宇宙から見た地球の絵となめらかに入れ替える）と、
 // 色を決め直す必要があるか（地球のテクスチャを読み終える前は決められないので、読めるまで試す）
 let groundOpacity = 0, groundPending = false;
+/** 地球の昼・夜の画像（読めていない方は null。planets.js の earthImages） */
+const earthImages = () => bodies.earthImages();
 function placeGround() {
-  const c = bodies.sampleEarthColor(S.lat, S.lon);
-  ground.setPlace(S.lat, S.lon, c);
-  groundPending = !c;
+  // 観測地点のまわりの画像を読む（地点が変わった時だけ。近くへの移動なら、読み直さずに位置だけずらす）
+  groundPending = !ground.setPlace(S.lat, S.lon, earthImages());
+  sky.setCity(ground.cityProfile, ground.cityNear);
+}
+/**
+ * 地表モードと、降下帯の低い所（3,000 km より下）では、地球の画像を 8K にする（ISS の表示と同じ。2K は 1 画素 約 20 km で、
+ * 数百 km からは海岸線がにじむ。足元の地面の海と陸の境目も、8K なら 約 5 km の確かさになる）。
+ * スマホ・タブレットでは、読み込む量とメモリーを考えて切り替えない（「高画質」のスイッチで選べる）。
+ * ミッション・ISS の表示の間は、向こうが決めるので触らない
+ */
+let earthDetailMine = false;
+const coarsePointer = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+function syncEarthDetail() {
+  if (S.mission) return;
+  const want = !coarsePointer && (S.surface || (!!approach && apHeight(approach.z) < 3e6));
+  if (want !== earthDetailMine) { earthDetailMine = want; bodies.setEarthDetail(want); }
+}
+/** 地球の画像を読み終えた・高画質に切り替えた時は、地面を読み直す（調べるのは 0.3 秒に 1 回。遅い端末でもコマ数によらず） */
+let groundCheckT = 0;
+function recheckGround(realDt) {
+  groundCheckT += realDt;
+  if (groundCheckT < 0.3) return;
+  groundCheckT = 0;
+  if (groundPending || ground.imagesChanged(earthImages())) placeGround();
+}
+/** 月の向き（描画の座標。観測者から）と、月明かりの強さ（太陽 = 1。宇宙から見た夜の地球と同じ見た目の持ち上げ込み） */
+const moonDirS = new THREE.Vector3();
+function moonlightNow() {
+  moonDirS.subVectors(bodies.position(MOON), camera.position).normalize();
+  return moonlightRatio(sys.p, EARTH, MOON, SUN).ratio * MOON_LIFT;
 }
 
 function updateLocalFrame() {
@@ -682,17 +715,19 @@ function panApproach(dx, dy) {
 function drawTransit(time, h, sky0) {
   sunDirS.subVectors(bodies.position(SUN), camera.position).normalize();
   const density = sky0 * Math.exp(-(h - EYE_HEIGHT) / 9000);
+  const moonLight = moonlightNow();
   sky.mesh.visible = density > 0.002;
   sky.update({
     cameraPos: camera.position, up: upS, sunDir: sunDirS, sunVisible: 1, density,
     radius: bodies.radius[EARTH] * 12, horizonDip: Math.acos(6371e3 / (6371e3 + h)),
+    moonDir: moonDirS, moonLight, north: northS, east: eastS, city: true,
   });
   engine.localActive = true;
   engine.localCamera.position.set(0, 0, 0);
   const f = Math.max(0, Math.min(1, (h - 3000) / 60000));
   ground.update({
     east: eastS, up: upS, north: northS, sunDir: sunDirS, horizonColor: sky.horizonColor,
-    sunVisible: 1, haze: sky0, opacity: 1 - f * f * (3 - 2 * f), time, height: h,
+    sunVisible: 1, haze: sky0, opacity: 1 - f * f * (3 - 2 * f), time, height: h, moonDir: moonDirS, moonLight,
   });
   return sky.starDim;
 }
@@ -1144,27 +1179,32 @@ function frame(now) {
     sky.mesh.visible = skyDensity > 0;
     // 地平線は、足元の地面（目の高さ 12 m）のもの。宇宙のシーンのカメラは日食の判定と同じ高さ（OBS_EYE）に置いて
     // あるが、その高さから見える丸い地球は、地面が覆い隠す
+    // 月明かりの空と、街の灯りのかすみも、ここで描く
+    const moonLight = moonlightNow();
     sky.update({
       cameraPos: camera.position, up: upS, sunDir: sunDirS, sunVisible: vis, density: skyDensity,
       radius: bodies.radius[EARTH] * 12, horizonDip: GROUND_HORIZON_DIP,
+      moonDir: moonDirS, moonLight, north: northS, east: eastS, city: true,
     });
     starDim = sky.starDim; twinkle = skyDensity;        // 星のまたたきも大気のせいなので、一緒に消える
     // 足元の地面
-    if (groundPending && frames % 20 === 0) placeGround();
+    recheckGround(realDt);
     groundOpacity = Math.min(1, groundOpacity + realDt * 1.5);
     engine.localCamera.position.set(0, 0, 0);
     ground.update({
       east: eastS, up: upS, north: northS, sunDir: sunDirS, horizonColor: sky.horizonColor,
-      sunVisible: vis, haze: skyDensity, opacity: groundOpacity, time,
+      sunVisible: vis, haze: skyDensity, opacity: groundOpacity, time, moonDir: moonDirS, moonLight,
     });
   } else if (S.mission?.sky) {
     starDim = S.mission.sky.starDim;
   } else if (approach) {
     // 降下帯: 150 km より下では、足元の地面と空を高さに合わせて描く。それより上は、宇宙から見た地球の絵だけ
     const h = apHeight(approach.z);
+    if (h < 1.5e5) recheckGround(realDt);
     if (h < 1.5e5) starDim = drawTransit(time, h, settings.sky ? 1 : 0);
     else if (engine.localActive) { sky.mesh.visible = false; ground.mesh.visible = false; engine.localActive = false; }
   }
+  syncEarthDetail();
   stars.update(sys.t / YEAR, { dim: starDim, fov: camera.fov, twinkle, time });
   // 「天の川」のスイッチが切れている時は 0（setBrightness は、明るさから表示・非表示も決める。
   // スイッチの側で表示だけを切っても、ここで毎コマ出し直されてしまう）

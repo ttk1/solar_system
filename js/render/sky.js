@@ -16,6 +16,15 @@
 //   - 太陽が沈んだ後（薄明）は、太陽の伏角に応じて暗くし、太陽の反対側と天頂から先に暗くする。
 // 多重散乱・地球の影の正確な形などは、係数と補助の項で「それらしく」合わせている（物理の厳密な再現ではない）。
 // 同じ式を JavaScript 側にも持ち（skyColorAt）、地平線の色を出す。**式を変えたら、シェーダーと両方を直すこと。**
+//
+// 夜の空に足すもの:
+//   - 月明かりの空: 太陽と同じ単散乱の式を、月を光源にしてもう一度計算する（薄明・日食の項は除く）。強さは
+//     js/sim/moonlight.js の比（満月で太陽の 約 40 万分の 1）に、宇宙から見た夜の地球と同じ見た目の持ち上げ
+//     （MOON_LIFT。このファイルに置き、js/render/planets.js も使う）を掛けたもの。月のまわりの明るい暈は、ミー散乱の前方の山。
+//   - 街の灯りの光のかすみ（光害の光のドーム）: 観測地点のまわりの夜の地球の画像から、方位ごとの強さを ground.js が
+//     求めて渡す（setCity）。距離による弱まりは Walker の法則（空の明るさは、街までの距離の −2.5 乗に比例。
+//     Walker 1977, "The effects of urban lighting on the brightness of the night sky", PASP 89, 405.
+//     https://doi.org/10.1086/130142）。高さ方向の形（地平線で強く、上へ薄れる）と、全体の強さは見た目の値。
 
 import * as THREE from '../../vendor/three/three.module.min.js';
 import { LOGDEPTH_VERT_PARS, LOGDEPTH_VERT, LOGDEPTH_FRAG_PARS, LOGDEPTH_FRAG } from './engine.js';
@@ -31,6 +40,19 @@ const K = {
   PM_MAX: 8.0,                    // 太陽のすぐそばの光芒の上限（太陽の円盤とブルームは別に描かれる）
   COMPRESS: [0.15, 0.20, 0.08],   // 明るい所をなだらかに抑える重み
 };
+/**
+ * 見た目のための月明かりの持ち上げ（宇宙から見た夜の地球（js/render/planets.js）と、地表の空・地面が共通に使う）。
+ * 満月の光（太陽の 2.5×10⁻⁶）のままでは画面に何も出ないので、暗さに慣れた目の見立てで大きく持ち上げる（約 1.2 万倍）。
+ * 満月が真上にある時、夜の側の雲が画面の明るさで 約 0.026（線形。昼の雲は 約 0.9、街の灯りは 1 前後、実スケールの
+ * 夜の地表の最低限の明るさは 0.004）になる値: 満月で雲の形がうっすら分かり、半月（満月の 約 9%）ではほとんど見えず、
+ * 新月では真っ暗
+ */
+export const MOON_LIFT = 12000;
+/** 街の灯りの光のかすみの色（線形。ナトリウム灯の橙と、LED の白の間）と、方位の分け方の数 */
+const CITY_COL = [1.0, 0.70, 0.44];
+export const CITY_BINS = 64;
+/** 街の灯りのかすみの、高さ方向の広がり [度]（遠くの街: 地平線のすぐ上の帯、近くの街: 空の高い所まで）。見た目の値 */
+const CITY_EL_FAR = 5.0, CITY_EL_NEAR = 18.0;
 const f = (v, n = 4) => v.toFixed(n);
 const v3 = a => `vec3(${a.map(x => f(x)).join(', ')})`;
 
@@ -51,6 +73,11 @@ const FRAG = /* glsl */`
   uniform float uSunVisible;
   uniform float uDensity;
   uniform float uSinDip;
+  uniform vec3 uMoon;              // 月への単位ベクトル
+  uniform float uMoonLight;        // 月明かりの強さ（太陽 = 1。見た目の持ち上げ込み。0 なら計算しない）
+  uniform vec3 uNorth, uEast;      // 地平面の北・東（街の灯りの方位を引くため）
+  uniform sampler2D uCity;         // 方位ごとの遠くの街の灯りの強さ（r。0〜1 に正規化）
+  uniform float uCityFar, uCityNear;   // 遠くの街の強さの倍率、近く（観測地点のまわり）の街の強さ
   varying vec3 vDir;
 
   const vec3 TAU_R = ${v3(K.TAU_R)};
@@ -132,6 +159,29 @@ const FRAG = /* glsl */`
     // 夜の大気光（ごく淡い。地平線に向かって少し明るい）
     c += vec3(0.0011, 0.0017, 0.0015) * (1.0 + 1.4 * pow(max(1.0 - x, 0.0), 3.0)) * uDensity;
 
+    // 月明かりの空: 太陽と同じ単散乱の式を、月を光源にして（薄明・日食の項は無し）
+    if (uMoonLight > 0.0) {
+      float hm = dot(uMoon, uUp), mum = dot(v, uMoon);
+      float msm = airmass(clamp(hm, 0.0, 1.0));
+      vec3 extM = exp(-tau * msm * mix(0.50, 0.045, pow(max(x, 0.0), 0.35)) - TAU_O * uDensity * msm * mix(0.25, 0.42, sx));
+      float prm = 0.75 * (1.0 + mum * mum);
+      float pmm = (1.0 - MIE_G * MIE_G) / pow(1.0 + MIE_G * MIE_G - 2.0 * MIE_G * mum, 1.5);
+      pmm = pmm / (1.0 + pmm / ${f(K.PM_MAX, 1)});
+      vec3 scatM = (TAU_R * prm + MIE_S * pmm) * uDensity / max(tau, vec3(1e-5)) * (1.0 - exp(-tau * mv));
+      float lowM = smoothstep(0.0, 0.42, hm);
+      c += uMoonLight * SUN_E * extM * scatM * mix(mix(0.90, 0.45, sx), 1.0, lowM) * smoothstep(-0.03, 0.02, hm);
+    }
+
+    // 街の灯りの光のかすみ: 遠くの街は、その方位の地平線のすぐ上に。観測地点のまわりの街は、空全体に（地平線ほど強く）。
+    // 日が暮れてから（灯りが点き、空がその明るさに負けなくなってから）
+    if (uCityFar + uCityNear > 0.0) {
+      vec2 hv = vec2(dot(v, uNorth), dot(v, uEast));
+      float azu = dot(hv, hv) > 1e-10 ? atan(hv.y, hv.x) * 0.15915494 : 0.0;   // 長さ 0 では atan を呼ばない
+      float farG = texture2D(uCity, vec2(azu, 0.5)).r * uCityFar * exp(-el / ${f(CITY_EL_FAR, 1)});
+      float nearG = uCityNear * (0.25 + 0.75 * exp(-el / ${f(CITY_EL_NEAR, 1)}));
+      c += ${v3(CITY_COL)} * (farG + nearG) * uDensity * smoothstep(0.05, -0.10, hs);
+    }
+
     // 明るい所をなだらかに抑える（地平線が白く飛びすぎて、ブルームが地面にまでにじむのを防ぐ）
     c /= 1.0 + dot(c, ${v3(K.COMPRESS)});
 
@@ -155,8 +205,11 @@ const mix = (a, b, t) => a + (b - a) * t;
  * @param {number} sunVisible  見えている太陽の面積の割合（0〜1）
  * @param {number} density     大気の濃さ（1 = 地表）
  * @param {number[]} out  長さ 3 の配列（線形の RGB）
+ * @param {{moonMu:number, moonHs:number, moonLight:number, city?:number}} [night]
+ *   月明かりの空（moonMu: 視線と月の向きの内積、moonHs: sin(月の高度)、moonLight: 強さ）と、
+ *   その向きの街の灯りのかすみの強さ（city。方位と高さの形を掛けた後の値）
  */
-export function skyColorAt(x, mu, azf, hs, sunVisible, density, out) {
+export function skyColorAt(x, mu, azf, hs, sunVisible, density, out, night) {
   const sunDeg = Math.asin(Math.min(1, Math.max(-1, hs))) * 180 / Math.PI;
   const dep = Math.max(-sunDeg, 0);
   const sx = Math.sqrt(x);
@@ -180,6 +233,17 @@ export function skyColorAt(x, mu, azf, hs, sunVisible, density, out) {
   const hiTw = (1 - low) * Math.exp(-(dep * 0.10 + dep * dep * 0.016)) * smoothstep(0, 0.25, x);
   const BELT = [0.95, 0.52, 0.58], DARK = [0.0090, 0.0150, 0.0360], RIM = [1.0, 0.56, 0.26], GLOW = [0.0011, 0.0017, 0.0015];
   const HI = [0.012, 0.030, 0.085];
+  // 月明かりの空（シェーダーと同じ式）
+  const ml = night && night.moonLight > 0 ? night.moonLight * smoothstep(-0.03, 0.02, night.moonHs) : 0;
+  let msm = 0, prm = 0, pmm = 0, lowDimM = 1;
+  if (ml > 0) {
+    msm = airmass(Math.min(1, Math.max(0, night.moonHs)));
+    prm = 0.75 * (1 + night.moonMu * night.moonMu);
+    pmm = (1 - g * g) / Math.pow(1 + g * g - 2 * g * night.moonMu, 1.5);
+    pmm = pmm / (1 + pmm / K.PM_MAX);
+    lowDimM = mix(mix(0.90, 0.45, sx), 1, smoothstep(0, 0.42, night.moonHs));
+  }
+  const city = night?.city ? night.city * density * smoothstep(0.05, -0.10, hs) : 0;
   for (let k = 0; k < 3; k++) {
     const tau = (K.TAU_R[k] + K.TAU_M) * density;
     const ext = Math.exp(-tau * pathAir - K.TAU_O[k] * density * pathOzone);
@@ -190,6 +254,12 @@ export function skyColorAt(x, mu, azf, hs, sunVisible, density, out) {
     c += DARK[k] * tot * (0.55 + 0.45 * (1 - x));
     c += RIM[k] * 0.140 * Math.exp(-x * 8) * tot * tot * tot;
     c += GLOW[k] * (1 + 1.4 * Math.pow(1 - x, 3)) * density;
+    if (ml > 0) {
+      const extM = Math.exp(-tau * msm * mix(0.50, 0.045, Math.pow(x, 0.35)) - K.TAU_O[k] * density * msm * mix(0.25, 0.42, sx));
+      const scatM = (K.TAU_R[k] * prm + K.MIE_S * pmm) * density / Math.max(tau, 1e-5) * (1 - Math.exp(-tau * mv));
+      c += ml * K.SUN_E * extM * scatM * lowDimM;
+    }
+    c += CITY_COL[k] * city;
     out[k] = c;
   }
   const d = 1 + out[0] * K.COMPRESS[0] + out[1] * K.COMPRESS[1] + out[2] * K.COMPRESS[2];
@@ -197,7 +267,22 @@ export function skyColorAt(x, mu, azf, hs, sunVisible, density, out) {
   return out;
 }
 
+/**
+ * 地表に届く太陽・月の光の、大気による減光（天頂を 1 とした比。線形の RGB）。空の式と同じ光学的厚さと大気量で、
+ * 低い太陽・月の光ほど暗く・赤くなる（地面の照らし方を、空の夕焼けとそろえるため）。
+ * @param {number} sinAlt sin(高度) @param {number} density 大気の濃さ（0 = 大気なし） @param {number[]} out
+ */
+export function extinctionAt(sinAlt, density, out) {
+  const m = airmass(Math.min(1, Math.max(0, sinAlt))), m0 = airmass(1);
+  for (let k = 0; k < 3; k++) {
+    const t = (K.TAU_R[k] + K.TAU_M + K.TAU_O[k]) * density;
+    out[k] = Math.exp(-t * (m - m0));
+  }
+  return out;
+}
+
 const _rgb = [0, 0, 0];
+const _night = { moonMu: 0, moonHs: 0, moonLight: 0, city: 0 };
 
 export class SkyDome {
   constructor() {
@@ -207,7 +292,17 @@ export class SkyDome {
       uSunVisible: { value: 1 },
       uDensity: { value: 1 },
       uSinDip: { value: 0 },
+      uMoon: { value: new THREE.Vector3(0, -1, 0) }, uMoonLight: { value: 0 },
+      uNorth: { value: new THREE.Vector3(0, 0, -1) }, uEast: { value: new THREE.Vector3(1, 0, 0) },
+      uCity: { value: null }, uCityFar: { value: 0 }, uCityNear: { value: 0 },
     };
+    // 方位ごとの遠くの街の灯り（1 行の画像。方位で一巡するので、繰り返しにして線形に補う）
+    this._cityData = new Uint8Array(CITY_BINS * 4);
+    const ct = this._cityTex = new THREE.DataTexture(this._cityData, CITY_BINS, 1, THREE.RGBAFormat);
+    ct.wrapS = THREE.RepeatWrapping; ct.magFilter = ct.minFilter = THREE.LinearFilter;
+    ct.needsUpdate = true;
+    this.uniforms.uCity.value = ct;
+    this._cityFar = 0; this._cityNear = 0; this._cityMean = 0;
     const material = new THREE.ShaderMaterial({
       uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG,
       side: THREE.BackSide, transparent: true, blending: THREE.AdditiveBlending,
@@ -236,8 +331,12 @@ export class SkyDome {
    * @param {number} [o.density=1]      大気の濃さ（1 = 地表、0 = 大気の外）
    * @param {number} o.radius           球の半径 [描画ユニット]（地平線より遠く、月より近い値）
    * @param {number} [o.horizonDip=0]   地平線の見下ろし角 [rad]
+   * @param {THREE.Vector3} [o.moonDir] 月への単位ベクトル（月明かりの空を描く時）
+   * @param {number} [o.moonLight=0]    月明かりの強さ（太陽 = 1。見た目の持ち上げ込み。地表モードだけが渡す）
+   * @param {THREE.Vector3} [o.north] @param {THREE.Vector3} [o.east] 地平面の北・東（街の灯りのかすみを描く時）
+   * @param {boolean} [o.city=false]    setCity で渡した街の灯りのかすみを描く（地表モードだけ。ほかの場面では描かない）
    */
-  update({ cameraPos, up, sunDir, sunVisible = 1, density = 1, radius, horizonDip = 0 }) {
+  update({ cameraPos, up, sunDir, sunVisible = 1, density = 1, radius, horizonDip = 0, moonDir, moonLight = 0, north, east, city = false }) {
     const u = this.uniforms;
     this.mesh.visible = density > 0.0005;
     this.mesh.position.copy(cameraPos);
@@ -247,12 +346,26 @@ export class SkyDome {
     u.uSunVisible.value = sunVisible;
     u.uDensity.value = density;
     u.uSinDip.value = Math.sin(horizonDip);
+    const ml = moonDir ? moonLight : 0;
+    u.uMoonLight.value = ml;
+    if (moonDir) u.uMoon.value.copy(moonDir);
+    const cityOn = city && north && east;
+    u.uCityFar.value = cityOn ? this._cityFar : 0;
+    u.uCityNear.value = cityOn ? this._cityNear : 0;
+    if (cityOn) { u.uNorth.value.copy(north); u.uEast.value.copy(east); }
 
     const hs = up.dot(sunDir);
-    // 地平線の色: 太陽の方位から 90° 横（太陽の側の夕焼けにも、反対側の暗さにも寄らない所）
-    skyColorAt(0.02, 0, 0.5, hs, sunVisible, density, _rgb);
+    const hm = moonDir ? up.dot(moonDir) : -1;
+    // 地平線の色: 太陽の方位から 90° 横（太陽の側の夕焼けにも、反対側の暗さにも寄らない所）。
+    // 月明かりも、月の方位から横の向きとして（内積 0）。街の灯りは、近くの街と、遠くの街の方位の平均
+    const elH = Math.asin(0.02) * 180 / Math.PI;
+    _night.moonMu = 0; _night.moonHs = hm; _night.moonLight = ml;
+    _night.city = cityOn ? this._cityNear * (0.25 + 0.75 * Math.exp(-elH / CITY_EL_NEAR)) + this._cityFar * this._cityMean * Math.exp(-elH / CITY_EL_FAR) : 0;
+    skyColorAt(0.02, 0, 0.5, hs, sunVisible, density, _rgb, _night);
     this.horizonColor.setRGB(_rgb[0], _rgb[1], _rgb[2]);
-    skyColorAt(1, hs, 0.5, hs, sunVisible, density, _rgb);
+    _night.moonMu = hm;
+    _night.city = cityOn ? this._cityNear : 0;
+    skyColorAt(1, hs, 0.5, hs, sunVisible, density, _rgb, _night);
     this.zenithColor.setRGB(_rgb[0], _rgb[1], _rgb[2]);
 
     // 星の減光: 太陽の高度 −16°（真っ暗）〜 −3°（一等星がやっと）でなだらかに。
@@ -260,7 +373,28 @@ export class SkyDome {
     const sunDeg = Math.asin(Math.min(1, Math.max(-1, hs))) * 180 / Math.PI;
     let dim = smoothstep(-16, -3, sunDeg);
     dim *= 0.78 + 0.22 * smoothstep(0, 0.02, sunVisible);
+    // 月明かりの空も、暗い星と天の川を沈める（満月が高い時に 4 割ほど。半月ではわずか。見た目の値）
+    const moonDim = 0.4 * Math.min(1, ml / (MOON_LIFT * 2.5e-6)) * smoothstep(-0.02, 0.35, hm);
+    dim = 1 - (1 - dim) * (1 - moonDim);
     dim *= smoothstep(0, 0.3, density);
     this.starDim = dim;
+  }
+
+  /**
+   * 街の灯りのかすみ（観測地点が変わった時に、js/render/ground.js が求めた値を渡す）。
+   * @param {Float32Array|null} profile 方位ごとの遠くの街の強さ（CITY_BINS 個。北から東回りに、各区間の中央の方位）
+   * @param {number} near 観測地点のまわりの街の強さ（空全体）
+   */
+  setCity(profile, near) {
+    let max = 0, sum = 0;
+    if (profile) for (let i = 0; i < CITY_BINS; i++) { max = Math.max(max, profile[i]); sum += profile[i]; }
+    for (let i = 0; i < CITY_BINS; i++) {
+      const v = max > 0 ? Math.round(profile[i] / max * 255) : 0;
+      this._cityData.set([v, v, v, 255], i * 4);
+    }
+    this._cityTex.needsUpdate = true;
+    this._cityFar = max;
+    this._cityMean = max > 0 ? sum / CITY_BINS / max : 0;
+    this._cityNear = near;
   }
 }

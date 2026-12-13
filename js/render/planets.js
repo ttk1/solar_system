@@ -17,6 +17,10 @@ import { bodyMatrix } from '../sim/orientation.js';
 import { DAY } from '../sim/constants.js';
 import { LOGDEPTH_VERT_PARS, LOGDEPTH_VERT, LOGDEPTH_FRAG_PARS, LOGDEPTH_FRAG, NOISE_GLSL } from './engine.js';
 import { M2U, toScene, orientationToQuaternion } from './coords.js';
+// 月明かり（地球の夜の側の雲と地表を照らす）の強さは js/sim/moonlight.js（満月・満ち欠け・距離の式と出典）、
+// 見た目の持ち上げは sky.js の MOON_LIFT（地表の空・地面と共通）
+import { moonlightRatio } from '../sim/moonlight.js';
+import { MOON_LIFT } from './sky.js';
 
 const N = BODIES.length;
 
@@ -24,24 +28,6 @@ const N = BODIES.length;
 export function equatorialRadiusKm(b) {
   return b.radiusKm / Math.cbrt(1 - (b.flattening || 0));
 }
-
-// ---------------------------------------------------------------------------
-// 月明かり（地球の夜の側の雲と地表を照らす）
-// ---------------------------------------------------------------------------
-// 満月の明るさは太陽の 約 40 万分の 1: 見かけの等級が、太陽 −26.74、満月（衝・平均距離）−12.74 で、差 14.00 等 = 10^5.6 倍
-// （NASA NSSDCA の Sun Fact Sheet https://nssdc.gsfc.nasa.gov/planetary/factsheet/sunfact.html と
-//   Moon Fact Sheet https://nssdc.gsfc.nasa.gov/planetary/factsheet/moonfact.html）
-const MOON_FULL_TO_SUN = 10 ** (-0.4 * 14.0);
-const MOON_MEAN_DIST_M = 384.4e6;            // 平均距離（同じ Moon Fact Sheet の軌道長半径 0.3844 × 10^6 km）
-// 満ち欠けによる明るさ（満月を 1 とする）。位相角 α [度] の等級の式 0.026|α| + 4×10⁻⁹ α⁴
-// （Krisciunas & Schaefer 1991, "A Model of the Brightness of Moonlight", PASP 103, 1033. https://doi.org/10.1086/132921）。
-// 半月（α = 90°）で満月の 約 9%（面積の半分より暗い。満月の前後は、影が無くなって急に明るくなる）、新月の近くでは実質 0
-const moonPhaseLaw = alpha => 10 ** (-0.4 * (0.026 * alpha + 4e-9 * alpha ** 4));
-// 見た目のための持ち上げ。満月の光（太陽の 2.5×10⁻⁶）のままでは画面に何も出ないので、暗さに慣れた目の見立てで
-// 大きく持ち上げる（約 1.2 万倍）。満月が真上にある時、夜の側の雲が画面の明るさで 約 0.026（線形。昼の雲は 約 0.9、
-// 街の灯りは 1 前後、実スケールの夜の地表の最低限の明るさは 0.004）になる値: 満月で雲の形がうっすら分かり、
-// 半月（満月の 約 9%）ではほとんど見えず、新月では真っ暗
-const MOON_LIFT = 12000;
 
 // ---------------------------------------------------------------------------
 // シェーダー
@@ -287,7 +273,7 @@ const BODY_FRAG = /* glsl */`
       col += albedo * uAmbient * (1.0 - cloud) + vec3(uAmbient) * cloud;
       // 月明かり: 月の向きから、夜の側の雲と地表を照らす（拡散反射）。海には月の照り返しも出る。
       // 強さ（uMoonLight）は満ち欠けと距離から CPU 側で決める（満月で太陽の 約 40 万分の 1 に、見た目のための
-      // 持ち上げを掛けた値。このファイルの先頭の MOON_LIFT）。持ち上げは「暗さに慣れた目」の見立てなので、太陽の光が無い所
+      // 持ち上げを掛けた値。sky.js の MOON_LIFT）。持ち上げは「暗さに慣れた目」の見立てなので、太陽の光が無い所
       // （夜の側・日食の影）にだけ足す。色の青みも見た目のため（暗い所では色が青く感じられる。月の光そのものは
       // 太陽の光とほぼ同じ色）。月食で暗くなる所までは扱わない
       if (night > 0.0 && uMoonLight > 0.0) {
@@ -661,25 +647,13 @@ export class Bodies {
   }
 
   /**
-   * 地球のテクスチャの、緯度・経度 [度] の地点の色（0〜1 の sRGB。約 40 km 四方の平均）。
-   * まだ読めていない・読めない時は null。地表モードの足元の地面の色に使う（js/render/ground.js）
+   * 地球の昼・夜の画像（いま貼っているもの。高画質・ISS の表示で 8K に切り替えていれば 8K）。
+   * まだ読めていない方は null。地表モードの足元の地面が、観測地点のまわりを読むのに使う（js/render/ground.js）
    */
-  sampleEarthColor(lat, lon) {
-    const img = this._materials[EARTH].uniforms.uMap.value?.image;
-    if (!img || !img.width || !img.height) return null;
-    try {
-      const cv = this._sampleCanvas ??= Object.assign(document.createElement('canvas'), { width: 1, height: 1 });
-      const ctx = cv.getContext('2d', { willReadFrequently: true });
-      const s = Math.max(1, Math.round(img.width / 1024));
-      // 正距円筒図法: 左端が西経 180°、上端が北極
-      const x = Math.max(0, Math.min(img.width - 2 * s, (lon + 180) / 360 * img.width - s));
-      const y = Math.max(0, Math.min(img.height - 2 * s, (90 - lat) / 180 * img.height - s));
-      ctx.drawImage(img, x, y, 2 * s, 2 * s, 0, 0, 1, 1);
-      const d = ctx.getImageData(0, 0, 1, 1).data;
-      return { r: d[0] / 255, g: d[1] / 255, b: d[2] / 255 };
-    } catch {
-      return null;        // 画像でない（読み込み前の仮のテクスチャ）など
-    }
+  earthImages() {
+    const u = this._materials[EARTH].uniforms;
+    const img = (has, t) => (has.value && t.value?.image?.width ? t.value.image : null);
+    return { day: img(u.uHasMap, u.uMap), night: img(u.uHasNight, u.uNight) };
   }
 
   /** 地球の雲を描く・描かない（雲の画像は、ある日の雲の様子で、表示している日時の天気ではない） */
@@ -812,13 +786,9 @@ export class Bodies {
         const k = Math.max(0, Math.min(1, (1.6 - d) / 0.45));
         u.uCloudDetail.value = k * k * (3 - 2 * k);
         // 月明かり（夜の側の雲と地表）。向きと強さは、物理の位置（倍精度、誇張表示で動かす前）から
-        const p = sys.p, e3 = EARTH * 3, m3 = MOON * 3, s3 = SUN * 3;
+        const p = sys.p, e3 = EARTH * 3, m3 = MOON * 3;
         const mx = p[m3] - p[e3], my = p[m3 + 1] - p[e3 + 1], mz = p[m3 + 2] - p[e3 + 2];   // 地球 → 月
-        const sx = p[s3] - p[m3], sy = p[s3 + 1] - p[m3 + 1], sz = p[s3 + 2] - p[m3 + 2];   // 月 → 太陽
-        const dm = Math.hypot(mx, my, mz), ds = Math.hypot(sx, sy, sz);
-        // 位相角（月から見た、太陽と地球の間の角 [度]）。満月で 0°、新月で 180°
-        const alpha = Math.acos(Math.max(-1, Math.min(1, -(sx * mx + sy * my + sz * mz) / (ds * dm)))) * 180 / Math.PI;
-        u.uMoonLight.value = MOON_FULL_TO_SUN * moonPhaseLaw(alpha) * (MOON_MEAN_DIST_M / dm) ** 2 * MOON_LIFT;
+        u.uMoonLight.value = moonlightRatio(p, EARTH, MOON, SUN).ratio * MOON_LIFT;
         u.uMoonDir.value.set(mx, mz, -my).applyQuaternion(qi).normalize();   // 物理 → 描画の向き（toScene と同じ並べ替え）→ 地球の系
       }
       if (this._atmos[i]) this._atmos[i].shell.visible = !(i === EARTH && opts.hideEarthAtmosphere);
