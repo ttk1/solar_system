@@ -221,7 +221,7 @@ function stepSimulation(realDt) {
     // 時刻を飛ばしている間・時間を巻き戻している間・とても速い再生の間は、軌跡に点を足さない。巻き戻しで足すと、
     // 天体の「これから進む側」に線が残り（銀河公転の表示では、らせんが進行方向の前へ伸びる）、速い再生では点がまばらで
     // 折れ線になる。代わりに、毎コマ、いまの位置から過去へ遡った道筋で埋め直す（trails.fill。frame の中で呼ぶ）
-    const refill = adv < 0 || !!S.jump || steps > 256;
+    const refill = adv < 0 || !!S.jump || steps > 512;   // 512 ステップ = 1 コマに 12.8 日
     if (refill) trails.needFill = true;
     // このフレームで点を打つ回数（早送りでも 64 回まで。ステップ全体へ等間隔に配る）
     const plots = trails.visible && !refill ? Math.min(Math.ceil(steps / 4), 64) : 0;

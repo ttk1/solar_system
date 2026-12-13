@@ -20,6 +20,8 @@ const W0 = -Math.cbrt(2) * W1;
 const Y_C = [W1 / 2, (W0 + W1) / 2, (W0 + W1) / 2, W1 / 2];
 const Y_D = [W1, W0, W1];
 const INV_C2 = 1 / (C_LIGHT * C_LIGHT);
+// 地球と月の 1PN（_kickEarthMoon）の作業用: 太陽・地球・月の番号、GM、速度、ポテンシャル、求めた加速度
+const _emIdx = [0, 0, 0], _emMu = [0, 0, 0], _emV = new Float64Array(9), _emU = [0, 0, 0], _emOut = new Float64Array(9);
 
 export class NBody {
   /**
@@ -52,6 +54,8 @@ export class NBody {
     this.iEarth = bodies.findIndex(b => b.id === 'earth');
     this.iMoon = bodies.findIndex(b => b.id === 'moon');
     this.earthPole = new Float64Array(3);
+    /** 地球と月を、太陽・地球・月の 3 体の 1PN の式で進めるか（偽にすると、太陽だけを相手にした補正。効き目を確かめるテスト用） */
+    this.earthMoonPN = true;
     this.reset();
   }
 
@@ -179,10 +183,14 @@ export class NBody {
     const { n, np, p, v, a, pp, pv, pa, gm } = this;
     const GM = gm[0] * this.sunMul * this.gMul;
     const sx = p[0], sy = p[1], sz = p[2], svx = v[0], svy = v[1], svz = v[2];
+    // 地球と月は、太陽・地球・月の 3 体の 1PN の式（EIH）で進める（下の _kickEarthMoon。太陽の速度が変わる前に呼ぶ）
+    const ie = this.iEarth, im = this.iMoon, em = ie >= 0 && im >= 0 && this.earthMoonPN;
+    if (em) this._kickEarthMoon(dt);
     v[0] += a[0] * dt; v[1] += a[1] * dt; v[2] += a[2] * dt;
     for (let pass = 0; pass < 2; pass++) {
       const P = pass ? pp : p, V = pass ? pv : v, A = pass ? pa : a;
       for (let i = pass ? 0 : 1, m = pass ? np : n; i < m; i++) {
+        if (!pass && em && (i === ie || i === im)) continue;
         const ix = i * 3;
         const ax = A[ix], ay = A[ix + 1], az = A[ix + 2];
         const rx = P[ix] - sx, ry = P[ix + 1] - sy, rz = P[ix + 2] - sz;
@@ -203,6 +211,65 @@ export class NBody {
         V[ix + 2] += dt * (az + c1 * rz + c2 * uz);
       }
     }
+  }
+
+  // 地球と月の速度の更新: ニュートンの力に、太陽・地球・月の 3 体の 1PN の補正（EIH の式。β = γ = 1）を足す。
+  //
+  //   a_A = Σ_B μ_B (r_B − r_A)/r³ · (1/c²)[ −4 U_A − U_B + v_A² + 2 v_B² − 4 v_A·v_B − (3/2)((r_A − r_B)·v_B / r)² + (1/2)(r_B − r_A)·a_B ]
+  //       + Σ_B μ_B/(c² r³) [(r_A − r_B)·(4 v_A − 3 v_B)] (v_A − v_B)  +  (7/2) Σ_B μ_B a_B /(c² r)
+  //   （A = 地球か月、B = 太陽・地球・月のうち A 以外、U_X = Σ_{C≠X} μ_C / r_XC、a_B = B のニュートンの加速度）
+  //
+  // 太陽だけを相手にした補正（上の _kick の式）では、地球と月が引き合う力に掛かる補正が抜ける。太陽の重力ポテンシャルの
+  // 中にいることと、秒速 30 km で動いていることで、地球と月の引き合いは 1 億分の 6 ほど弱くなる。初期値が同じなら、
+  // 月の公転は 1 千万分の 1 ほど遅くなる（26 年で、軌道の上の位置にして 約 100 km）。入れる前は、そのぶん月が進みすぎていた。
+  // 速度に依存するので、上と同じく、更新の前後の速度の中点で評価する（太陽・地球・月の 3 つの速度をまとめて）。
+  _kickEarthMoon(dt) {
+    const { p, v, a, gm, gMul } = this;
+    const idx = _emIdx, mu = _emMu, V = _emV, out = _emOut;
+    idx[0] = 0; idx[1] = this.iEarth; idx[2] = this.iMoon;
+    mu[0] = gm[0] * this.sunMul * gMul; mu[1] = gm[idx[1]] * gMul; mu[2] = gm[idx[2]] * gMul;
+    // 3 体の間の距離と、それぞれの場所でのポテンシャル U_X
+    for (let x = 0; x < 3; x++) {
+      let u = 0;
+      for (let c = 0; c < 3; c++) {
+        if (c === x) continue;
+        const X = idx[x] * 3, Cc = idx[c] * 3;
+        u += mu[c] / Math.hypot(p[X] - p[Cc], p[X + 1] - p[Cc + 1], p[X + 2] - p[Cc + 2]);
+      }
+      _emU[x] = u;
+    }
+    const pn = () => {
+      for (let x = 1; x < 3; x++) {
+        const A = idx[x] * 3;
+        const vax = V[x * 3], vay = V[x * 3 + 1], vaz = V[x * 3 + 2], va2 = vax * vax + vay * vay + vaz * vaz;
+        let ox = 0, oy = 0, oz = 0;
+        for (let b = 0; b < 3; b++) {
+          if (b === x) continue;
+          const Bi = idx[b] * 3;
+          const rx = p[A] - p[Bi], ry = p[A + 1] - p[Bi + 1], rz = p[A + 2] - p[Bi + 2];      // r_A − r_B
+          const r2 = rx * rx + ry * ry + rz * rz, r = Math.sqrt(r2), k = mu[b] * INV_C2 / (r2 * r);
+          const vbx = V[b * 3], vby = V[b * 3 + 1], vbz = V[b * 3 + 2];
+          const abx = a[Bi], aby = a[Bi + 1], abz = a[Bi + 2];
+          const rvb = (rx * vbx + ry * vby + rz * vbz) / r;
+          const s = -4 * _emU[x] - _emU[b] + va2 + 2 * (vbx * vbx + vby * vby + vbz * vbz) - 4 * (vax * vbx + vay * vby + vaz * vbz)
+            - 1.5 * rvb * rvb - 0.5 * (rx * abx + ry * aby + rz * abz);
+          const w = rx * (4 * vax - 3 * vbx) + ry * (4 * vay - 3 * vby) + rz * (4 * vaz - 3 * vbz);
+          const g = 3.5 * mu[b] * INV_C2 / r;
+          ox += k * (-rx * s + w * (vax - vbx)) + g * abx;
+          oy += k * (-ry * s + w * (vay - vby)) + g * aby;
+          oz += k * (-rz * s + w * (vaz - vbz)) + g * abz;
+        }
+        out[x * 3] = ox; out[x * 3 + 1] = oy; out[x * 3 + 2] = oz;
+      }
+    };
+    // 予測: 今の速度で評価
+    for (let x = 0; x < 3; x++) for (let k = 0; k < 3; k++) V[x * 3 + k] = v[idx[x] * 3 + k];
+    pn();
+    // 中点の速度（太陽は、ニュートンの力だけで）で評価し直す
+    for (let k = 0; k < 3; k++) V[k] = v[k] + 0.5 * dt * a[k];
+    for (let x = 1; x < 3; x++) for (let k = 0; k < 3; k++) V[x * 3 + k] = v[idx[x] * 3 + k] + 0.5 * dt * (a[idx[x] * 3 + k] + out[x * 3 + k]);
+    pn();
+    for (let x = 1; x < 3; x++) for (let k = 0; k < 3; k++) v[idx[x] * 3 + k] += dt * (a[idx[x] * 3 + k] + out[x * 3 + k]);
   }
 
   /** 1 ステップ進める（dt は負でもよい） */
@@ -258,8 +325,12 @@ export class NBody {
   }
 }
 
-/** 物理積分の 1 ステップの上限 [s]（0.05 日）。これでエネルギーの誤差はほぼ倍精度の限界 */
-export const PHYS_DT = 0.05 * DAY;
+/**
+ * 物理積分の 1 ステップの上限 [s]（0.025 日 = 36 分）。
+ * いちばん厳しいのは月（1 周 27.3 日）: 0.05 日では、打ち切りの誤差（刻みの 4 乗に比例）で、26 年に月が軌道の上で
+ * 約 13 km 遅れた。0.025 日なら 1 km 未満（測った数字は docs/implementation.md の「物理」）
+ */
+export const PHYS_DT = 0.025 * DAY;
 
 /**
  * 2 体問題の解（ケプラー運動）: 相対位置 r0 [m]・相対速度 v0 [m/s]・中心の GM から、dt 秒後（負なら前）の

@@ -1,11 +1,12 @@
 // 天文現象の探索（惑星直列・日食・月食）。THREE・DOM に依存しない。
 //
 // どれも、固定の日付の表を引くのではなく、N 体の状態を先へ（または過去へ）進めて、その場の幾何から判定する。
+// 日食・月食は、光が届くまでの時間のぶんを戻した位置で判定する（惑星直列は 0.2 日刻みなので入れていない）。
 // 探索はジェネレーターで書いてあり、少し進むたびに進み具合（0〜1）を yield する。呼ぶ側は、1 フレームに
 // 使える時間だけ next() を回せば、画面を止めずに探せる。最後に結果（見つからなければ null）を return する。
 // 探索は渡された系の複製の上で行い、元の系は変えない。
 
-import { DAY, YEAR, DEG } from './constants.js';
+import { DAY, YEAR, DEG, C_LIGHT } from './constants.js';
 import { BODIES, SUN, EARTH, MOON, PLANETS } from './bodies.js';
 import { earthMatrix, surfaceDirection } from './orientation.js';
 
@@ -98,9 +99,14 @@ const _obs = [0, 0, 0];
  */
 export function solarEclipseInfo(sys, lat, lon) {
   observerPosition(sys, lat, lon, _obs, _up);
-  const p = sys.p, m = MOON * 3;
-  const sx = p[0] - _obs[0], sy = p[1] - _obs[1], sz = p[2] - _obs[2];
-  const mx = p[m] - _obs[0], my = p[m + 1] - _obs[1], mz = p[m + 2] - _obs[2];
+  const p = sys.p, v = sys.v, m = MOON * 3;
+  let sx = p[0] - _obs[0], sy = p[1] - _obs[1], sz = p[2] - _obs[2];
+  let mx = p[m] - _obs[0], my = p[m + 1] - _obs[1], mz = p[m + 2] - _obs[2];
+  // 見えているのは、光が出た時の位置（太陽は 約 499 秒前、月は 約 1.3 秒前）。その間に動いたぶんを戻す。
+  // 月は、地球と一緒に 1.3 秒で 約 38 km 進む。入れないと、月が太陽に重なる時刻が 約 40 秒遅く出る
+  const ts = Math.hypot(sx, sy, sz) / C_LIGHT, tm = Math.hypot(mx, my, mz) / C_LIGHT;
+  sx -= v[0] * ts; sy -= v[1] * ts; sz -= v[2] * ts;
+  mx -= v[m] * tm; my -= v[m + 1] * tm; mz -= v[m + 2] * tm;
   const ds = Math.hypot(sx, sy, sz), dm = Math.hypot(mx, my, mz);
   const sep = angleBetween(sx, sy, sz, mx, my, mz);
   const rSun = Math.asin(Math.min(1, R_SUN / ds)), rMoon = Math.asin(Math.min(1, R_MOON / dm));
@@ -132,13 +138,15 @@ export function sunVisibleFraction(info) {
 /**
  * 次（dir=-1 なら前）の、観測地点から見える日食の最大食（離角が最小の瞬間）を探す。
  * 2 段階: 地心の離角が 1.8° 未満（月の視差 約 1° ＋ 視半径の和 約 0.53° ＋ 余裕。日食が起こりうる新月の近く）
- * の間だけ 2 分刻みで観測地点の食を調べ、それ以外は 2 時間刻みで飛ばす。
+ * の間だけ 2 分刻みで観測地点の食を調べ、それ以外は 1 時間刻みで飛ばす。
  * @returns {Generator<number, {t:number, kind:string, magnitude:number, sunAlt:number}|null>}
  */
 export function* searchSolarEclipse(sys0, lat, lon, { maxYears = 20, dir = 1 } = {}) {
   const sys = sys0.clone();
   const sc = 1 / Math.sqrt(Math.max(0.05, sys.gMul));   // 重力を強くすると月が速く回るので、刻みを縮める
-  const COARSE = dir * 7200 * sc, FINE = dir * 120 * sc;
+  // 粗い刻みは 1 時間（月の軌道の打ち切りの誤差は、刻みの 4 乗に比例する。2 時間だと、何十年も先まで探す間に、
+  // 月が数十 km 遅れた）
+  const COARSE = dir * 3600 * sc, FINE = dir * 120 * sc;
   const ZONE = 1.8 * DEG;
   const t0 = sys.t, span = maxYears * YEAR;
   const within = () => Math.abs(sys.t - t0) < span;
@@ -188,11 +196,16 @@ export function* searchSolarEclipse(sys0, lat, lon, { maxYears = 20, dir = 1 } =
  *   kind = 'total' | 'partial' | 'penumbral' | 'none'
  */
 export function lunarEclipseInfo(sys) {
-  const p = sys.p, e = EARTH * 3, m = MOON * 3;
-  let ux = p[e] - p[0], uy = p[e + 1] - p[1], uz = p[e + 2] - p[2];
+  const p = sys.p, v = sys.v, e = EARTH * 3, m = MOON * 3;
+  // いま月に届いている光は、約 1.3 秒前に地球の縁を通り、そのさらに 約 499 秒前に太陽を出た。影の軸は、
+  // その時の地球と太陽の位置で作る（地球は 1.3 秒で 約 38 km 進む。入れないと、最大の時刻が 約 40 秒遅く出る）
+  const te = Math.hypot(p[m] - p[e], p[m + 1] - p[e + 1], p[m + 2] - p[e + 2]) / C_LIGHT;
+  const ex = p[e] - v[e] * te, ey = p[e + 1] - v[e + 1] * te, ez = p[e + 2] - v[e + 2] * te;
+  const ts = te + Math.hypot(ex - p[0], ey - p[1], ez - p[2]) / C_LIGHT;
+  let ux = ex - (p[0] - v[0] * ts), uy = ey - (p[1] - v[1] * ts), uz = ez - (p[2] - v[2] * ts);
   const ds = Math.hypot(ux, uy, uz);
   ux /= ds; uy /= ds; uz /= ds;
-  const mx = p[m] - p[e], my = p[m + 1] - p[e + 1], mz = p[m + 2] - p[e + 2];
+  const mx = p[m] - ex, my = p[m + 1] - ey, mz = p[m + 2] - ez;
   const along = mx * ux + my * uy + mz * uz;
   const perp = Math.hypot(mx - along * ux, my - along * uy, mz - along * uz);
   // 地球の大気のぶん、影は幾何学的な値より 2% ほど大きい（慣例の補正）
@@ -215,7 +228,7 @@ export function lunarEclipseInfo(sys) {
 export function* searchLunarEclipse(sys0, { maxYears = 10, dir = 1 } = {}) {
   const sys = sys0.clone();
   const sc = 1 / Math.sqrt(Math.max(0.05, sys.gMul));
-  const COARSE = dir * 7200 * sc, FINE = dir * 120 * sc;
+  const COARSE = dir * 3600 * sc, FINE = dir * 120 * sc;
   const t0 = sys.t, span = maxYears * YEAR;
   const within = () => Math.abs(sys.t - t0) < span;
   // 満月の近く（月が影の軸から 2.5° 以内）だけ細かく刻む
