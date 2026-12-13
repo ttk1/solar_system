@@ -198,8 +198,10 @@ function updateCamera(realDt) {
     // 2 つの基準は、高度に応じて少しずつ混ぜる（nearWeight）。1 つの高度で切り替えると、そこを通る時に
     // カメラが機体のまわりを一気に回り込み、機体が進行方向の軸で回ったように見える
     const near = altitude < 3.0e6;
-    _q.setFromRotationMatrix(_m4.makeBasis(eastS, upS, _a.copy(northS).multiplyScalar(-1)));
-    _q.slerpQuaternions(_qId, _q, nearWeight(altitude));
+    // （slerpQuaternions は、受け手を先に 1 つ目の引数で上書きする。受け手と 2 つ目の引数を同じ入れ物にすると、
+    // いつも 1 つ目の向きになる: 以前はそうなっていて、地球の近くでもカメラの上が黄道の北のままで、絵が倒れていた）
+    _qNear.setFromRotationMatrix(_m4.makeBasis(eastS, upS, _a.copy(northS).multiplyScalar(-1)));
+    _q.slerpQuaternions(_qId, _qNear, nearWeight(altitude));
     if (jumped) frameQ.copy(_q); else frameQ.slerp(_q, Math.min(1, realDt * 0.8));
     // 形態に合った距離へ（ユーザーが自分で変えていない間だけ）
     const want = CHASE_DIST[phase.config] ?? 100;
@@ -285,7 +287,7 @@ function windowTilt() {
   const n = cockpit?.noseAxis;
   return n ? Math.acos(Math.max(-1, Math.min(1, -n.z))) : 0.84;
 }
-const _qId = new THREE.Quaternion();
+const _qId = new THREE.Quaternion(), _qNear = new THREE.Quaternion();
 /** 地球の近さ（1 = 近い、0 = 遠い）: 高度 3,000 km より下で 1、4 万 km より上で 0。間は、高度の対数でなめらかに移る */
 function nearWeight(alt) {
   return 1 - smoothstep(Math.log(3.0e6), Math.log(4.0e7), Math.log(Math.max(alt, 1)));
@@ -332,6 +334,9 @@ function update(realDt, time) {
   vehicle.group.visible = !inside && !overview;
   vehicle.group.quaternion.copy(attitude);
   placeDebris(inside, overview);
+  // 再突入の後: パラシュート・浮き袋・焼けた外装・海面（js/mission/models.js の setRecovery。姿勢を決めた後に呼ぶ）
+  const sp = mission.log.splash;
+  vehicle.setRecovery?.(sp ? { t, drogueT: sp.drogueT, mainT: sp.mainT, splashT: sp.t, altitude, up: upS, sunDir: sunDirS, horizon: sky.horizonColor, time } : null);
   if (cockpit) {
     cockpit.group.visible = inside;
     cockpit.group.quaternion.copy(baseQ);

@@ -31,6 +31,8 @@ const ESM_BOTTOM = 79.2;
 const ESM_TOP = 81.9;
 const CM_BASE = 83.1;             // クルーモジュールの底
 const CM_R = 2.51;                // クルーモジュールの底の半径（直径 5.02 m）
+const FBC_Y = 85.4;               // クルーモジュールの前方の覆い（forward bay cover）の継ぎ目の高さ（写真からの目測）
+const CM_WATERLINE = CM_BASE + 0.1;   // 着水して浮いた時の水面の高さ（写真 KED01-0300 では、円錐の下の縁が水面にある）
 const SRB_R = 1.855;              // SRB の半径（直径 3.71 m）
 const SRB_X = 6.35;               // SRB の軸の位置
 const FAIRING_R = 2.53;
@@ -103,8 +105,9 @@ function materials() {
     for (const v of [0.085, 0.165, 0.25, 0.41, 0.57, 0.73, 0.89]) ctx.fillRect(0, yOf(v) - 1.5, w, 3);
     ctx.fillStyle = '#1b1c1e';
     ctx.fillRect(0, yOf(0.915), w, 10);                    // 前部スカートの黒い帯
-    const cell = w / 16;                                   // 市松の目印（写真測量用）
-    for (const v0 of [0.47, 0.105]) for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) {
+    // 市松の目印（写真測量用）: ブースターの側面に縦に並ぶ（発射台の上の写真 KSC-01282026-Artemis II_Moon Shots-12）
+    const cell = w / 16;
+    for (const v0 of [0.105, 0.2, 0.33, 0.47, 0.6, 0.74]) for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) {
       if ((a + b) % 2 === 0) {
         ctx.fillRect(w * 0.25 + a * cell, yOf(v0) + b * cell, cell, cell);
         ctx.fillRect(w * 0.75 + a * cell, yOf(v0) + b * cell, cell, cell);
@@ -251,6 +254,98 @@ function materials() {
     }
   });
 
+  // 再突入の後のクルーモジュールの外装（回収の写真 KSC-20260411-KED01-0300・0232）: 銀色の反射テープが焼けて、
+  // 下の黒い耐熱タイルが出ている。タイルの目地の格子に、焼け残った銀色のまだらと、タイルのすき間の白い詰め物が点々と残る
+  const charred = canvasTexture(512, 512, (ctx, w, h) => {
+    const r = rng(131);
+    ctx.fillStyle = '#26221f'; ctx.fillRect(0, 0, w, h);
+    const tw = 64, th = 48;
+    for (let j = 0; j < h / th; j++) {
+      for (let i = 0; i < w / tw; i++) {
+        const l = 28 + r() * 22, warm = r() * 8;
+        ctx.fillStyle = `rgb(${l + warm | 0},${l + warm * 0.5 | 0},${l - 2 | 0})`;
+        ctx.fillRect(i * tw + 1, j * th + 1, tw - 2, th - 2);
+      }
+    }
+    // 焼け残った銀色のテープ（ちぎれた形のまだら）
+    for (let k = 0; k < 70; k++) {
+      const x = r() * w, y = r() * h, s = 6 + r() * 34, l = 150 + r() * 60;
+      ctx.fillStyle = `rgba(${l | 0},${l + 4 | 0},${l + 8 | 0},${(0.45 + r() * 0.45).toFixed(3)})`;
+      ctx.beginPath();
+      const n = 5 + (r() * 4 | 0);
+      for (let q = 0; q < n; q++) {
+        const a = q / n * Math.PI * 2, rr = s * (0.4 + r() * 0.6);
+        ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr * 0.6);
+      }
+      ctx.closePath(); ctx.fill();
+    }
+    mottle(ctx, w, h, r, 120, q => { const l = 10 + q() * 30; return [l + 6, l + 2, l]; }, 0.35, 10, 50);
+    // 目地（細い黒い線）と、白い詰め物の点
+    ctx.fillStyle = 'rgba(8,8,8,0.8)';
+    for (let x = 0; x <= w; x += tw) ctx.fillRect(x - 1, 0, 2, h);
+    for (let y = 0; y <= h; y += th) ctx.fillRect(0, y - 1, w, 2);
+    for (let k = 0; k < 260; k++) {
+      ctx.fillStyle = `rgba(225,222,214,${(0.5 + r() * 0.5).toFixed(3)})`;
+      const x = Math.round(r() * w / tw) * tw, y = r() * h;
+      if (r() < 0.5) ctx.fillRect(x - 2, y, 4, 3 + r() * 6); else ctx.fillRect(r() * w, Math.round(y / th) * th - 2, 3 + r() * 7, 4);
+    }
+  });
+
+  // 主パラシュート・減速用パラシュートの布（オレンジと白。回収の写真 KSC-20260410-PH-JMB01_0001）。
+  // 横（u）が周方向の布（ゴア）、縦（v）が下の縁（0）→ 頂部（1）。ゴアごとにオレンジと白が交互で、段（リング）によって
+  // 入れ替わる。段の間には細いすき間（リングセイルのスロット）、ところどころに青い小さな四角
+  const chute = canvasTexture(512, 256, (ctx, w, h) => {
+    const r = rng(137), gores = 32, rings = 9, gw = w / gores, rh = h / rings;
+    for (let j = 0; j < rings; j++) {
+      const flip = j === 2 || j === 5 || j === 7 ? 1 : 0;
+      for (let i = 0; i < gores; i++) {
+        const orange = (i + flip) % 2 === 0;
+        const l = r() * 10;
+        ctx.fillStyle = orange ? `rgb(${222 + l | 0},${84 + l | 0},${40 + l * 0.5 | 0})` : `rgb(${238 + l * 0.5 | 0},${236 + l * 0.5 | 0},${230 | 0})`;
+        ctx.fillRect(i * gw, h - (j + 1) * rh, gw, rh);
+      }
+    }
+    ctx.fillStyle = 'rgba(40,30,25,0.55)';
+    for (let j = 1; j < rings; j++) ctx.fillRect(0, h - j * rh - 1, w, 2);
+    ctx.fillStyle = 'rgba(120,110,100,0.35)';
+    for (let i = 0; i <= gores; i++) ctx.fillRect(i * gw - 0.5, 0, 1, h);
+    ctx.fillStyle = '#2f5aa8';
+    for (let i = 1; i < gores; i += 5) ctx.fillRect(i * gw + gw * 0.3, h - 3.4 * rh, gw * 0.4, rh * 0.35);
+  });
+
+  // 起こすための浮き袋（オレンジ色の球。写真 KSC-20260411-KED01-0300）: 縦の縫い目と、白いひもの網
+  const bag = canvasTexture(256, 128, (ctx, w, h) => {
+    const r = rng(139);
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#f04c22'); g.addColorStop(1, '#d43a18');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    mottle(ctx, w, h, r, 60, () => [150, 30, 10], 0.18, 6, 30);
+    ctx.fillStyle = 'rgba(120,25,8,0.6)';
+    for (let i = 0; i < 12; i++) ctx.fillRect(i * w / 12, 0, 1.5, h);
+    // 白いひも: 上半分に、ジグザグの網
+    ctx.strokeStyle = 'rgba(245,240,235,0.95)'; ctx.lineWidth = 2;
+    for (const y0 of [h * 0.2, h * 0.36]) {
+      ctx.beginPath();
+      for (let i = 0; i <= 12; i++) ctx.lineTo(i * w / 12, y0 + (i % 2 ? 9 : -9));
+      ctx.stroke();
+    }
+    ctx.beginPath(); for (let i = 0; i < 6; i++) { ctx.moveTo(i * w / 6 + 5, 0); ctx.lineTo(i * w / 6 + 5, h * 0.2 - 9); } ctx.stroke();
+  }, { repeat: false });
+  bag.wrapS = THREE.RepeatWrapping;
+
+  // ドッキングの目標（ISS の目標に似た形。黒い板に、白い輪と十字）
+  const target = canvasTexture(256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#e8e8e4'; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#0d0d0f'; ctx.beginPath(); ctx.arc(w / 2, h / 2, w * 0.47, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#f2f2ee'; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.arc(w / 2, h / 2, w * 0.36, 0, Math.PI * 2); ctx.stroke();
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(w / 2, h / 2, w * 0.18, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#f2f2ee';
+    ctx.fillRect(w / 2 - 3, h * 0.08, 6, h * 0.2); ctx.fillRect(w / 2 - 3, h * 0.72, 6, h * 0.2);
+    ctx.fillRect(w * 0.08, h / 2 - 3, w * 0.2, 6); ctx.fillRect(w * 0.72, h / 2 - 3, w * 0.2, 6);
+  }, { repeat: false });
+
   const std = o => new THREE.MeshStandardMaterial({ envMap: env, envMapIntensity: 0.3, ...o });
   _mats = {
     env,
@@ -286,6 +381,11 @@ function materials() {
     concrete: std({ map: concrete, roughness: 0.95, envMapIntensity: 0.05 }),
     towerSteel: std({ color: 0x8c9096, roughness: 0.7, metalness: 0.3, envMapIntensity: 0.25 }),
     deck: std({ map: white, color: 0x858a92, roughness: 0.85, envMapIntensity: 0.08 }),
+    charred: std({ map: charred, roughness: 0.62, metalness: 0.35, envMapIntensity: 0.7 }),
+    heatShieldBurnt: std({ color: 0x1e1a17, roughness: 0.95, envMapIntensity: 0.05 }),
+    chute: std({ map: chute, roughness: 0.85, envMapIntensity: 0.1, side: THREE.DoubleSide }),
+    bag: std({ map: bag, roughness: 0.45, envMapIntensity: 0.35 }),
+    target: std({ map: target, roughness: 0.6, envMapIntensity: 0.1 }),
   };
   return _mats;
 }
@@ -307,6 +407,19 @@ function makePart(name, pivot) {
   g.userData.rest = pivot.clone();
   g.userData.inner = inner;
   return g;
+}
+
+/**
+ * 回転体の面（円錐・円筒）の上に、面に沿わせて板を置く行列。a は周方向の角、y は高さ、r は y での半径、
+ * slope は dr/dy（円筒は 0）、d は面から外への浮かせ量。板のローカルの +Z が外向きの法線、+Y が面に沿って上
+ * （3 本の軸は右手系: t × u = n）
+ */
+function onSurface(a, y, r, slope, d = 0.01) {
+  const cn = 1 / Math.hypot(1, slope), sn = -slope * cn;
+  const n = new THREE.Vector3(Math.cos(a) * cn, sn, Math.sin(a) * cn);
+  const t = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
+  const u = new THREE.Vector3().crossVectors(n, t);
+  return new THREE.Matrix4().makeBasis(t, u, n).setPosition(Math.cos(a) * r + n.x * d, y + n.y * d, Math.sin(a) * r + n.z * d);
 }
 
 /** SRB 1 本ぶんの形状（軸は x = 0、機体の外側が +X）。左右で共有する */
@@ -428,6 +541,20 @@ function buildCore(M) {
   for (const y of [1.6, 40.2, 43.7, 50.5, 62.9, CORE_TOP]) flanges.add(new THREE.CylinderGeometry(CORE_R + 0.035, CORE_R + 0.035, 0.22, 64, 1, true), TRS(0, y, 0));
   for (const dx of [-0.5, 0.5]) flanges.add(new THREE.CylinderGeometry(0.06, 0.06, 55, 8), TRS(dx, 34, CORE_R + 0.1));
   inner.add(flanges.mesh(M.foamDark));
+  // LVSA（橙の円錐）の丸い開口のふた: 黒い円板に、金属の縁。同じ向きに上下 2 つ（発射台の上の写真
+  // KSC-01282026-Artemis II_Moon Shots-10。反対の側にもあるか、正確な位置と数は推定）
+  {
+    const slope = (ICPS_R + 0.02 - CORE_R) / (LVSA_TOP - CORE_TOP);
+    const ports = new Builder(), rims = new Builder();
+    for (const a of [Math.PI / 2, -Math.PI / 2]) {
+      for (const y of [67.8, 71.4]) {
+        const r = CORE_R + slope * (y - CORE_TOP);
+        ports.add(new THREE.CircleGeometry(0.44, 28), onSurface(a, y, r, slope, 0.02));
+        rims.add(new THREE.RingGeometry(0.43, 0.5, 28), onSurface(a, y, r, slope, 0.025));
+      }
+    }
+    inner.add(ports.mesh(M.carbon), rims.mesh(M.darkSteel));
+  }
   const plume = new Plume('rs25', exits);
   inner.add(plume.group);
   return { part, plume };
@@ -462,8 +589,51 @@ function buildIcps(M) {
     .add(revolve(domeProfile(ICPS_R - 0.02, LVSA_TOP, 1.3, -90, 0, 10), { smooth: true, tile: 4 }))
     .add(revolve(domeProfile(1.75, 69.0, 1.3, -90, 90, 20), { smooth: true, tile: 4 }));
   inner.add(tanks.mesh(M.tan));
-  // 宇宙船アダプターの内側
-  inner.add(new THREE.Mesh(revolve([[2.66, OSA_TOP], [FAIRING_R - 0.04, SA_TOP]], { flip: true }), M.black));
+  // Orion ステージアダプター（OSA）と宇宙船アダプターの内側の壁。Orion が離れた後、上からのぞくと見える
+  inner.add(new THREE.Mesh(revolve([[ICPS_R - 0.03, ICPS_TOP], [2.67, OSA_TOP], [FAIRING_R - 0.04, SA_TOP]], { flip: true, seg: 48 }), M.darkSteel));
+  // OSA の底の隔壁（diaphragm）: 炭素繊維の浅い皿で、アダプターの中を下の段から仕切る（NASA「Orion Stage Adapter」
+  // https://www.nasa.gov/reference/sls-space-launch-system-orion-stage-adapter 、写真 1301443 では黒っぽい皿形）。
+  // これで ICPS の上端が閉じる（ふたが無いと、機内からのぞいた時に、中の支柱やタンクが見えていた）。皿の深さは推定
+  const dish = [];
+  for (let i = 0; i <= 12; i++) { const r = (ICPS_R - 0.04) * (1 - i / 12); dish.push([r, ICPS_TOP + 0.05 - 0.45 * (1 - (r / (ICPS_R - 0.04)) ** 2)]); }
+  inner.add(new THREE.Mesh(revolve(dish, { smooth: true, seg: 48 }), M.carbon));
+  const DISH_Y = ICPS_TOP + 0.05 - 0.45;
+  // ドッキングの目標 2 つ（NASA「Key Test Drive of Orion…」: 「a two-foot auxiliary target mounted inside the top of the
+  // stage」と、側面のもう 1 つ。ISS の目標に似た形）。上の目標は隔壁の中央、側面の目標は液体水素タンクの +Z の面に置いた
+  // （どちらも、取り付けの位置と形の細部は推定。側面の向きは、そばでの操縦の経路（view.js の PROX_KEYS）の +Z に合わせた）
+  const tgt = new Builder(), post = new Builder();
+  tgt.add(new THREE.CircleGeometry(0.305, 32), TRS(0, DISH_Y + 0.03, 0, -Math.PI / 2, 0, 0));
+  tgt.add(new THREE.CircleGeometry(0.305, 32), onSurface(Math.PI / 2, 74.9, ICPS_R, 0, 0.06));
+  // 目標の中央に立つ棒と、その先の十字（距離と向きの目安）
+  post.add(new THREE.CylinderGeometry(0.02, 0.02, 0.3, 8), TRS(0, DISH_Y + 0.18, 0));
+  post.add(new THREE.BoxGeometry(0.2, 0.025, 0.025), TRS(0, DISH_Y + 0.33, 0));
+  post.add(new THREE.BoxGeometry(0.025, 0.025, 0.2), TRS(0, DISH_Y + 0.33, 0));
+  post.add(new THREE.CylinderGeometry(0.02, 0.02, 0.3, 8), TRS(0, 74.9, ICPS_R + 0.2, Math.PI / 2, 0, 0));
+  post.add(new THREE.BoxGeometry(0.2, 0.025, 0.025), TRS(0, 74.9, ICPS_R + 0.35));
+  post.add(new THREE.BoxGeometry(0.025, 0.2, 0.025), TRS(0, 74.9, ICPS_R + 0.35));
+  // 側面の目標の台（タンクの面から少し浮かせる）
+  post.add(new THREE.CylinderGeometry(0.33, 0.33, 0.05, 24), TRS(0, 74.9, ICPS_R + 0.03, Math.PI / 2, 0, 0));
+  // 超小型衛星（CubeSat）の放出器 4 つ: OSA の内側の壁に取り付ける（NASA の同じページ: アルテミス II は 4 機を OSA から放つ。
+  // 取り付けの位置・向き・大きさは推定）
+  const disp = new Builder();
+  for (let k = 0; k < 4; k++) {
+    const a = k * Math.PI / 2 + Math.PI / 4;
+    disp.add(new THREE.BoxGeometry(0.42, 0.38, 0.3), TRS(Math.cos(a) * 2.38, 77.25, Math.sin(a) * 2.38, 0, -a, 0));
+    disp.add(new THREE.BoxGeometry(0.5, 0.06, 0.38), TRS(Math.cos(a) * 2.42, 77.02, Math.sin(a) * 2.42, 0, -a, 0));
+  }
+  inner.add(disp.mesh(M.steel));
+  // 液体水素タンクの外の、縦の配線の覆いと、黒い市松の目印（写真 Moon Shots-10）
+  const marks = new Builder();
+  for (const [a, y] of [[0.3, 75.4], [Math.PI + 0.3, 75.4]]) {
+    marks.add(new THREE.PlaneGeometry(0.34, 0.34), onSurface(a, y, ICPS_R, 0, 0.008));
+    marks.add(new THREE.PlaneGeometry(0.34, 0.34), onSurface(a + 0.135, y - 0.34, ICPS_R, 0, 0.008));
+  }
+  inner.add(marks.mesh(M.black));
+  for (const a of [Math.PI / 2 + 0.55, -Math.PI / 2 + 0.55]) {
+    post.add(new THREE.CylinderGeometry(0.11, 0.11, 2.9, 12), TRS(Math.cos(a) * (ICPS_R + 0.1), 75.05, Math.sin(a) * (ICPS_R + 0.1)));
+    post.add(new THREE.SphereGeometry(0.11, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), TRS(Math.cos(a) * (ICPS_R + 0.1), 76.5, Math.sin(a) * (ICPS_R + 0.1)));
+  }
+  inner.add(tgt.mesh(M.target), post.mesh(M.white));
   // RL10 のノズル（炭素複合材の長い延長ノズル）
   // 奥（スロートの先の燃焼室）は閉じる（開いたままだと、後ろからのぞいた時に向こうが透ける）
   const nozzle = revolve([[1.07, 62.9], [1.02, 63.6], [0.86, 64.5], [0.6, 65.4], [0.34, 66.2], [0.22, 66.6], [0.12, 66.74], [0.18, 66.9], [0.18, 67.02], [0, 67.02]], { smooth: true, seg: 36 });
@@ -491,6 +661,11 @@ function buildFairing(M, k) {
   const part = makePart(`fairing${k}`, new THREE.Vector3(Math.cos(am) * FAIRING_R, 81, Math.sin(am) * FAIRING_R));
   const geo = revolve([[FAIRING_R, SA_TOP], [FAIRING_R, CM_BASE]], { arc: [a0, a1], seg: 20, tile: 4 });
   part.userData.inner.add(new THREE.Mesh(geo, M.whiteDouble));
+  // 黒い市松の目印（写真 Moon Shots-10。パネルごとに置いたのは推定）
+  const marks = new Builder();
+  marks.add(new THREE.PlaneGeometry(0.36, 0.36), onSurface(am - 0.07, 81.75, FAIRING_R, 0, 0.006));
+  marks.add(new THREE.PlaneGeometry(0.36, 0.36), onSurface(am + 0.072, 81.39, FAIRING_R, 0, 0.006));
+  part.userData.inner.add(marks.mesh(M.black));
   part.userData.angle = am;
   return part;
 }
@@ -498,24 +673,37 @@ function buildFairing(M, k) {
 function buildLas(M) {
   const part = makePart('las', new THREE.Vector3(0, 89, 0));
   const inner = part.userData.inner;
+  // 形（発射台の上の写真 KSC-01282026-Artemis II_Moon Shots-10・組立棟の写真 KSC-20260319-PH-FMX01_0067）:
+  // クルーモジュールを覆う丸いドーム → 細い円錐 → 細い塔。塔の途中に、緊急脱出モーターのノズル 4 つが外へ張り出し、
+  // その上の塔に姿勢制御モーターの丸い口が並ぶ。先端は尖ったノーズ。各部の高さは写真の比からの目測
+  const MANIFOLD = 92.85;
   const white = new Builder()
     .add(revolve([[FAIRING_R, CM_BASE], [FAIRING_R, 83.5]], { tile: 4 }))
-    .add(revolve(ogiveProfile(FAIRING_R, 83.5, 0.62, 90.2, 22), { smooth: true, tile: 4 }))
-    .add(revolve([[0.62, 90.2], [0.46, 90.9]], { tile: 2 }))
-    .add(revolve([[0.46, 90.9], [0.46, 96.3]], { tile: 2 }))
-    .add(revolve(ogiveProfile(0.46, 96.3, 0.02, HEIGHT, 10), { smooth: true, tile: 2 }));
-  inner.add(white.mesh(M.whiteDouble));
-  const grey = new Builder();
-  for (const y of [91.3, 93.9, 95.0, 96.3]) grey.add(new THREE.CylinderGeometry(0.5, 0.5, 0.18, 24, 1, true), TRS(0, y, 0));
-  // 緊急脱出モーターのノズル 4 つ（斜め下向き）
-  const jets = [];
+    .add(revolve(ogiveProfile(FAIRING_R, 83.5, 1.02, 87.3, 22), { smooth: true, tile: 4 }))
+    .add(revolve([[1.02, 87.3], [0.47, 90.6]], { tile: 2 }))
+    .add(revolve([[0.47, 90.6], [0.47, 92.5], [0.56, 92.65], [0.56, 93.05], [0.47, 93.2], [0.47, 96.4]], { tile: 2 }))
+    .add(revolve(ogiveProfile(0.47, 96.4, 0.02, HEIGHT, 10), { smooth: true, tile: 2 }));
+  // 緊急脱出モーターのノズル 4 つ: 外へ、やや下向きに張り出す。外は白、中は黒い（奥はふさぐ）
+  const jets = [], dark = new Builder();
+  const up = new THREE.Vector3(0, 1, 0);
   for (let k = 0; k < 4; k++) {
     const a = k / 4 * Math.PI * 2 + Math.PI / 4;
-    grey.add(new THREE.CylinderGeometry(0.1, 0.22, 0.6, 12, 1, true),
-      new THREE.Matrix4().compose(new THREE.Vector3(Math.cos(a) * 0.6, 93.5, Math.sin(a) * 0.6),
-        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -a, -0.45, 'YXZ')), new THREE.Vector3(1, 1, 1)));
-    jets.push(new THREE.Vector3(Math.cos(a) * 0.62, 94.9, Math.sin(a) * 0.62));
+    const d = new THREE.Vector3(Math.cos(a) * Math.cos(0.5), -Math.sin(0.5), Math.sin(a) * Math.cos(0.5));
+    const base = new THREE.Vector3(Math.cos(a) * 0.45, MANIFOLD + 0.05, Math.sin(a) * 0.45);
+    const q = new THREE.Quaternion().setFromUnitVectors(up, d);
+    const at = (s, len) => new THREE.Matrix4().compose(base.clone().addScaledVector(d, s + len / 2), q, new THREE.Vector3(1, 1, 1));
+    white.add(new THREE.CylinderGeometry(0.27, 0.19, 0.5, 20, 1, true), at(0, 0.5));
+    dark.add(new THREE.CylinderGeometry(0.25, 0.17, 0.48, 20, 1, true), at(0.01, 0.48));
+    dark.add(new THREE.CircleGeometry(0.18, 20), new THREE.Matrix4().compose(base.clone().addScaledVector(d, 0.06), q.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0))), new THREE.Vector3(1, 1, 1)));
+    jets.push(base.clone().addScaledVector(d, 0.5));
   }
+  // 姿勢制御モーターの口（塔の上部に 8 つ）
+  for (let k = 0; k < 8; k++) dark.add(new THREE.CircleGeometry(0.075, 16), onSurface(k / 8 * Math.PI * 2, 95.7, 0.47, 0, 0.004));
+  inner.add(white.mesh(M.whiteDouble), dark.mesh(M.black));
+  const grey = new Builder();
+  for (const y of [90.6, 92.5, 93.2, 96.4]) grey.add(new THREE.CylinderGeometry(0.485, 0.485, 0.1, 24, 1, true), TRS(0, y, 0));
+  // ドームの付け根の、黒い細い継ぎ目
+  grey.add(new THREE.CylinderGeometry(FAIRING_R + 0.008, FAIRING_R + 0.008, 0.05, 64, 1, true), TRS(0, 83.5, 0));
   inner.add(grey.mesh(M.darkSteel));
   // 投棄モーター（塔の上部から斜めに噴く。ここでは軸に沿って下向きに描く）
   const plume = new Plume('jettison', jets);
@@ -660,11 +848,19 @@ function buildCm(M) {
   const part = makePart('cm', new THREE.Vector3(0, 84.4, 0));
   const inner = part.userData.inner;
   const top = 85.75, rTop = 0.98;
+  // 外板は、頂部の前方の覆い（forward bay cover。パラシュートの区画のふた。再突入の後、パラシュートを開く前に外す）の
+  // 継ぎ目 FBC_Y で 2 つに分ける。覆いの側は、ドッキング機構ごと fbc の入れ物に入れて、外した後は消す
+  const rFbc = CM_R + (rTop - CM_R) * (FBC_Y - CM_BASE - 0.05) / (top - CM_BASE - 0.05);
+  const lowerShell = new THREE.Mesh(revolve([[CM_R, CM_BASE + 0.05], [rFbc, FBC_Y]], { tile: 1.3, seg: 64 }), M.tile);
+  inner.add(lowerShell);
+  const fbc = new THREE.Group();
+  inner.add(fbc);
   const shell = new Builder()
-    .add(revolve([[CM_R, CM_BASE + 0.05], [rTop, top]], { tile: 1.3, seg: 64 }))
+    .add(revolve([[rFbc, FBC_Y], [rTop, top]], { tile: 1.3, seg: 64 }))
     .add(revolve([[rTop, top], [0.8, 86.2]], { tile: 1.3, seg: 48 }))
     .add(revolve([[0.8, 86.2], [0.64, 86.3]], { tile: 1.3, seg: 48 }));
-  inner.add(shell.mesh(M.tile));
+  const fbcShell = shell.mesh(M.tile);
+  fbc.add(fbcShell);
   const dark = new Builder()
     .add(revolve([[0.64, 86.3], [0, 86.3]], { seg: 32 }))                          // ドッキング口のふた
     .add(new THREE.CylinderGeometry(0.5, 0.5, 0.12, 32, 1, false), TRS(0, 86.34, 0));
@@ -678,14 +874,15 @@ function buildCm(M) {
     const a = k / 12 * Math.PI * 2;
     dark.add(new THREE.BoxGeometry(0.06, 0.07, 0.1), TRS(Math.cos(a) * 0.72, 86.27, Math.sin(a) * 0.72, 0, -a, 0));
   }
-  inner.add(dark.mesh(M.darkSteel));
+  fbc.add(dark.mesh(M.darkSteel));
   // 耐熱シールド（底のゆるい球面）
   const hs = [];
   for (let i = 0; i <= 10; i++) { const t = i / 10 * Math.PI / 2; hs.push([(CM_R - 0.14) * Math.sin(t), CM_BASE - 0.14 - 0.42 * Math.cos(t)]); }
   const shield = new Builder()
     .add(revolve(hs, { smooth: true, seg: 64 }))
     .add(revolve([[CM_R - 0.14, CM_BASE - 0.14], [CM_R + 0.01, CM_BASE + 0.06]], { seg: 64 }));   // 肩の部分
-  inner.add(shield.mesh(M.heatShield));
+  const shieldMesh = shield.mesh(M.heatShield);
+  inner.add(shieldMesh);
 
   // 窓 4 枚（円錐の面に沿わせる）と、その枠
   const slope = (rTop - CM_R) / (top - CM_BASE - 0.05);                             // dr/dy
@@ -712,7 +909,7 @@ function buildCm(M) {
   // 側面のハッチ（塔の側）の枠と窓
   place(HATCH_A, 84.78, windowShape(0.22, 0.22, 0.22, 0.1), windowShape(1.0, 0.84, 0.95, 0.18));
   // 姿勢制御スラスター: 楕円の台に、噴射口が 2 つ並ぶ（飛行中の写真 art002e004357。周方向に長い楕円で、
-  // 中に銀の縁の丸い口が 2 つ）。下の縁の近くに 4 か所、上部に 4 か所（上部は口 1 つ）
+  // 中に銀の縁の丸い口が 2 つ）。下の縁の近くに 4 か所、上部に 4 か所（上部は口 1 つ。前方の覆いの継ぎ目のすぐ下）
   const ring = new Builder(), hole = new Builder();
   const pod = (a, y, nozzles) => {
     const r = CM_R + slope * (y - CM_BASE - 0.05);
@@ -731,10 +928,267 @@ function buildCm(M) {
   for (let k = 0; k < 4; k++) {
     const a = k * Math.PI / 2 + Math.PI / 4;
     pod(a, 83.55, 2);
-    pod(a + Math.PI / 4, 85.45, 1);
+    pod(a + Math.PI / 4, 85.25, 1);
   }
   inner.add(glass.mesh(M.glass), frame.mesh(M.darkSteel), ring.mesh(M.steel), hole.mesh(M.black));
-  return { part };
+
+  // ---- 前方の覆いを外した後に見える、パラシュートの区画（回収の写真 KSC-20260411-KED01-0300・0232）----
+  // 床の輪、中央のドッキング用のトンネル、パラシュートを打ち出す筒（減速用 2・引き出し用 3）、主パラシュートの取り付け金具。
+  // 筒の数はパラシュートの数から。並び・大きさ・傾きは写真からの目測と推定
+  const bay = new THREE.Group();
+  bay.visible = false;
+  inner.add(bay);
+  const BAY_FLOOR = FBC_Y - 0.12;
+  const bayDark = new Builder()
+    .add(revolve([[rFbc - 0.04, BAY_FLOOR], [0.62, BAY_FLOOR]], { seg: 48 }))                         // 床（上向き）
+    .add(revolve([[rFbc - 0.03, BAY_FLOOR], [rFbc - 0.01, FBC_Y]], { flip: true, seg: 64 }));        // 外板の内側の縁
+  const bayMetal = new Builder()
+    .add(revolve([[0.62, BAY_FLOOR], [0.62, 86.0]], { seg: 40 }))                                    // トンネル
+    .add(revolve([[0.62, 86.0], [0.5, 86.0]], { seg: 40 }))
+    .add(new THREE.TorusGeometry(0.58, 0.04, 8, 40), TRS(0, 86.02, 0, Math.PI / 2, 0, 0));
+  bayDark.add(revolve([[0.5, 85.96], [0, 85.96]], { seg: 32 }));                                     // ハッチ
+  for (let k = 0; k < 5; k++) {
+    const a = k / 5 * Math.PI * 2 + 0.3, big = k < 2;
+    const rr = big ? 0.17 : 0.12, len = big ? 0.6 : 0.45;
+    const c = new THREE.Vector3(Math.cos(a) * 0.92, BAY_FLOOR + len / 2 * Math.cos(0.3), Math.sin(a) * 0.92);
+    const m = TRS(c.x, c.y, c.z, 0, -a, -0.3);
+    bayMetal.add(new THREE.CylinderGeometry(rr, rr, len, 16, 1, true), m);
+    bayDark.add(new THREE.CircleGeometry(rr * 0.95, 16), m.clone().multiply(TRS(0, -len / 2 + 0.04, 0, -Math.PI / 2, 0, 0)));
+  }
+  for (let k = 0; k < 3; k++) {
+    const a = k / 3 * Math.PI * 2 + 1.0;
+    bayMetal.add(new THREE.BoxGeometry(0.22, 0.18, 0.3), TRS(Math.cos(a) * 0.78, BAY_FLOOR + 0.09, Math.sin(a) * 0.78, 0, -a, 0));
+  }
+  bay.add(bayDark.mesh(M.darkSteel), bayMetal.mesh(M.steel));
+
+  // ---- 起こすための浮き袋（Crew Module Uprighting System）5 つ ----
+  // 着水の後にふくらむ（NASA の画像 jsc2022e045692 の説明「CMUS is designed to inflate five bags after the Orion
+  // spacecraft and its crew splash down」）。回収の写真（KED01-0300）では、頂部のまわりに、オレンジ色の球が縁から
+  // はみ出して並ぶ。直径 約 1.5 m・置き場所は写真からの目測
+  const bags = new THREE.Group();
+  bags.visible = false;
+  inner.add(bags);
+  const bagGeo = new THREE.SphereGeometry(0.75, 28, 18);
+  const bagList = [];
+  for (let k = 0; k < 5; k++) {
+    const a = k / 5 * Math.PI * 2 + 0.95;
+    const b = new THREE.Mesh(bagGeo, M.bag);
+    b.position.set(Math.cos(a) * 1.18, FBC_Y + 0.5, Math.sin(a) * 1.18);
+    b.rotation.set(0, -a, 0);
+    b.castShadow = b.receiveShadow = true;
+    bags.add(b);
+    bagList.push(b);
+  }
+
+  let charredNow = null;
+  /**
+   * 再突入の後の姿。charred: 焼けた外装、fbc: 前方の覆いを外した、bags: 浮き袋のふくらみ（0〜1）
+   */
+  function setRecovery({ charred = false, fbcOff = false, bags: inflate = 0 } = {}) {
+    if (charred !== charredNow) {
+      charredNow = charred;
+      lowerShell.material = fbcShell.material = charred ? M.charred : M.tile;
+      shieldMesh.material = charred ? M.heatShieldBurnt : M.heatShield;
+    }
+    fbc.visible = !fbcOff;
+    bay.visible = fbcOff;
+    bags.visible = inflate > 0.001;
+    if (bags.visible) {
+      // ふくらむ間は、しぼんだ袋が縁から持ち上がって丸くなる
+      const s = 0.25 + 0.75 * inflate;
+      for (const b of bagList) b.scale.set(s, s * (0.6 + 0.32 * inflate), s);
+      bags.position.y = -0.4 * (1 - inflate);
+    }
+  }
+  return { part, setRecovery };
+}
+
+// ---------------------------------------------------------------------------
+// パラシュート（減速用 2・主 3）
+// ---------------------------------------------------------------------------
+// 主パラシュート: 直径 116 ft（35.4 m）、取り付け点から頂部まで 約 265 ft（80.8 m）。減速用: 直径 23 ft（7.0 m）。
+// 布はオレンジと白。主パラシュートは段階的に開く（全体の 3.5 % → 11 % → 全開）
+// （NASA「A Canopy of Confidence: Orion's Parachutes」 https://www.nasa.gov/missions/artemis/orion/a-canopy-of-confidence-orions-parachutes 、
+// 長さは NASA の Orion のパラシュートの資料（orion_parachutes.pdf）の「approximately 265 feet long from the crew module
+// attachment to the crown」）。ふくらんだ時の見かけの直径（元の直径の 約 0.7 倍）、3 つの開き方の角度、吊りひもが
+// 集まる点の高さ、減速用の長さは推定
+const MAIN = { D: 35.4, L: 80.8, tilt: 0.21, hub: 30 };
+const MAIN_OPEN = 15;      // 主パラシュートが段階を踏んで全開になるまで [s]（推定。js/mission/artemis2.js の MAIN_SPAN の説明に合わせた）
+const FBC_LEAD = 2;        // 前方の覆いを外してから減速用を開くまで [s]（推定）
+const BAG_DELAY = 20, BAG_TIME = 90;   // 着水から浮き袋がふくらみ始めるまで・ふくらみきるまで [s]（推定）
+const DROGUE = { D: 7.0, L: 34, tilt: 0.1, hub: 18 };
+function buildChutes(M) {
+  const group = new THREE.Group();
+  group.position.y = FBC_Y - 0.05;
+  const lineMat = new THREE.LineBasicMaterial({ color: 0xd9d4ca, transparent: true, opacity: 0.55 });
+  const make = (spec, angle) => {
+    const R = spec.D * 0.35, H = R * 0.85;
+    const root = new THREE.Group();
+    // 開く向き: 軸から tilt だけ外へ傾ける（右手系の回転だけを使う）
+    root.rotation.set(Math.sin(angle) * spec.tilt, 0, -Math.cos(angle) * spec.tilt);
+    const open = new THREE.Group();                       // 横に広げる/すぼめる（開きぐあい）
+    open.position.y = spec.L - H * 1.12;
+    root.add(open);
+    const canopy = new THREE.Mesh(revolve(domeProfile(R, 0, H, -14, 84, 16), { smooth: true, seg: 48, vMap: [-H * 0.25, H] }), M.chute);
+    open.add(canopy);
+    // 吊りひも: 下の縁から、集まる点（hub）まで。集まる点から取り付け点まで 1 本
+    const n = 24, pts = [];
+    const yEdge = H * Math.sin(-14 * Math.PI / 180), rEdge = R * Math.cos(14 * Math.PI / 180);
+    const hubLocal = spec.hub - open.position.y;
+    for (let k = 0; k < n; k++) {
+      const a = k / n * Math.PI * 2;
+      pts.push(Math.cos(a) * rEdge, yEdge, Math.sin(a) * rEdge, 0, hubLocal, 0);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    const lines = new THREE.LineSegments(g, lineMat);
+    lines.frustumCulled = false;
+    open.add(lines);
+    const rg = new THREE.BufferGeometry();
+    rg.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, spec.hub, 0], 3));
+    const riser = new THREE.LineSegments(rg, lineMat);
+    riser.frustumCulled = false;
+    root.add(riser);
+    group.add(root);
+    return { root, open };
+  };
+  const mains = [0, 1, 2].map(k => make(MAIN, k / 3 * Math.PI * 2 + 0.4));
+  const drogues = [0, 1].map(k => make(DROGUE, k * Math.PI + 0.4));
+  /** drogue: 減速用を出すか。main: 主パラシュートの開き（0 = 出さない、0〜1 = 開いていく途中、1 = 全開） */
+  function set(drogue, main) {
+    group.visible = drogue || main > 0;
+    for (const d of drogues) d.root.visible = drogue;
+    for (const m of mains) {
+      m.root.visible = main > 0;
+      // 開いた面積の割合（3.5 % → 11 % → 100 %）の平方根を、横の広がりにする
+      const area = main < 0.4 ? 0.035 : main < 0.8 ? 0.11 : 0.11 + 0.89 * Math.min(1, (main - 0.8) / 0.2);
+      const f = Math.sqrt(area);
+      m.open.scale.set(f, 1, f);
+    }
+  }
+  set(false, 0);
+  return { group, set };
+}
+
+// ---------------------------------------------------------------------------
+// 着水の海面
+// ---------------------------------------------------------------------------
+const SEA_VERT = /* glsl */`
+  ${LOGDEPTH_VERT_PARS}
+  varying vec3 vPos;
+  varying vec3 vView;
+  varying vec3 vAxX, vAxY, vAxZ;     // 海面の軸（東西・上・南北）を、視点の座標で
+  void main() {
+    vPos = position;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vView = -mv.xyz;
+    vAxX = normalMatrix * vec3(1.0, 0.0, 0.0);
+    vAxY = normalMatrix * vec3(0.0, 1.0, 0.0);
+    vAxZ = normalMatrix * vec3(0.0, 0.0, 1.0);
+    gl_Position = projectionMatrix * mv;
+    ${LOGDEPTH_VERT}
+  }
+`;
+// 波は、向きと長さの違う正弦波の重ね合わせ（深い水の分散 ω² = g k で進む）。法線だけを揺らし、面は平らのまま。
+// 色: 深い海の紺（回収の写真 KED01-0232・0300）＋ 空の映り込み（フレネル）＋ 太陽の照り返し。機体のまわりに白い泡
+const SEA_FRAG = /* glsl */`
+  ${LOGDEPTH_FRAG_PARS}
+  ${NOISE_GLSL}
+  uniform vec3 uHorizon, uSunDir;
+  uniform float uDaylight, uTime, uRadius, uFoamR;
+  varying vec3 vPos;
+  varying vec3 vView;
+  varying vec3 vAxX, vAxY, vAxZ;
+  void main() {
+    ${LOGDEPTH_FRAG}
+    vec2 p = vPos.xz;
+    float dist = length(p);
+    float far = length(vView);
+    float fine = 1.0 - smoothstep(300.0, 4000.0, far);
+    vec2 grad = vec2(0.0);
+    // 1 画素に入る海面の広さ [m]。それより短い波は描かない（遠くで細い縞のちらつき・模様になる）
+    float px = max(length(fwidth(p)), 1e-4);
+    // (向き, 波長 [m], 振幅 [m])
+    vec3 W[6];
+    W[0] = vec3(0.0, 1.0, 0.0); W[1] = vec3(0.8, 0.6, 0.0); W[2] = vec3(-0.5, 0.86, 0.0);
+    W[3] = vec3(0.3, -0.95, 0.0); W[4] = vec3(0.95, 0.3, 0.0); W[5] = vec3(-0.9, 0.4, 0.0);
+    float L[6]; L[0] = 38.0; L[1] = 21.0; L[2] = 13.0; L[3] = 7.5; L[4] = 4.1; L[5] = 2.3;
+    float A[6]; A[0] = 0.55; A[1] = 0.32; A[2] = 0.18; A[3] = 0.09; A[4] = 0.045; A[5] = 0.022;
+    for (int i = 0; i < 6; i++) {
+      float k = 6.2831853 / L[i];
+      float w = sqrt(9.81 * k);
+      vec2 d = normalize(W[i].xy);
+      float ph = k * dot(d, p) - w * uTime + float(i) * 1.7;
+      float fade = 1.0 - smoothstep(0.08, 0.35, px / L[i]);
+      grad += fade * A[i] * k * d * cos(ph);
+    }
+    // 細かいさざ波（ノイズ）
+    float e = 0.35;
+    float n0 = fbm(vec3(p * 0.6, uTime * 0.35));
+    float nx = fbm(vec3((p + vec2(e, 0.0)) * 0.6, uTime * 0.35));
+    float nz = fbm(vec3((p + vec2(0.0, e)) * 0.6, uTime * 0.35));
+    grad += (1.0 - smoothstep(0.05, 0.3, px)) * 0.07 * vec2(nx - n0, nz - n0) / e;
+    vec3 Nobj = normalize(vec3(-grad.x, 1.0, -grad.y));
+    vec3 N = normalize(Nobj.x * vAxX + Nobj.y * vAxY + Nobj.z * vAxZ);
+    vec3 V = normalize(vView);
+    vec3 Ls = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
+    float ndv = clamp(dot(N, V), 0.0, 1.0);
+    float fres = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);          // 底は 0〜1 に切ってある（負の数の累乗は NaN）
+    vec3 deep = vec3(0.004, 0.022, 0.060);
+    vec3 body = deep * (0.25 + 0.95 * max(dot(N, Ls), 0.0)) * uDaylight + deep * 0.05;
+    // 波の山の側の、光を通した青緑
+    body += vec3(0.0, 0.03, 0.04) * pow(clamp(1.0 - ndv, 0.0, 1.0), 2.0) * uDaylight * 0.5;
+    vec3 R = reflect(-V, N);
+    // 映り込む空: 地平線の近くは地平線の色、上へ向かうほど濃い青（反射の向きの高さで混ぜる）
+    float rUp = clamp(dot(R, normalize(vAxY)), 0.0, 1.0);
+    vec3 refl = mix(uHorizon, uHorizon * vec3(0.45, 0.6, 0.95) * 0.75, sqrt(rUp)) * (0.6 + 0.4 * uDaylight);
+    vec3 col = mix(body, refl * 0.8, fres * 0.7);
+    float rs = max(dot(R, Ls), 0.0);
+    col += vec3(1.0, 0.95, 0.85) * (pow(rs, 400.0) * 7.0 + pow(rs, 40.0) * 0.18) * uDaylight;
+    // 白い泡: 機体の縁のまわり（波に揺られてできる）と、まばらな白波
+    float foamN = fbm(vec3(p * 1.6, uTime * 0.5));
+    float ringF = exp(-max(dist - uFoamR, 0.0) / 0.9) * step(uFoamR - 0.3, dist);
+    float foam = clamp(ringF * smoothstep(0.35, 0.65, foamN) * 1.2, 0.0, 1.0);
+    foam += smoothstep(0.8, 0.86, fbm(vec3(p * 0.11, uTime * 0.04))) * smoothstep(0.55, 0.75, foamN) * 0.18 * fine;
+    col = mix(col, vec3(0.82, 0.86, 0.88) * (0.15 + 0.85 * uDaylight), clamp(foam, 0.0, 1.0));
+    // 遠くは地平線の色へ
+    col = mix(col, uHorizon, (1.0 - exp(-far / 26000.0)) * 0.95);
+    float edge = 1.0 - smoothstep(uRadius * 0.55, uRadius, dist);
+    gl_FragColor = vec4(col, edge);
+  }
+`;
+function buildSea() {
+  const radius = 60e3, radial = 96, rings = 44;
+  const pos = [], nor = [], idx = [];
+  for (let i = 0; i <= rings; i++) {
+    const d = i === 0 ? 0 : 1.5 + radius * Math.pow(i / rings, 3.4);
+    for (let j = 0; j <= radial; j++) {
+      const a = j / radial * Math.PI * 2;
+      pos.push(Math.cos(a) * d, 0, Math.sin(a) * d);
+      nor.push(0, 1, 0);
+    }
+  }
+  const w = radial + 1;
+  for (let i = 0; i < rings; i++) for (let j = 0; j < radial; j++) {
+    const a = i * w + j, b = a + 1, c = a + w, d = c + 1;
+    idx.push(a, b, c, b, d, c);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: SEA_VERT, fragmentShader: SEA_FRAG, transparent: true,
+    uniforms: {
+      uHorizon: { value: new THREE.Color(0.55, 0.68, 0.85) }, uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+      uDaylight: { value: 1 }, uTime: { value: 0 }, uRadius: { value: radius }, uFoamR: { value: CM_R + 0.05 },
+    },
+  });
+  const mesh = new THREE.Mesh(g, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -2;
+  mesh.visible = false;
+  return mesh;
 }
 
 // ---------------------------------------------------------------------------
@@ -801,6 +1255,11 @@ export function createLaunchVehicle() {
   group.traverse(o => {
     if (o.isMesh && o.material && o.material.isMeshStandardMaterial && !o.material.transparent) { o.castShadow = true; o.receiveShadow = true; }
   });
+  // パラシュートと海面（再突入の後だけ出す。setRecovery）。パラシュートは影を作る範囲（機体のまわり数 m）の外まで広がるので、
+  // 影を落とさない
+  const chutes = buildChutes(M);
+  const sea = buildSea();
+  group.add(chutes.group, sea);
 
   let config = 'stack';
   let deploy = 0;
@@ -885,6 +1344,59 @@ export function createLaunchVehicle() {
     light.intensity = 9000 * srbOn * (1 + 0.08 * Math.sin(time * 43)) + 500 * (attached('core') ? thrust.core : 0);
   }
 
+  // ---- 再突入の後: 前方の覆いの投棄・パラシュート・着水・浮き袋・海面 ----
+  const _qi = new THREE.Quaternion(), _upG = new THREE.Vector3(), _Y = new THREE.Vector3(0, 1, 0);
+  let recovering = false;
+  /**
+   * o: null（出さない）か {t, drogueT, mainT, splashT: 時刻 [s], altitude: 高度 [m], up: その場の上（近景のシーンの座標）,
+   *    sunDir: 太陽の向き（同じ座標）, horizon: 地平線の色, time: 揺らぎ用の時刻 [s]}。
+   * 機体の姿勢（group.quaternion）を決めた後に呼ぶ（海面を水平に置くため）
+   */
+  function setRecovery(o) {
+    if (!o || config !== 'cm') {
+      if (recovering) {
+        recovering = false;
+        cm.setRecovery();
+        chutes.set(false, 0);
+        sea.visible = false;
+        restore(cm.part);
+      }
+      return;
+    }
+    recovering = true;
+    const { t, drogueT, mainT, splashT } = o;
+    const after = x => Number.isFinite(x) && t >= x;
+    const splashed = after(splashT);
+    // 前方の覆いは、減速用パラシュートを開く直前に外す（外装が焼けた姿もここから。再突入の間の変化は別の作業）
+    const fbcOff = after(drogueT - FBC_LEAD);
+    const inflate = splashed ? Math.min(1, Math.max(0, (t - splashT - BAG_DELAY) / BAG_TIME)) : 0;
+    cm.setRecovery({ charred: fbcOff, fbcOff, bags: inflate * inflate * (3 - 2 * inflate) });
+    chutes.set(after(drogueT) && !after(mainT), after(mainT) && !splashed ? Math.min(1, (t - mainT) / MAIN_OPEN) : 0);
+    // 着水の後は、波に揺られる（上下と傾き。周期は、波長 40 m 前後の波の 5 秒ほどに合わせた目安）
+    restore(cm.part);
+    if (splashed) {
+      const tm = o.time ?? 0;
+      cm.part.position.y += 0.09 * Math.sin(1.25 * tm);
+      cm.part.rotation.set(0.035 * Math.sin(0.83 * tm + 0.4), 0, 0.03 * Math.sin(0.61 * tm + 1.3));
+    }
+    // 海面: その場の上に垂直な面を、クルーモジュールの喫水線から高度だけ下に置く
+    sea.visible = o.altitude < 20000 && !!o.up;
+    if (sea.visible) {
+      _qi.copy(group.quaternion).invert();
+      _upG.copy(o.up).applyQuaternion(_qi).normalize();
+      sea.quaternion.setFromUnitVectors(_Y, _upG);
+      sea.position.set(0, CM_WATERLINE, 0).addScaledVector(_upG, -Math.max(0, o.altitude));
+      const u = sea.material.uniforms;
+      if (o.horizon) u.uHorizon.value.copy(o.horizon);
+      if (o.sunDir) {
+        u.uSunDir.value.copy(o.sunDir).normalize();
+        const s = o.sunDir.dot(o.up);
+        u.uDaylight.value = Math.min(1, Math.max(0, (s + 0.08) / 0.28));
+      }
+      u.uTime.value = o.time ?? 0;
+    }
+  }
+
   setConfig('stack');
   esm.arrays.setDeploy(0);
   update(0, 0, 1);
@@ -902,6 +1414,7 @@ export function createLaunchVehicle() {
     resetEffects,
     /** 太陽電池パドルを長軸まわりに回す [rad]（0 でセルが機首の向き） */
     setArrayRoll: angle => esm.arrays.setRoll(angle),
+    setRecovery,
   };
 }
 
@@ -1151,8 +1664,14 @@ export function createLaunchSite() {
   for (const x of [-17, 17]) for (const z of [-28, -8, 14]) {
     deck.add(new THREE.CylinderGeometry(1.6, 1.9, DECK_BOTTOM - PAD_TOP, 12), TRS(x, (DECK_BOTTOM + PAD_TOP) / 2, z));
   }
-  // 後部のサービスマスト 2 本（コア段の根元に燃料をつなぐ）
-  for (const x of [-3.4, 3.4]) deck.add(new THREE.BoxGeometry(2.2, 9.5, 2.6), TRS(x, DECK_TOP + 4.75, -8.6));
+  // 後部のサービスマスト（TSMU）2 基: コア段の根元に液体酸素・液体水素の配管と電線をつなぐ、高さ 約 33 ft（10 m）の
+  // 箱形の覆い（NASA の移動式発射台のアンビリカルの資料。発射台の上の写真 Moon Shots-12 では、灰色の箱の上に斜めの屋根）。
+  // 幅・奥行き・屋根の形と、コア段へ伸びる腕の位置は推定
+  for (const x of [-3.0, 3.0]) {
+    deck.add(new THREE.BoxGeometry(3.4, 9.0, 3.4), TRS(x, DECK_TOP + 4.5, -9.3));
+    deck.add(new THREE.BoxGeometry(3.5, 0.5, 4.1), TRS(x, DECK_TOP + 9.45, -9.45, -0.38, 0, 0));
+    deck.add(new THREE.BoxGeometry(1.2, 1.5, 4.6), TRS(x, DECK_TOP + 6.2, -5.4));
+  }
   // 床のへりの手すり（細い帯）と、SRB を支える台 8 つ
   for (const [w, d, x, z] of [[41.4, 0.3, 0, -32.1], [41.4, 0.3, 0, 18.1], [0.3, 50.4, -20.6, -7], [0.3, 50.4, 20.6, -7]]) {
     deck.add(new THREE.BoxGeometry(w, 1.1, d), TRS(x, DECK_TOP + 0.55, z));
@@ -1225,11 +1744,14 @@ export function createLaunchSite() {
   arm(74.0, 12.6, 0.3);            // ICPS の配管
   arm(61.5, 11.3, 0.3);            // コア段の前部
   arm(46.0, 11.3, 0.3);            // インタータンク
-  // 避雷塔 3 本（細い鉄骨の塔＋白いマスト）
+  // 避雷塔 3 本: 高さ 約 600 ft（183 m）。鉄骨の塔の頂部の絶縁のマストから架線を張り、架線は「ほぼ斜めに地面へ」下りる
+  // （NASA「Lightning Towers Stand Tall at NASA Kennedy's Launch Pad 39B」
+  // https://www.nasa.gov/feature/lightning-towers-stand-tall-at-nasa-kennedy-s-launch-pad-39b ）。
+  // 塔とマストの高さの割り振り（152 m ＋ 30 m）、塔の位置、架線の本数と地面の留め具の位置は推定
   const LT = [[190, -120], [-190, -120], [0, 230]];
   const ltMasts = [];
   for (const [lx, lz] of LT) {
-    const lv = 12, lh = 12.5, base = PAD_TOP;
+    const lv = 12, lh = 152.4 / 12, base = GROUND;
     for (let i = 0; i < lv; i++) {
       const w0 = 7 - 5.6 * i / lv, w1 = 7 - 5.6 * (i + 1) / lv, y0 = base + i * lh, y1 = y0 + lh;
       const c0 = [[-w0, -w0], [w0, -w0], [w0, w0], [-w0, w0]], c1 = [[-w1, -w1], [w1, -w1], [w1, w1], [-w1, w1]];
@@ -1241,8 +1763,6 @@ export function createLaunchSite() {
       }
     }
     ltMasts.push([lx, base + lv * lh, lz]);
-    // 塔の足元の基礎（台の外なので、地面まで下ろす）
-    beam([lx, GROUND, lz], [lx, base, lz], 6);
   }
   const beamMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), M.towerSteel, beams.length);
   const up = new THREE.Vector3(0, 1, 0), mid = new THREE.Vector3(), dir = new THREE.Vector3(), mm = new THREE.Matrix4(), qq = new THREE.Quaternion();
@@ -1264,7 +1784,33 @@ export function createLaunchSite() {
   // 塔の中のエレベーターの筒
   floors.add(new THREE.BoxGeometry(3.2, levels * LH, 3.2), TRS(-2.2, T0 + levels * LH / 2, TZ - 2.2));
   structures.add(floors.mesh(M.deck));
-  for (const [x, y, z] of ltMasts) whites.add(new THREE.CylinderGeometry(0.35, 0.8, 30, 10), TRS(x, y + 15, z));
+  for (const [x, y, z] of ltMasts) whites.add(new THREE.CylinderGeometry(0.35, 0.8, 30.5, 10), TRS(x, y + 15.25, z));
+  // 架線: マストの頂部どうしを結ぶ 3 本（たるませる）と、各マストから外へ斜めに地面へ下りる 3 本ずつ。1 画素の線で描く
+  {
+    const pts = [];
+    const wire = (a, b, sag) => {
+      const n = 32;
+      for (let i = 0; i < n; i++) {
+        for (const s of [i / n, (i + 1) / n]) {
+          pts.push(a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s - 4 * sag * s * (1 - s), a[2] + (b[2] - a[2]) * s);
+        }
+      }
+    };
+    const tops = ltMasts.map(([x, y, z]) => [x, y + 30.5, z]);
+    for (let k = 0; k < 3; k++) wire(tops[k], tops[(k + 1) % 3], 9);
+    for (const t of tops) {
+      const out = Math.atan2(t[2], t[0]);
+      for (const da of [-0.55, 0, 0.55]) {
+        const d = 330;
+        wire(t, [t[0] + Math.cos(out + da) * d, GROUND, t[2] + Math.sin(out + da) * d], 6);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    const lines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x3a3d42, transparent: true, opacity: 0.75 }));
+    lines.frustumCulled = false;
+    structures.add(lines);
+  }
   // 給水塔（発射の時に水を流して音と熱を和らげる）
   const WX = 250, WZ = -210;                                         // 発射台の北東
   whites.add(new THREE.CylinderGeometry(11, 11, 12, 28), TRS(WX, PAD_TOP + 76, WZ));
