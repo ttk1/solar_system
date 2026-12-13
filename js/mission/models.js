@@ -450,7 +450,8 @@ function buildIcps(M) {
 }
 
 function buildFairing(M, k) {
-  const a0 = k * Math.PI * 2 / 3 + 0.03 + Math.PI / 6, a1 = (k + 1) * Math.PI * 2 / 3 - 0.03 + Math.PI / 6, am = (a0 + a1) / 2;
+  // パネル 3 枚は、すき間なく合わさる（継ぎ目の線だけが見える幅にする。広いと、向こうが透けて見える）
+  const a0 = k * Math.PI * 2 / 3 + 0.003 + Math.PI / 6, a1 = (k + 1) * Math.PI * 2 / 3 - 0.003 + Math.PI / 6, am = (a0 + a1) / 2;
   const part = makePart(`fairing${k}`, new THREE.Vector3(Math.cos(am) * FAIRING_R, 81, Math.sin(am) * FAIRING_R));
   const geo = revolve([[FAIRING_R, SA_TOP], [FAIRING_R, CM_BASE]], { arc: [a0, a1], seg: 20, tile: 4 });
   part.userData.inner.add(new THREE.Mesh(geo, M.whiteDouble));
@@ -658,14 +659,17 @@ function buildCm(M) {
     glass.add(new THREE.ShapeGeometry(shape, 6), at(0.022));
     frame.add(new THREE.ShapeGeometry(outer, 6), at(0.012));
   };
+  // 配置は機内（cockpit.js）と同じ: 窓 4 枚は乗員の頭の側に横に並び（前の 2 枚が ±15°、側面の 2 枚が ±52°）、
+  // 側面のハッチは乗員の右（窓の並びの中心から 97°）。ハッチが塔の側（−Z）を向くので、窓の中心はそこから 97° 回った向き
+  const HATCH_A = -Math.PI / 2, WIN_A = HATCH_A + 97 * Math.PI / 180;
   for (const da of [-0.26, 0.26]) {
-    place(Math.PI / 2 + da, 84.75, windowShape(0.5, 0.36, 0.4, 0.07), windowShape(0.62, 0.46, 0.5, 0.1));
+    place(WIN_A + da, 84.78, windowShape(0.5, 0.43, 0.48, 0.08), windowShape(0.64, 0.56, 0.62, 0.13));
   }
-  for (const da of [-0.82, 0.82]) {
-    place(Math.PI / 2 + da, 84.45, windowShape(0.36, 0.28, 0.32, 0.06), windowShape(0.46, 0.37, 0.41, 0.08));
+  for (const da of [-0.91, 0.91]) {
+    place(WIN_A + da, 84.78, windowShape(0.58, 0.49, 0.52, 0.09), windowShape(0.72, 0.62, 0.66, 0.14));
   }
   // 側面のハッチ（塔の側）の枠と窓
-  place(-Math.PI / 2, 84.4, windowShape(0.22, 0.22, 0.22, 0.1), windowShape(0.95, 0.8, 1.05, 0.2));
+  place(HATCH_A, 84.78, windowShape(0.22, 0.22, 0.22, 0.1), windowShape(1.0, 0.84, 0.95, 0.18));
   // 姿勢制御スラスターの噴射口（暗い丸）: 下の縁の近くに 2 つずつ 4 か所、上部に 4 か所
   const port = (a, y, size) => {
     const r = CM_R + slope * (y - CM_BASE - 0.05);

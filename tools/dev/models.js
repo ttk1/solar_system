@@ -2,7 +2,7 @@
 //   bash scripts/e2e.sh --page tools/dev/models.html --shot 'models-pad=?view=pad' --wait 2000
 // ほかのクエリ: t=秒（切り離しの演出をその秒数だけ進めてから止める）、play=1（止めずに動かす）、
 //               cam=x,y,z / target=x,y,z / fov=度（カメラの上書き）、sun=x,y,z（太陽の向き）、
-//               yaw=度 / pitch=度（機内で首を振る。yaw は左が正）、shadows=0（影を切る）
+//               yaw=度 / pitch=度（機内で首を振る。yaw は左が正）、vp=seat|window（機内の目の位置）、shadows=0（影を切る）
 import { Engine, THREE } from '../../js/render/engine.js';
 import { createLaunchVehicle, createLaunchSite, createCockpit, createLocalLighting } from '../../js/mission/models.js';
 
@@ -40,17 +40,27 @@ const VIEWS = {
   'orion-close': { sky: 0, config: 'orion', thrust: {}, pressure: 0, cam: [3.6, 84.2, 7.6], target: [0, 82.6, 0], fov: 45, shadow: [81.5, 12] },
   'orion-side': { sky: 0, config: 'orion', thrust: {}, pressure: 0, cam: [9, 80.5, 4], target: [0, 81.2, 0], fov: 40, shadow: [81.5, 12] },
   cm: { sky: 0, config: 'cm', thrust: {}, pressure: 0, cam: [4.4, 82.4, 6.6], target: [0, 84.4, 0], fov: 40, shadow: [84.5, 5] },
-  // 機内。yaw は左が正・pitch は上が正 [度]。sun は機内の座標（−Z が正面）での太陽の向き
-  cockpit: { cockpit: true, fov: 60, sun: [-0.35, 0.5, -0.8] },
-  'cockpit-left': { cockpit: true, fov: 60, yaw: 75, sun: [-0.8, 0.4, -0.45] },
-  'cockpit-right': { cockpit: true, fov: 60, yaw: -62, sun: [-0.35, 0.5, -0.8] },
-  'cockpit-up': { cockpit: true, fov: 60, pitch: 58, sun: [-0.35, 0.5, -0.8] },
-  'cockpit-down': { cockpit: true, fov: 60, pitch: -48, yaw: -18, sun: [-0.35, 0.5, -0.8] },
-  'cockpit-back': { cockpit: true, fov: 60, yaw: -100, pitch: -12, sun: [-0.35, 0.5, -0.8] },
-  'cockpit-panel': { cockpit: true, fov: 38, pitch: -37, yaw: -32, sun: [0.3, 0.2, 0.9] },
-  'cockpit-sun': { cockpit: true, fov: 60, yaw: -25, pitch: -8, sun: [-0.18, 0.62, -0.76] },
-  'cockpit-dark': { cockpit: true, fov: 60, sun: [0.2, -0.3, 0.9] },
-  'cockpit-covered': { cockpit: true, covered: true, fov: 60, sun: [-0.35, 0.5, -0.8] },
+  // 機内。yaw は左が正・pitch は上が正 [度]。sun は機内の座標（−Z が船長の前の窓の向き）での太陽の向き。
+  // vp は目の位置（'seat' = 船長席、'window' = 窓に顔を寄せた位置）。席から見ると、窓が正面（pitch 0）、
+  // 計器盤はその下（pitch −48° で真正面）、パイロットとハッチは右、足の側は下の奥
+  cockpit: { cockpit: true, fov: 62, sun: [-0.35, 0.5, -0.8] },
+  'cockpit-panel': { cockpit: true, fov: 62, pitch: -48, sun: [-0.35, 0.5, -0.8] },
+  'cockpit-du': { cockpit: true, fov: 30, pitch: -50, yaw: 3, sun: [0.3, 0.2, 0.9] },
+  'cockpit-wide': { cockpit: true, fov: 95, pitch: -26, sun: [-0.35, 0.5, -0.8] },
+  'cockpit-left': { cockpit: true, fov: 62, yaw: 70, pitch: -10, sun: [-0.8, 0.4, -0.45] },
+  'cockpit-right': { cockpit: true, fov: 62, yaw: -70, pitch: -15, sun: [-0.35, 0.5, -0.8] },
+  'cockpit-up': { cockpit: true, fov: 62, pitch: 55, sun: [-0.35, 0.5, -0.8] },
+  'cockpit-down': { cockpit: true, fov: 80, pitch: -62, yaw: -20, sun: [-0.35, 0.5, -0.8] },
+  'cockpit-back': { cockpit: true, fov: 80, yaw: -108, pitch: -55, sun: [-0.35, 0.5, -0.8] },
+  'cockpit-sun': { cockpit: true, fov: 62, pitch: -20, yaw: -25, sun: [-0.12, 0.3, -0.95] },
+  'cockpit-dark': { cockpit: true, fov: 62, pitch: -20, sun: [0.2, -0.3, 0.9] },
+  'cockpit-covered': { cockpit: true, covered: true, fov: 62, pitch: -30, sun: [-0.35, 0.5, -0.8] },
+  'cockpit-window': { cockpit: true, vp: 'window', fov: 62, sun: [-0.35, 0.5, -0.8] },
+  // 機内を、席以外の場所から見る（配置の確認用）。cabinCam・cabinTarget は機体の座標（+Y が頂部、−Z が頭の側、+X が乗員の左）
+  'cockpit-hatch': { cockpit: true, fov: 85, cabinCam: [-1.05, 1.5, 0.15], cabinTarget: [0.3, 0.95, -0.35], sun: [-0.35, 0.5, -0.8] },
+  'cockpit-feet': { cockpit: true, fov: 85, cabinCam: [0, 1.5, 0.95], cabinTarget: [0, 1.15, -1.0], sun: [-0.35, 0.5, -0.8] },
+  'cockpit-side': { cockpit: true, fov: 85, cabinCam: [-1.2, 0.85, 0.25], cabinTarget: [0.1, 1.25, -0.9], sun: [-0.35, 0.5, -0.8] },
+  'cockpit-under': { cockpit: true, fov: 85, cabinCam: [-0.9, 0.8, -0.2], cabinTarget: [0.1, 1.55, -0.85], sun: [0.3, 0.2, 0.9] },
 };
 const view = VIEWS[qp.get('view')] ?? VIEWS.pad;
 
@@ -105,10 +115,11 @@ const pressure = view.pressure ?? (view.site ? 1 : 0);
 if (view.cockpit) {
   cockpit = createCockpit();
   cockpit.setCovered(!!view.covered);
-  cockpit.setTelemetry({
-    met: 6 * 86400 + 1500, phase: '月フライバイ', altitude: 4.06e8, speed: 1182, accelG: 0.0,
-    earthDistance: 4.131e8, moonDistance: 8.3e6, pitch: 0.2, roll: -0.12, thrust: 0,
-  });
+  cockpit.setViewpoint(qp.get('vp') ?? view.vp ?? 'seat');
+  cockpit.setTelemetry(view.covered
+    ? { met: 95, phase: '上昇', phaseId: 'ascent', altitude: 2.9e4, speed: 1150, accelG: 2.1, earthDistance: 6.4e6, moonDistance: 3.9e8, pitch: 0.9, roll: 0.02, yaw: 0, thrust: 1 }
+    : { met: 5 * 86400 + 1500, phase: '月フライバイ', phaseId: 'flyby', altitude: 4.06e8, speed: 1182, accelG: 0.0,
+      earthDistance: 4.131e8, moonDistance: 8.3e6, pitch: 0.2, roll: -0.12, yaw: 0.05, thrust: 0 });
   localScene.add(cockpit.group);
 } else {
   vehicle = createLaunchVehicle();
@@ -149,6 +160,14 @@ helper.lookAt(...target);
 if (view.cockpit) {
   const yaw = Number(qp.get('yaw') ?? view.yaw ?? 0) * Math.PI / 180, pitch = Number(qp.get('pitch') ?? view.pitch ?? 0) * Math.PI / 180;
   helper.quaternion.setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
+  if (view.cabinCam) {
+    // 機体の座標 → 機内の group の座標（group の最初の子が、機体の座標の入れ物）
+    const cabin = cockpit.group.children[0];
+    const toGroup = a => new THREE.Vector3(...a).applyQuaternion(cabin.quaternion).add(cabin.position);
+    helper.position.copy(toGroup(view.cabinCam));
+    helper.up.copy(cockpit.noseAxis);
+    helper.lookAt(toGroup(view.cabinTarget));
+  }
 }
 camera.position.set(0, 0, 0);
 camera.quaternion.copy(helper.quaternion);

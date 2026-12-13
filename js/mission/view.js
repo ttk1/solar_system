@@ -51,8 +51,10 @@ let telemetryTimer = 0;
 
 // カメラの操作量
 const chase = { az: 0.6, el: 0.12, dist: 300, userDist: false };
-const HEAD_FOV = 62;
-const head = { yaw: 0, pitch: 0, fov: HEAD_FOV };
+// 機内の視線の既定: 少し下を向いた広めの画角（上半分に窓、下に計器盤が入る。席からの見え方に近い）。
+// 窓の正面（pitch = 0）は窓の中心で、計器盤は その下 約 48° にある（js/mission/cockpit.js の配置）
+const HEAD_FOV = 78, HEAD_PITCH = -0.3;
+const head = { yaw: 0, pitch: HEAD_PITCH, fov: HEAD_FOV };
 const frameQ = new THREE.Quaternion();         // 外からのカメラの基準の向き（地球の近くは局所水平、遠くは黄道の系）
 const baseQ = new THREE.Quaternion();          // 機内の基準の向き（窓の正面）
 
@@ -238,7 +240,9 @@ function update(realDt, time) {
     cockpit.group.visible = inside;
     cockpit.group.quaternion.copy(baseQ);
     cockpit.setCovered(t < EVENTS.lasJettison);
-    cockpit.update?.(playing ? realDt : 0, time);
+    // 望遠にした時は、目を窓のそばへ寄せる（席からのままだと、窓枠が視野を切る）
+    cockpit.setViewpoint?.(head.fov < 35 ? 'window' : 'seat');
+    cockpit.update?.(realDt, time);          // 表示装置の描き直しは、一時停止中も続ける（止めると、値が入らないまま残る）
   }
   // 太陽電池パドルを太陽へ向ける（機首と太陽のなす角だけ回す）
   vehicle.setArrayRoll?.(Math.acos(Math.max(-1, Math.min(1, noseS.dot(sunDirS)))));
@@ -472,14 +476,14 @@ function setCam(name) {
     S.focus = null;
     app.hooks.onFocus();
     chase.userDist = false;
-    head.yaw = head.pitch = 0;
+    head.yaw = 0; head.pitch = HEAD_PITCH;
     prevT = NaN;       // 姿勢と基準の向きを、すぐ合わせる
   }
 }
 function setLook(name) {
   look = name;
   for (const b of $('missionLook').querySelectorAll('button')) b.classList.toggle('active', b.dataset.look === name);
-  head.yaw = head.pitch = 0;
+  head.yaw = 0; head.pitch = HEAD_PITCH;
 }
 
 // 出来事ごとの、移る先（その何秒前へ）・速さ・視点
@@ -491,9 +495,9 @@ const STEP = {
   icpsSep: { lead: 15, speed: SPEED_REAL, cam: 'chase', az: 0.8, el: 0.3 },
   tli: { lead: 20, speed: speedOf(10), cam: 'chase', az: 2.6, el: 0.2 },
   // 地球の入り・出: 地球の円盤（月の近くからは直径 約 2°）が月の縁を横切るのに 4 分ほどかかる。望遠で見る
-  earthset: { lead: 330, speed: speedOf(20), cam: 'pilot', look: 'earth', fov: 16 },
+  earthset: { lead: 330, speed: speedOf(20), cam: 'pilot', look: 'earth', fov: 16, pitch: 0 },
   flyby: { lead: 2400, speed: speedOf(60), cam: 'pilot', look: 'moon' },
-  earthrise: { lead: 50, speed: speedOf(20), cam: 'pilot', look: 'earth', fov: 16 },
+  earthrise: { lead: 50, speed: speedOf(20), cam: 'pilot', look: 'earth', fov: 16, pitch: 0 },
   entry: { lead: 90, speed: speedOf(4), cam: 'chase', az: 0.5, el: 0.2 },
   splash: { lead: 150, speed: speedOf(4), cam: 'chase', az: 0.6, el: 0.15 },
 };
@@ -507,6 +511,7 @@ function goEvent(id) {
   setCam(st.cam);
   setLook(st.look ?? 'auto');
   head.fov = st.fov ?? HEAD_FOV;
+  head.pitch = st.pitch ?? HEAD_PITCH;
   prevT = NaN;
 }
 

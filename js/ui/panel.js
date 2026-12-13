@@ -588,7 +588,7 @@ export function initPanel() {
   let hintShown = null;
   const updateHint = () => {
     const text = coarse ? '' : S.surface ? 'ドラッグで見回す ・ ホイールで望遠 ・ Esc で宇宙へ戻る'
-      : S.mission ? 'ドラッグで視点を回す ・ ホイールで寄る・引く ・ Esc で終える'
+      : S.mission ? 'ドラッグで見回す ・ Esc で終える'
         : '天体をクリックで注目 ・ ? で操作の一覧';
     if (text !== hintShown) { hintShown = text; $('hint').textContent = text; }
   };

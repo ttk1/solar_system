@@ -676,11 +676,12 @@ let frames = 0;
 
 // 絵の中心を、パネルやカードに隠れていない領域の中央へずらす（左にパネルがあると、注目した天体が
 // 画面の中央ではなく、空いている所の中央に来る）。投影をずらすだけなので、ラベルもつつく判定もそのまま合う
-let viewShift = 0, viewShiftTarget = 0, viewShiftW = 0, viewShiftH = 0;
+// 縦も同じ: 下の再生バーのぶん、中心を少し上へ寄せる
+let viewShift = 0, viewShiftTarget = 0, viewShiftY = 0, viewShiftYTarget = 0, viewShiftW = 0, viewShiftH = 0;
 function updateViewShift() {
   const w = engine.width, h = engine.height;
   if (frames % 15 === 0) {
-    let left = 0, right = 0;
+    let left = 0, right = 0, bottom = 0;
     if (w >= 900) {
       const p = $('panel').getBoundingClientRect();
       if (p.width > 0 && p.height > 200) left = p.right;
@@ -688,14 +689,20 @@ function updateViewShift() {
         const r = $(id).getBoundingClientRect();
         if (r.width > 0) right = Math.max(right, w - r.left);
       }
+      for (const id of ['transport', 'galaxyBar']) {
+        const r = $(id).getBoundingClientRect();
+        if (r.height > 0) bottom = Math.max(bottom, h - r.top);
+      }
     }
     viewShiftTarget = (left - right) / 2;
+    viewShiftYTarget = bottom / 2;
   }
-  const d = viewShiftTarget - viewShift;
-  if (Math.abs(d) < 0.5 && w === viewShiftW && h === viewShiftH) return;
+  const d = viewShiftTarget - viewShift, dy = viewShiftYTarget - viewShiftY;
+  if (Math.abs(d) < 0.5 && Math.abs(dy) < 0.5 && w === viewShiftW && h === viewShiftH) return;
   viewShift = Math.abs(d) < 0.5 ? viewShiftTarget : viewShift + d * 0.14;
+  viewShiftY = Math.abs(dy) < 0.5 ? viewShiftYTarget : viewShiftY + dy * 0.14;
   viewShiftW = w; viewShiftH = h;
-  for (const cam of [camera, engine.localCamera]) cam.setViewOffset(w, h, -viewShift, 0, w, h);
+  for (const cam of [camera, engine.localCamera]) cam.setViewOffset(w, h, -viewShift, viewShiftY, w, h);
 }
 
 function frame(now) {
@@ -708,7 +715,7 @@ function frame(now) {
 
   // 銀河スケールの表示の間は、太陽系の時間・カメラ・ラベルを止めて、その表示だけを描く
   if (S.galaxy) {
-    S.galaxy.camera.setViewOffset(engine.width, engine.height, -viewShift, 0, engine.width, engine.height);
+    S.galaxy.camera.setViewOffset(engine.width, engine.height, -viewShift, viewShiftY, engine.width, engine.height);
     S.galaxy.update(realDt);
     engine.render();
     for (const f of tickers) f(realDt, time);
