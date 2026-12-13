@@ -285,7 +285,8 @@ function buildShareUrl() {
     qp.set('surface', '1');
     qp.set('yaw', (S.yaw / DEG).toFixed(1)); qp.set('pitch', (S.pitch / DEG).toFixed(1)); qp.set('fov', S.fov.toFixed(1));
   } else if (S.mission?.share) {
-    // ISS の表示: 視点を載せる（読むのは js/mission/issView.js）。秒まで載せる（1 分で 460 km 進む）
+    // ミッション・ISS の表示: 視点を載せる（読むのは js/mission/view.js・issView.js）。日時は秒まで載せる
+    // （ISS は 1 分で 460 km 進む。打ち上げは、数秒で場面が変わる）
     qp.set('t', new Date(simToUnixMs(sys.t)).toISOString().slice(0, 19) + 'Z');
     qp.delete('real');
     S.mission.share(qp);
@@ -335,8 +336,9 @@ function applyUrl() {
   if (fov != null) S.fov = Math.max(1.5, Math.min(110, fov));
 
   return () => {
-    // ISS の表示から始めるリンク（iss=1）は、js/mission/issView.js が日時も視点も合わせる
-    if (qp.get('iss') === '1') return;
+    // ISS の表示から始めるリンク（iss=1）と、ミッションの共有リンク（mission=at）は、それぞれの表示の側
+    // （js/mission/issView.js・view.js）が、日時も視点も合わせる
+    if (qp.get('iss') === '1' || qp.get('mission') === 'at') return;
     const after = () => {
       if (qp.get('surface') === '1') {
         app.setSurface(true);

@@ -11,7 +11,7 @@ import { buildMission, phaseAt, missionEvents, padState, R_EARTH, T0, EVENTS, PA
 import { THREE } from '../render/engine.js';
 import { vecToScene, M2U, U2M } from '../render/coords.js';
 import { EARTH, MOON, SUN, BODIES } from '../sim/bodies.js';
-import { YEAR } from '../sim/constants.js';
+import { YEAR, unixMsToSim } from '../sim/constants.js';
 import { earthMatrix, earthPole, localFrame } from '../sim/orientation.js';
 import { $, toast, fmtDist } from '../ui/dom.js';
 import { selectTab, collapseIfNarrow } from '../ui/panel.js';
@@ -656,11 +656,24 @@ function activate(eventId) {
   if (urlOpts) {
     const o = urlOpts;
     urlOpts = null;
+    // 共有リンク（mission=at）: 日時を、ミッションの期間の中へ切ってから移る
+    if (o.at != null) { app.jumpTo(Math.max(mission.tStart, Math.min(mission.tEnd, o.at)), { instant: true }); prevT = NaN; }
     if (o.dt) { app.jumpTo(sys.t + o.dt, { instant: true }); prevT = NaN; }
-    // URL の値は、決まった候補の時だけ使う
+    if (o.speed != null) app.setSpeedLog(o.speed);
+    // URL の値は、決まった候補・範囲の中の数の時だけ使う
     if (['chase', 'pilot', 'orbit'].includes(o.cam)) setCam(o.cam);
     if (['auto', 'forward', 'earth', 'moon'].includes(o.look)) setLook(o.look);
     if (o.lamp === '0' || o.lamp === '1') setLamp(o.lamp === '1');
+    if (cam === 'chase') {
+      if (o.az != null) chase.az = o.az;
+      if (o.el != null) chase.el = Math.max(-1.45, Math.min(1.45, o.el));
+      if (o.zoom != null) { chase.dist = Math.max(6, Math.min(2e7, o.zoom)); chase.userDist = true; }
+    } else if (cam === 'pilot') {
+      if (o.az != null) head.yaw = Math.max(-1.9, Math.min(1.9, o.az));
+      if (o.el != null) head.pitch = Math.max(-1.1, Math.min(1.1, o.el));
+      if (o.zoom != null) head.fov = Math.max(10, Math.min(95, o.zoom));
+      if (o.eye === 'window') eye = 'window';
+    }
     if (o.pause) app.setRunning(false);
   }
 }
@@ -761,6 +774,22 @@ const view = {
     return cam === 'chase' ? { theta: chase.az, phi: Math.PI / 2 - chase.el, el: chase.el }
       : { theta: head.yaw, phi: Math.PI / 2 + head.pitch, el: head.pitch };
   },
+  /**
+   * 共有リンクに、ミッションの表示と視点を載せる（js/ui/panel.js が呼ぶ。日時は panel の側が t に入れる。
+   * 読むのは下の initMission）。開いた側は、軌道を計算し直してから、その日時・その視点で止めて開く
+   */
+  share(qp) {
+    qp.set('mission', 'at');
+    qp.set('mcam', cam);
+    if (cam === 'chase') {
+      qp.set('maz', chase.az.toFixed(2)); qp.set('mel', chase.el.toFixed(2)); qp.set('mzoom', chase.dist.toFixed(0));
+    } else if (cam === 'pilot') {
+      if (look !== 'auto') qp.set('mlook', look);
+      qp.set('maz', head.yaw.toFixed(2)); qp.set('mel', head.pitch.toFixed(2)); qp.set('mzoom', head.fov.toFixed(0));
+      if (!cabinLamp) qp.set('mlamp', '0');
+      if (eye === 'window') qp.set('meye', 'window');
+    }
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -831,10 +860,22 @@ export function initMission() {
   setCam('chase');
   // 確認用: URL に mission=出来事の名前 があれば、その場面から始める。
   // mdt=秒（その場面の始まりからさらに進める）、mcam=視点、mlook=窓の向き、mpause=1（止める）も指定できる
+  // 共有リンク: mission=at と t=日時 で、その日時のミッションを、止めた状態で開く（play=1 なら進める）。
+  // maz・mel・mzoom=視点の向きと寄り（外から: 距離 m、機内: 画角°）、meye=window（窓のそばから）、speed=速さ
   const qp = new URLSearchParams(location.search);
   const m = qp.get('mission');
   if (m) {
+    const num = k => { const v = parseFloat(qp.get(k)); return qp.has(k) && Number.isFinite(v) ? v : null; };
     urlOpts = { dt: parseFloat(qp.get('mdt')) || 0, cam: qp.get('mcam'), look: qp.get('mlook'), pause: qp.get('mpause') === '1', lamp: qp.get('mlamp') };
+    if (m === 'at') {
+      const tMs = Date.parse(qp.get('t') ?? '');
+      const sp = num('speed');
+      Object.assign(urlOpts, {
+        dt: 0, at: Number.isFinite(tMs) ? unixMsToSim(tMs) : null, pause: qp.get('play') !== '1',
+        az: num('maz'), el: num('mel'), zoom: num('mzoom'), eye: qp.get('meye'),
+        speed: sp != null ? Math.max(-7.5, Math.min(2, sp)) : null,
+      });
+    }
     start(STEP[m] ? m : 'launch');
   }
   return { start, close, setCam, setLook, get mission() { return mission; }, get active() { return active; } };
