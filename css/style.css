@@ -62,6 +62,8 @@ button:focus:not(:focus-visible) { outline: none; }
 .btn.primary { width: 100%; background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .btn.primary:hover:not(:disabled) { background: #ecc281; }
 .btn.primary:active:not(:disabled) { background: #d5a559; }
+.btn.full { display: block; width: 100%; margin-top: 4px; }
+#issSkyNote { margin-top: 6px; }
 
 .icon-btn, .round-btn {
   display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;

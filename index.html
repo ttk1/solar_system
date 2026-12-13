@@ -124,6 +124,9 @@
       <section id="secSurface" class="tab-panel hidden" role="tabpanel" aria-labelledby="tabBtnSurface">
         <label class="tgl" title="地球の地表から空を見上げる（G）"><span>地表から見る</span><input type="checkbox" id="optSurface"><i></i></label>
         <label class="tgl" title="切ると、空の色を描かず、昼でも星が見える（A）"><span>大気（青空・薄明）</span><input type="checkbox" id="optSky"><i></i></label>
+        <label class="tgl" title="国際宇宙ステーションを、空を動く光の点として出す（日が当たっていて、空が暗い時だけ見える）"><span>ISS</span><input type="checkbox" id="optIssSky"><i></i></label>
+        <button id="issSkyNext" class="btn full" title="この観測地点から見える、次の ISS の通過（高さ 10° 以上、14 日先まで）へ">次に ISS が見える時</button>
+        <div id="issSkyNote" class="caption hidden"></div>
         <label class="field">観測地点
           <select id="obsCity"></select></label>
         <label class="field">緯度 <output id="obsLatVal"></output>

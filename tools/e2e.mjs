@@ -59,7 +59,9 @@ const SCENES = [
     before: () => window.__app.app.descendToSurface(0.6),
     check: s => (!s.surface && s.approach && Math.abs(s.approach.z - 0.6) < 0.01 && s.approach.height > 1500 && s.approach.height < 4000
       ? null : `地表 ${s.surface}・降下帯 ${JSON.stringify(s.approach)}`) },
-  { name: 'surface-night', what: '地表モード: 東京の夜（星座線つき）', query: '?t=2026-12-13T13:00Z&jump=1&surface=1&const=1&yaw=180&pitch=40', wait: 3000 },
+  { name: 'surface-night', what: '地表モード: 東京の夜（星座線つき）', query: '?t=2026-12-13T13:00Z&jump=1&surface=1&const=1&yaw=180&pitch=40', wait: 3000,
+    // ISS の軌道のデータ（数百 KB）は、地表モードに入っただけでは読まない（スイッチ「ISS」を使った時だけ）
+    check: s => (s.issSky.loaded ? 'スイッチ「ISS」を入れていないのに、ISS の軌道のデータを読んだ' : null) },
   { name: 'eclipse-2012', what: '地表モード: 2012-05-21 東京の金環日食', query: '?t=2012-05-20T22:34Z&jump=1&surface=1&look=sun&fov=8', wait: 3000 },
   { name: 'search-solar', what: '「次の日食」を押す → 探索 → 移動 → 東京の 2030-06-01 の部分日食で止まる', query: '?t=2026-12-13T00:00Z&jump=1', wait: 30000,
     before: () => document.getElementById('evSolar').click(),
@@ -106,13 +108,30 @@ const SCENES = [
       ? null : `ISS の表示 ${JSON.stringify(s.iss)}・日時 ${s.time}`) },
   { name: 'iss-pass', what: 'ISS:「東京の上空」→ 東京の近くを通る時を探して、その 70 秒前へ移る', query: '?iss=1&t=2026-06-21T03:00:00Z&igo=pass&ipause=1', wait: 14000,
     check: s => (s.iss?.place === 'cupola' && s.time > '2026-06-21T03:30' && s.time < '2026-07-05' ? null : `ISS の表示 ${JSON.stringify(s.iss)}・日時 ${s.time}`) },
+  // 地表から見上げる ISS（スイッチ「ISS」。軌道のデータは、使った時に読む）。通過の日時は決め打ちせず、ボタンで探す
+  { name: 'isky-next', what: '地表モード:「次に ISS が見える時」→ 東京から見える次の通過を探して移り、光の点と名前が出る', query: '?t=2026-06-21T00:00:00Z&jump=1&surface=1', wait: 2000,
+    // 押してから、点が出るまで待つ（探索 → 移動 → 見え始めは、移った 5 秒後のことがある。ソフトウェア描画では、
+    // 1 コマに進む時間が短いので、実際の数倍かかる）
+    before: () => new Promise(resolve => {
+      document.getElementById('issSkyNext').click();
+      const t0 = Date.now();
+      const poll = setInterval(() => { if (window.__app.state().issSky.visible || Date.now() - t0 > 80000) { clearInterval(poll); resolve(); } }, 250);
+    }),
+    check: s => (s.surface && s.issSky.visible && s.issSky.alt >= 10 && s.running && /isky=1/.test(s.share) && s.time > '2026-06-21' && s.time < '2026-07-05'
+      ? null : `地表 ${s.surface}・ISS ${JSON.stringify(s.issSky)}・日時 ${s.time}・再生 ${s.running}・リンク ${s.share}`) },
+  { name: 'isky-range', what: '地表モード: 軌道のデータの範囲の外（2035 年）では点を出さず、スイッチのそばにそう出る', query: '?t=2035-01-01T12:00:00Z&jump=1&surface=1&isky=1&yaw=180&pitch=40', wait: 2000,
+    before: () => new Promise(resolve => {
+      const t0 = Date.now();
+      const poll = setInterval(() => { if (/外/.test(window.__app.state().issSky.note) || Date.now() - t0 > 30000) { clearInterval(poll); resolve(); } }, 250);
+    }),
+    check: s => (s.issSky.loaded && !s.issSky.visible && /データ/.test(s.issSky.note) ? null : `ISS ${JSON.stringify(s.issSky)}`) },
   // 船内（モジュールの中は、自分の灯りだけで照らす別のシーン。窓と口の向こうに、外の機体と地球が見える）
   { name: 'iss-lab', what: 'ISS 船内: デスティニー（ラックの並んだ通路。奥にハッチとハーモニー）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&iplace=lab', wait: 12000,
     check: s => (s.iss?.camera === 'inside' && s.iss.place === 'lab' ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
   { name: 'iss-lab-window', what: 'ISS 船内: デスティニーの床の窓から、地球を見下ろす', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&ieye=0.22,-5,0&iel=0.12&izoom=60', wait: 12000,
     check: s => (s.iss?.place === 'lab' && Math.abs(s.iss.eye[0] - 0.22) < 0.02 ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
-  { name: 'iss-node3', what: 'ISS 船内: トランクウィリティの床の口から、キューポラを見下ろす（その先に地球）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&ieye=-6.45,-5,-8&iaz=0&iel=0.2', wait: 12000,
-    check: s => (s.iss?.camera === 'inside' && Math.abs(s.iss.eye[2] + 8) < 0.02 ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
+  { name: 'iss-node3', what: 'ISS 船内: トランクウィリティの床の口から、キューポラを見下ろす（その先に地球）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&ieye=-6.245,-5,-7.41&iaz=0&iel=0.2', wait: 12000,
+    check: s => (s.iss?.camera === 'inside' && Math.abs(s.iss.eye[2] + 7.41) < 0.02 ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
   { name: 'iss-walk', what: 'ISS 船内: ユニティから「進む」→ 見ている向き（前）へ、道筋の上を進む', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&iplace=node1', wait: 16000,
     // ISS の表示は、データを読んでから始まる。場所に着いたのを見てから、進む入力を入れる
     before: () => { const t = setInterval(() => { if (window.__app.iss.place === 'node1') { clearInterval(t); window.__app.iss.walk(1); } }, 200); },

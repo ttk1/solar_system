@@ -3,6 +3,7 @@ import * as app from './app.js';
 import { initPanel, buildShareUrl } from './ui/panel.js';
 import { initMission } from './mission/view.js';
 import { initIss } from './mission/issView.js';
+import { initIssSky } from './mission/issSky.js';
 import { initGalaxyPanel } from './ui/galaxyPanel.js';
 import { initGizmo } from './ui/gizmo.js';
 import { initCompass } from './ui/compass.js';
@@ -14,13 +15,14 @@ app.start();
 afterStart();
 const mission = initMission();
 const iss = initIss();
+const issSky = initIssSky();
 const galaxy = initGalaxyPanel();
 initGizmo();
 initCompass();
 
 // 確認用（tools/e2e.mjs と、ブラウザのコンソールから使う）
 window.__app = {
-  app, mission, iss,
+  app, mission, iss, issSky,
   /** いまの状態の要約 */
   state: () => ({
     bodies: BODIES.length, comets: COMETS.length,
@@ -29,6 +31,7 @@ window.__app = {
     jumping: !!app.S.jump, searching: !!app.S.search,
     look: { yaw: Math.round(app.S.yaw * 180 / Math.PI), pitch: Math.round(app.S.pitch * 180 / Math.PI), fov: app.S.fov, cameraFov: app.engine.camera.fov },
     mission: mission.active,
+    issSky: issSky.state,
     iss: iss.active ? { camera: iss.camera, place: iss.place, eye: iss.eye, telemetry: document.getElementById('issTelemetry').textContent } : null,
     milkyway: app.milkyway.mesh.visible,
     galaxyArrow: app.galaxyArrowVisible(),

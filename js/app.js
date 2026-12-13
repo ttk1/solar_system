@@ -69,6 +69,7 @@ export const settings = {
   sky: true,                 // 地表モードで、大気（空の色・星のまたたき）を描く
   clouds: true,              // 地球の雲
   galaxyArrow: true,         // 銀河公転の軌跡を出している時の、進む向きの矢印と名前
+  issSky: false,             // 地表モードの空に、ISS を光の点として出す（js/mission/issSky.js。使う時に軌道のデータを読む）
 };
 /** 画面の部品が登録する、状態が変わった時の知らせ先 */
 export const hooks = {
@@ -116,6 +117,7 @@ function applySetting(key) {
     case 'milkyway': break;      // 毎コマの明るさの更新（frame）が、この設定を見て表示・非表示を決める
     case 'clouds': bodies.setClouds(v); break;
     case 'galaxyArrow': break;   // 毎コマのラベルの更新（updateLabels）が、この設定を見る
+    case 'issSky': break;        // 毎コマ、js/mission/issSky.js（beforeRender）が、この設定を見る
     case 'constLines': stars.constellations.visible = v; break;
     case 'asterisms': stars.asterisms.visible = v; break;
     case 'comets': trails.setCometsVisible(v); if (!v && S.focus?.type === 'comet') clearFocus(); break;
@@ -731,6 +733,11 @@ export function azAltOf(i) {
 // ---------------------------------------------------------------------------
 const KIND_JA = { total: '皆既', annular: '金環', partial: '部分', penumbral: '半影' };
 
+/**
+ * 探索を始める（ジェネレーターを、1 コマに 12 ms ずつ進める。進み具合は再生バーに出る）。
+ * 日食などのほかに、地表から見える ISS の通過（js/mission/issSky.js）にも使う。探索中なら何もしない
+ */
+export function runSearch(name, gen, onDone) { startSearch(name, gen, onDone); }
 function startSearch(name, gen, onDone) {
   if (S.search) return;
   if (S.mission) S.mission.close();
@@ -1048,6 +1055,8 @@ function updateLabels() {
 S.mission = null;
 /** 毎フレームの最後に呼ぶもの（画面の部品の更新など） */
 export const tickers = [];
+/** 毎フレーム、カメラとラベルを決めた後、描く直前に呼ぶもの（カメラに合わせて置く物。地表から見上げた ISS など） */
+export const beforeRender = [];
 
 let last = performance.now();
 let skyDensity = 1;          // 地表モードの大気の濃さ（設定「大気」で 1 ⇄ 0）
@@ -1175,6 +1184,7 @@ function frame(now) {
   if (trails.needFill && trails.group.visible) trails.fill(sys);
   trails.finish();
   updateLabels();
+  for (const f of beforeRender) f(realDt, time);
   engine.render();
   for (const f of tickers) f(realDt, time);
   countFrame();

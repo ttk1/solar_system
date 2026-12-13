@@ -24,6 +24,7 @@ const TOGGLES = [
   ['constLines', 'optConst', 'const', false], ['asterisms', 'optAster', 'aster', false],
   ['comets', 'optComets', 'comets', true], ['galaxy', 'optGalaxy', 'galaxy', false],
   ['sky', 'optSky', 'air', true], ['clouds', 'optClouds', 'clouds', true], ['galaxyArrow', 'optGalaxyArrow', 'garrow', true],
+  ['issSky', 'optIssSky', 'isky', false],
 ];
 // 観測地点の候補: [名前, 緯度, 経度, その土地の標準時（IANA のタイムゾーン名。現地時刻の表示に使う）]
 const CITIES = [
@@ -69,7 +70,7 @@ function localTime() {
   return { text: `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`, zone: '地方平均太陽時', sameAsJst: false };
 }
 const SPEED_PRESETS = [['等倍', 1 / YEAR], ['1 分', 60 / YEAR], ['1 時間', 3600 / YEAR], ['1 日', 1 / 365.25], ['1 か月', 1 / 12], ['1 年', 1], ['10 年', 10]];
-const SEARCH_JA = { solar: '日食', lunar: '月食', align: '惑星直列' };
+const SEARCH_JA = { solar: '日食', lunar: '月食', align: '惑星直列', iss: 'ISS が見える時' };
 /** 共有リンクで移動できる範囲（元期から ± この年数。遠いと早送りに時間がかかりすぎる） */
 const SHARE_MAX_YEARS = 2000;
 
@@ -537,7 +538,7 @@ export function initPanel() {
   $('evAlignPrev').addEventListener('click', go(() => app.goAlignment(-1)));
   hooks.onSearch = p => {
     searchProgress = p;
-    for (const id of ['evSolar', 'evSolarPrev', 'evLunar', 'evLunarPrev', 'evAlign', 'evAlignPrev']) $(id).disabled = p != null;
+    for (const id of ['evSolar', 'evSolarPrev', 'evLunar', 'evLunarPrev', 'evAlign', 'evAlignPrev', 'issSkyNext']) $(id).disabled = p != null;
     updatePlayState();
   };
 

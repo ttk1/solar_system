@@ -2,8 +2,9 @@
 //
 // Three.js の形状から手で組んである（外部のモデル・画像は使わない。模様は canvas に描く）。近景のシーン
 // （js/render/engine.js の localScene、単位はメートル）に置く前提で、寸法は公表値に合わせてある。ロゴや文字は入れていない。
-// 形は 2026 年 11 月より後（ロシアの「ナウカ」と「プリチャル」が付き、新しい太陽電池 iROSA が 8 枚そろった後）。
-// 来訪している宇宙船（ソユーズ・プログレス・ドラゴンなど）は描いていない。
+// 形は日時で切り替わる（setDate）。軌道のデータの始まり（2011-08-01）から後に足された・外された・移された要素
+// （PMM・BEAM・IDA・PMA-3・ビショップ・ピアース・ナウカ・プリチャル・iROSA）を、取り付け日の表（DATES・ROSA）で出し入れする。
+// 来訪している宇宙船（ソユーズ・プログレス・ドラゴンなど）は描いていない（日時ごとの実際の顔ぶれを持たないため。docs/iss.md）。
 // 何を見て作ったか、どこが資料に基づき、どこが推定かは docs/iss.md。
 //
 // 座標（ISS の機体軸に合わせる）: +X = 進行方向（前）、+Y = 天頂（地球の反対）、+Z = 右舷（前を向いて右）。
@@ -11,40 +12,71 @@
 
 import * as THREE from '../../vendor/three/three.module.min.js';
 import { rng, canvasTexture, mottle, Builder, TRS, strut, revolve } from './kit.js';
+import { unixMsToSim } from '../sim/constants.js';
 
 // ---------------------------------------------------------------------------
 // 寸法 [m]
 // ---------------------------------------------------------------------------
 // NASA の公表値（docs/iss.md）: 端から端まで 109 m、トラスの長さ 94 m、縦に並んだ太陽電池パドル 2 枚で 73 m
 const TRUSS_HALF = 47;            // トラスの半分の長さ
-const SARJ_Z = 21;                // 太陽電池を回す関節（SARJ）の位置。これより外側が、太陽を追って回る
+// 太陽電池を回す関節（SARJ）の位置。これより外側が、太陽を追って回る。S0（13.4 m）の半分と S1（13.7 m）で 20.4 m
+// （DLR の表）。SARJ は、その外の S3 と S4 の間にある。S3 の長さは確かめていないので、写真の見た目から推定
+const SARJ_Z = 25;
 const WING_Z = [33.5, 48.5];      // 太陽電池パドルの取り付け位置（内側・外側）。外側の縁が 54.5 m → 端から端まで 109 m
 const WING_LEN = 35;              // パドル 1 枚の長さ
 const WING_ROOT = 1.5;            // トラスの中心から、パドルの根元まで（2 × (35 + 1.5) = 73 m）
 const WING_W = 5.9;               // パドルの半分の幅（幕 2 枚と、間のマスト）
 const AXIS_Y = -5.0;              // 与圧モジュールの列の中心の高さ（トラスの下）
-// 与圧モジュールの前後の位置（X）。長さは各モジュールの公表値
+// 与圧モジュールの前後の位置（X）。長さは各機関の公表値（出典と換算は docs/iss.md の「寸法」）。
+// 列の全体（PMA-2 の前の端からズヴェズダの後ろの端まで）は 51 m（NASA のリファレンス）。モジュールどうしは
+// すき間なく並べ、2 つの結合アダプター（PMA。長さを確かめていない）は、残りの 4.6 m を半分ずつにした（推定）
 const X = {
-  zvezda: [-37.5, -24.4],         // ズヴェズダ（13.1 m）
-  zarya: [-24.2, -11.6],          // ザーリャ（12.6 m）
-  pma1: [-11.6, -9.2],            // 結合アダプター
-  unity: [-9.2, -3.7],            // ユニティ（第 1 結合部、5.5 m）
-  destiny: [-3.5, 5.0],           // デスティニー（米国実験棟、8.5 m）
-  harmony: [5.2, 12.4],           // ハーモニー（第 2 結合部、7.2 m）
-  pma2: [12.4, 14.9],             // 前のドッキング口
+  zvezda: [-36.96, -23.85],       // ズヴェズダ（43 ft = 13.11 m）
+  zarya: [-23.85, -11.29],        // ザーリャ（41.2 ft = 12.56 m）
+  pma1: [-11.29, -8.99],          // 結合アダプター PMA-1（推定 2.3 m）
+  unity: [-8.99, -3.5],           // ユニティ（第 1 結合部、18 ft = 5.49 m）
+  destiny: [-3.5, 5.03],          // デスティニー（米国実験棟、28 ft = 8.53 m）
+  harmony: [5.03, 11.74],         // ハーモニー（第 2 結合部、22 ft = 6.71 m）
+  pma2: [11.74, 14.04],           // 結合アダプター PMA-2（推定 2.3 m）。この先に、2016 年からドッキング口（IDA-2）が付く
 };
 // 結合部の、四方に口のある所: ユニティはまん中、ハーモニーは前の端の近く（きぼう・コロンバス・天頂の口が付く所）、
-// トランクウィリティは外側の端の近く（キューポラ・PMM・BEAM が付く所）
+// トランクウィリティは外側の端の近く（キューポラ・PMM・BEAM が付く所）。端からの距離は写真からの推定
 const HARMONY_X = X.harmony[1] - 1.8, UNITY_X = (X.unity[0] + X.unity[1]) / 2;
-const NODE3_Z = -8.0;
 // 横向きのモジュールの、左右（Z）の範囲
 const Z = {
-  kibo: [-13.6, -2.4],            // きぼうの船内実験室（11.2 m）
-  columbus: [2.4, 9.3],           // コロンバス（6.9 m）
-  node3: [-9.6, -2.3],            // トランクウィリティ（第 3 結合部。図面の長さ 6.7 m より少し長い）
+  kibo: [-13.6, -2.4],            // きぼうの船内実験室（11.2 m。JAXA）
+  columbus: [2.4, 9.29],          // コロンバス（22.6 ft = 6.89 m）
+  node3: [-9.01, -2.3],           // トランクウィリティ（第 3 結合部、22 ft = 6.71 m）
 };
+const NODE3_Z = Z.node3[0] + 1.6;
 /** きぼうの船内保管室が付く所（ハーモニーの軸から、左舷へ測った距離）。船内の天井の、ラック 5 台の先 */
 const ELM_S = 9.4;
+
+// ---------------------------------------------------------------------------
+// 取り付け・取り外しの日（構成を日時で切り替える。出典は docs/iss.md の「構成の移り変わり」）
+// ---------------------------------------------------------------------------
+const day = (y, m, d) => unixMsToSim(Date.UTC(y, m - 1, d));
+const DATES = {
+  pmmUnity: day(2011, 3, 1),      // PMM（レオナルド）をユニティの地球の側に取り付け（AE・NASA の PMM のページ）
+  pmmNode3: day(2015, 5, 27),     // PMM をトランクウィリティの前の口へ移す（NASA の PMM のページ）
+  beam: day(2016, 4, 16),         // BEAM（AE）
+  ida2: day(2016, 8, 19),         // IDA-2 を PMA-2 の先に取り付け（NASA は「2016 年の夏」。日は記憶による推定）
+  pma3: day(2017, 3, 26),         // PMA-3 をトランクウィリティの外側の端から、ハーモニーの天頂へ移す（NASA のブログ）
+  ida3: day(2019, 8, 21),         // IDA-3 を PMA-3 の先に取り付ける船外活動（NASA のブログ。予定の日）
+  bishop: day(2020, 12, 19),      // ビショップ（AE）
+  pirsOff: day(2021, 7, 26),      // ピアースを外す（NASA のピアースのページ。AE は 7 月 23 日と書く）
+  nauka: day(2021, 7, 29),        // ナウカ（AE）
+  prichal: day(2021, 11, 26),     // プリチャル（AE）
+};
+// iROSA（新しい太陽電池）。電力系統の名前 → 取り付けの日（AE。2 枚ずつの組の、書かれている順に日を当てた。
+// どちらの名前がどちらの日かは書かれていないので推定）。系統とトラスの対応: S4 = 1A・3A、S6 = 1B・3B、P4 = 2A・4A、
+// P6 = 2B・4B（AE の写真の説明で確かめたのは、2B = P6、4A = P4、1A = 右舷。ほかは記憶による推定）
+const ROSA = {
+  '2B': day(2021, 6, 16), '4B': day(2021, 6, 25), '3A': day(2022, 12, 3), '4A': day(2022, 12, 22),
+  '1A': day(2023, 6, 9), '1B': day(2023, 6, 15), '2A': day(2026, 10, 29), '3B': day(2026, 11, 5),
+};
+/** 太陽電池パドルの系統の名前。[右舷か左舷][内側か外側][上か下]。上下のどちらがどちらかは推定 */
+const CHANNEL = { 1: [['1A', '3A'], ['1B', '3B']], [-1]: [['2A', '4A'], ['2B', '4B']] };
 
 /** キューポラ（地球を見下ろす窓）の中の、目の位置（モデルの座標） */
 export const CUPOLA_EYE = new THREE.Vector3(UNITY_X, AXIS_Y - 2.7, NODE3_Z);   // 真下の丸い窓の面から 0.8 m 上（円筒の部分の下の端の高さ）
@@ -255,41 +287,73 @@ function lattice(b, z0, z1, hx, hy, bay = 2.8, r = 0.07) {
  * @returns {{
  *   group: THREE.Group, radius: number, focus: THREE.Vector3,
  *   cupola: { eye: THREE.Vector3, nadir: THREE.Vector3, forward: THREE.Vector3 },
- *   setSunDirection(dir: THREE.Vector3): void, update(dt: number, time: number): void,
+ *   setSunDirection(dir: THREE.Vector3): void, setDate(t: number): void, update(dt: number, time: number): void,
  * }}
  *   group の座標は、+X = 進行方向、+Y = 天頂、+Z = 右舷（原点は中央のトラス）。
  *   radius は全体が収まる半径 [m]（影の範囲・カメラの距離の目安）、focus は全体の中心。
  *   cupola は、キューポラの中の目の位置と、地球の向き・進行方向（どれも group の座標）。
  *   setSunDirection に、group の座標での太陽の向き（単位ベクトル）を渡すと、太陽電池パドルが太陽を向く。
+ *   setDate に、シミュレーションの時刻 [s] を渡すと、その日時の構成（取り付け済みの要素）に切り替わる。
  */
 export function createIss() {
   const M = materials();
   const group = new THREE.Group();
-  const W = new Builder(), P = new Builder(), RU = new Builder(), T = new Builder(), BX = new Builder();
-  const DK = new Builder(), GD = new Builder(), GL = new Builder(), FB = new Builder(), RAD = new Builder(), SRU = new Builder();
+  // 材質ごとの部品の入れ物。いつもある部品は base に、日時で出し入れする部品は part(…) に入れる
+  const kinds = { W: M.white, P: M.panel, RU: M.russian, T: M.truss, BX: M.box, DK: M.dark, GD: M.gold, GL: M.glass,
+    FB: M.fabric, RAD: M.radiator, SRU: M.solarRu };
+  const newSet = () => Object.fromEntries(Object.keys(kinds).map(k => [k, new Builder()]));
+  const base = newSet();
+  const { W, P, RU, T, BX, DK, GD, GL, FB, RAD, SRU } = base;
+  /** 日時で出し入れする部品。[from, to) の間だけ見える */
+  const parts = [];
+  const part = (from, to = Infinity) => { const s = newSet(); parts.push({ s, from, to }); return s; };
   const Y0 = AXIS_Y;
 
   // ---- 米国側の与圧モジュール（前後の列）----
   // （隣とつながる端はふたを付けず、横に付くモジュールへの口を開ける。船内から、ハッチの向こうが見えるように）
   const PORT = 1.5 * Math.PI, STBD = 0.5 * Math.PI;
-  pod(P, 'x', ...X.destiny, 2.15, Y0, 0, { cap0: false, cap1: false });      // デスティニー
-  pod(P, 'x', ...X.harmony, 2.2, Y0, 0, { cap0: false, holes: [{ h: HARMONY_X, th: PORT }, { h: HARMONY_X, th: STBD }] });   // ハーモニー
-  pod(P, 'x', ...X.unity, 2.15, Y0, 0, { cone: 0.6, cap1: false, holes: [{ h: UNITY_X, th: PORT }] });                       // ユニティ
+  pod(P, 'x', ...X.destiny, 2.135, Y0, 0, { cap0: false, cap1: false });     // デスティニー（直径 14 ft = 4.27 m）
+  pod(P, 'x', ...X.harmony, 2.135, Y0, 0, { cap0: false, holes: [{ h: HARMONY_X, th: PORT }, { h: HARMONY_X, th: STBD }] });   // ハーモニー（14 ft）
+  pod(P, 'x', ...X.unity, 2.135, Y0, 0, { cone: 0.6, cap1: false, holes: [{ h: UNITY_X, th: PORT }] });                       // ユニティ（14 ft）
   for (const x of [X.destiny[0], X.destiny[1], X.harmony[0], X.harmony[1], X.unity[0], X.unity[1]]) band(DK, 'x', x, 1.12, Y0, 0, 0.1);
-  for (const x of [-1.2, 2.7]) band(T, 'x', x, 2.17, Y0, 0, 0.04);
-  // 結合アダプター（PMA。黒い円錐）と、前のドッキング口
+  for (const x of [-1.2, 2.7]) band(T, 'x', x, 2.15, Y0, 0, 0.04);
+  // 結合アダプター（PMA。黒い円錐）
   DK.add(revolve([[1.0, X.pma1[0]], [0.75, X.pma1[0] + 0.5], [1.1, X.pma1[1]]], { seg: 20 }), axisMatrix('x', Y0, 0));
-  DK.add(revolve([[1.1, X.pma2[0]], [0.75, X.pma2[1] - 0.6], [0.85, X.pma2[1]]], { seg: 20 }), axisMatrix('x', Y0 + 0.2, 0));
+  DK.add(revolve([[1.1, X.pma2[0]], [0.75, X.pma2[1] - 0.5], [0.85, X.pma2[1]]], { seg: 20 }), axisMatrix('x', Y0 + 0.2, 0));
   band(T, 'x', X.pma2[1], 0.85, Y0 + 0.2, 0, 0.08);
-  // ハーモニーの天頂の口（PMA-3 と、もう 1 つのドッキング口）
-  DK.add(revolve([[1.1, Y0 + 2.2], [0.75, Y0 + 3.9], [0.85, Y0 + 4.5]], { seg: 20 }), axisMatrix('y', HARMONY_X, 0));
+  // 国際ドッキングアダプター（IDA。商業乗員輸送機が着く口）: 白い短い筒と、先の灰色の輪（大きさは推定: 長さ 1.1 m、直径 1.6 m）
+  const ida = (S, axis, a0, dir, c1, c2) => {
+    const a1 = a0 + dir * 1.1, m = axisMatrix(axis, c1, c2), lo = Math.min(a0, a1), hi = Math.max(a0, a1);
+    const rr = dir > 0 ? [[0.85, lo], [0.8, lo + 0.25], [0.8, hi - 0.25], [0.7, hi]] : [[0.7, lo], [0.8, lo + 0.25], [0.8, hi - 0.25], [0.85, hi]];
+    S.W.add(revolve(rr, { seg: 24 }), m);
+    S.DK.add(revolve(dir > 0 ? [[0.7, hi], [0.5, hi]] : [[0.5, lo], [0.7, lo]], { seg: 24 }), m);
+    band(S.T, axis, a0 + dir * 0.85, 0.82, c1, c2, 0.06);
+    band(S.T, axis, a1, 0.72, c1, c2, 0.05);
+    // 手前の小さな箱（機器）と、ドッキングの目印の棒
+    for (const k of [0, 1, 2, 3]) {
+      const th = k * Math.PI / 2 + Math.PI / 4, u = Math.cos(th) * 0.86, v = Math.sin(th) * 0.86, h = a0 + dir * 0.5;
+      if (axis === 'x') box(S.BX, h, c1 + u, c2 + v, 0.5, 0.18, 0.18);
+      else box(S.BX, c1 + u, h, c2 + v, 0.18, 0.5, 0.18);
+    }
+  };
+  { const S = part(DATES.ida2); ida(S, 'x', X.pma2[1], 1, Y0 + 0.2, 0); }
+  // PMA-3: 2017-03-26 まではトランクウィリティの外側の端、その後はハーモニーの天頂。その先に、2019 年から IDA-3
+  {
+    const S = part(DATES.pma3);
+    S.DK.add(revolve([[1.1, Y0 + 2.2], [0.75, Y0 + 4.0], [0.85, Y0 + 4.5]], { seg: 20 }), axisMatrix('y', HARMONY_X, 0));
+    band(S.T, 'y', Y0 + 4.5, 0.85, HARMONY_X, 0, 0.08);
+    ida(part(DATES.ida3), 'y', Y0 + 4.5, 1, HARMONY_X, 0);
+    const O = part(-Infinity, DATES.pma3);
+    O.DK.add(revolve([[0.85, Z.node3[0] - 2.3], [0.75, Z.node3[0] - 1.8], [1.1, Z.node3[0]]], { seg: 20 }), axisMatrix('z', UNITY_X, Y0));
+    band(O.T, 'z', Z.node3[0] - 2.3, 0.85, UNITY_X, Y0, 0.08);
+  }
 
   // ---- 日本の実験棟「きぼう」（ハーモニーの左舷）----
-  pod(P, 'z', ...Z.kibo, 2.2, HARMONY_X, Y0, { cone: 0.6, cap1: false });    // 船内実験室（11.2 m）
+  pod(P, 'z', ...Z.kibo, 2.2, HARMONY_X, Y0, { cone: 0.6, cap1: false });    // 船内実験室（長さ 11.2 m、外径 4.4 m。JAXA）
   band(DK, 'z', -2.4, 1.12, HARMONY_X, Y0, 0.1);
-  pod(P, 'y', Y0 + 2.2, Y0 + 6.2, 2.2, HARMONY_X, -ELM_S, { cone: 0.5 });    // 船内保管室（天頂の側。4.2 m）
-  // 船外実験プラットフォームと、その上の実験装置の箱
-  box(BX, HARMONY_X + 0.4, Y0 - 0.3, -16.6, 5.0, 1.0, 5.4);
+  pod(P, 'y', Y0 + 2.2, Y0 + 6.4, 2.2, HARMONY_X, -ELM_S, { cone: 0.5 });    // 船内保管室（天頂の側。長さ 4.2 m、外径 4.4 m。JAXA）
+  // 船外実験プラットフォーム（幅 5.0 m・長さ 5.2 m。JAXA）と、その上の実験装置の箱
+  box(BX, HARMONY_X + 0.4, Y0 - 0.3, -16.5, 5.0, 1.0, 5.2);
   box(T, HARMONY_X + 0.4, Y0 - 0.3, -13.75, 1.4, 1.4, 0.5);
   {
     const r = rng(7);
@@ -302,22 +366,32 @@ export function createIss() {
   T.add(...strut(V(HARMONY_X + 1.9, Y0 + 1.2, -13.2), V(HARMONY_X + 2.6, Y0 + 2.4, -16.5), 0.11, 8));
   T.add(...strut(V(HARMONY_X + 2.6, Y0 + 2.4, -16.5), V(HARMONY_X + 1.2, Y0 + 1.3, -19.6), 0.1, 8));
 
-  // ---- 欧州の実験棟「コロンバス」（ハーモニーの右舷。6.9 m）----
+  // ---- 欧州の実験棟「コロンバス」（ハーモニーの右舷。長さ 22.6 ft = 6.89 m、直径 14.7 ft = 4.48 m）----
   pod(P, 'z', ...Z.columbus, 2.24, HARMONY_X, Y0, { cone: 0.9, end1: 1.5, cap0: false });
   band(DK, 'z', 2.4, 1.12, HARMONY_X, Y0, 0.1);
   for (const sx of [-1, 1]) box(BX, HARMONY_X + sx * 1.1, Y0 + 1.6, 10.1, 1.1, 1.5, 1.3);   // 船外の実験装置
   box(BX, HARMONY_X, Y0 - 2.5, 8.2, 1.4, 1.2, 1.6);
 
-  // ---- トランクウィリティ（ユニティの左舷。6.7 m）と、そこに付くもの ----
-  pod(P, 'z', ...Z.node3, 2.24, UNITY_X, Y0, { cone: 0.6, cap1: false, holes: [{ h: NODE3_Z, th: 0.5 * Math.PI }] });   // 地球の側の口 = キューポラ
+  // ---- トランクウィリティ（ユニティの左舷。22 ft = 6.71 m、直径 14 ft）と、そこに付くもの ----
+  pod(P, 'z', ...Z.node3, 2.135, UNITY_X, Y0, { cone: 0.6, cap1: false, holes: [{ h: NODE3_Z, th: 0.5 * Math.PI }] });   // 地球の側の口 = キューポラ
   band(DK, 'z', -2.3, 1.12, UNITY_X, Y0, 0.1);
-  // 民間のエアロック「ビショップ」（トランクウィリティの外側の端。釣り鐘の形）
-  W.add(revolve([[0, -11.5], [0.75, -11.45], [1.0, -11.0], [1.03, -9.6]], { seg: 24, smooth: true }), axisMatrix('z', UNITY_X, Y0));
-  // 多目的補給モジュール「レオナルド」（前。6.6 m）
-  pod(P, 'x', UNITY_X + 2.3, UNITY_X + 8.9, 2.28, Y0, NODE3_Z, { cone: 0.9 });
-  // 膨らませたモジュール BEAM（後ろ。白い布。4 m）
-  FB.add(revolve([[0.9, UNITY_X - 6.5], [1.55, UNITY_X - 6.0], [1.6, UNITY_X - 3.4], [1.0, UNITY_X - 2.4]], { seg: 24, smooth: true }), axisMatrix('x', Y0, NODE3_Z));
-  FB.add(revolve([[0, UNITY_X - 6.5], [0.9, UNITY_X - 6.5]], { seg: 24 }), axisMatrix('x', Y0, NODE3_Z));
+  // 民間のエアロック「ビショップ」（トランクウィリティの外側の端。釣り鐘の形。2020-12 から）。大きさは写真からの推定
+  {
+    const S = part(DATES.bishop), e = Z.node3[0];
+    S.W.add(revolve([[0, e - 1.9], [0.75, e - 1.85], [1.0, e - 1.4], [1.03, e]], { seg: 24, smooth: true }), axisMatrix('z', UNITY_X, Y0));
+  }
+  // 多目的補給モジュール「レオナルド」（PMM。長さ 21.7 ft = 6.61 m、外径 14.76 ft = 4.50 m）:
+  // 2011-03-01 からユニティの地球の側、2015-05-27 からトランクウィリティの前の口
+  pod(part(DATES.pmmNode3).P, 'x', UNITY_X + 2.3, UNITY_X + 8.91, 2.25, Y0, NODE3_Z, { cone: 0.9 });
+  pod(part(DATES.pmmUnity, DATES.pmmNode3).P, 'y', Y0 - 8.91, Y0 - 2.3, 2.25, UNITY_X, 0, { cone: 0.9 });
+  // 膨らませたモジュール BEAM（後ろの口。白い布。長さ 13.2 ft = 4.02 m、直径 10.6 ft = 3.23 m。2016-04-16 から）
+  {
+    const S = part(DATES.beam), a = UNITY_X - 6.42;
+    S.FB.add(revolve([[0.9, a], [1.55, a + 0.5], [1.615, a + 1.4], [1.6, a + 3.0], [1.0, a + 4.02]], { seg: 28, smooth: true }), axisMatrix('x', Y0, NODE3_Z));
+    S.FB.add(revolve([[0, a], [0.9, a]], { seg: 28 }), axisMatrix('x', Y0, NODE3_Z));
+    // 布の継ぎ目（周の帯）
+    for (const d of [1.0, 2.0, 3.0]) band(S.FB, 'x', a + d, 1.6, Y0, NODE3_Z, 0.025);
+  }
   // キューポラ（地球の側。6 枚の台形の窓と、真下の丸い窓）
   {
     const cx = UNITY_X, cz = NODE3_Z, yTop = Y0 - 2.2, yMid = yTop - 0.55, yBot = yMid - 0.75;
@@ -359,39 +433,65 @@ export function createIss() {
   W.add(new THREE.SphereGeometry(0.9, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), TRS(UNITY_X - 1.4, Y0 + 7.2, 0.6, -0.5, 0, 0.4));
 
   // ---- ロシア側 ----
-  // ザーリャ（12.6 m）: 前がやや細い
+  // ザーリャ（41.2 ft = 12.56 m、直径 13.5 ft = 4.11 m）: 前の端（結合部の側）がやや細い
   RU.add(revolve([[0, X.zarya[0]], [1.3, X.zarya[0]]], { seg: 24 }), axisMatrix('x', Y0, 0));
-  RU.add(revolve([[1.3, X.zarya[0]], [2.05, X.zarya[0] + 0.8], [2.05, X.zarya[1] - 3.2], [1.45, X.zarya[1] - 2.4], [1.45, X.zarya[1] - 0.4], [1.1, X.zarya[1]]], { seg: 24, tile: 2.4 }), axisMatrix('x', Y0, 0));
-  for (const x of [-22, -19.5, -17]) band(T, 'x', x, 2.07, Y0, 0, 0.04);
-  // ズヴェズダ（13.1 m）: 後ろから、推進部 → 太い居住部 → 細い作業部 → 球形の結合部
-  RU.add(revolve([[0, X.zvezda[0]], [1.0, X.zvezda[0]]], { seg: 24 }), axisMatrix('x', Y0, 0));
-  RU.add(revolve([[1.0, X.zvezda[0]], [1.1, X.zvezda[0] + 1.6], [2.07, X.zvezda[0] + 2.2], [2.07, X.zvezda[0] + 7.6], [1.45, X.zvezda[0] + 8.4], [1.45, X.zvezda[0] + 10.7]], { seg: 24, tile: 2.4 }), axisMatrix('x', Y0, 0));
-  RU.add(new THREE.SphereGeometry(1.1, 20, 14), TRS(X.zvezda[1] - 1.15, Y0, 0));
-  for (const x of [-34.5, -32, -30.2]) band(T, 'x', x, 2.09, Y0, 0, 0.04);
-  // ラスヴェット（ザーリャの地球の側。6 m）、ポイスク（ズヴェズダの天頂。4 m）
-  pod(RU, 'y', Y0 - 7.5, Y0 - 1.4, 1.18, X.zarya[1] - 1.4, 0, { cone: 0.5, end0: 0.7, end1: 0.8 });
-  pod(RU, 'y', Y0 + 1.0, Y0 + 5.0, 1.28, X.zvezda[1] - 1.15, 0, { cone: 0.5, end0: 0.8, end1: 0.7 });
-  // ナウカ（ズヴェズダの地球の側。13 m）と、その先の結合部プリチャル
-  const NAUKA_X = X.zvezda[1] - 1.15;
-  RU.add(revolve([[0.8, Y0 - 14.2], [2.1, Y0 - 13.4], [2.1, Y0 - 7.4], [1.45, Y0 - 6.6], [1.45, Y0 - 2.2], [1.0, Y0 - 1.1]], { seg: 24, tile: 2.4 }), axisMatrix('y', NAUKA_X, 0));
-  RU.add(new THREE.SphereGeometry(1.65, 20, 14), TRS(NAUKA_X, Y0 - 15.6, 0));
-  // ナウカの実験用エアロックと、欧州のロボットアーム（ERA）
-  pod(RU, 'x', NAUKA_X + 1.4, NAUKA_X + 3.3, 0.6, Y0 - 12.4, 0, { cone: 0.2, end0: 0.5, end1: 0.5 });
-  T.add(...strut(V(NAUKA_X - 1.6, Y0 - 5.0, 1.2), V(NAUKA_X - 2.6, Y0 - 10.2, 1.6), 0.1, 8));
-  T.add(...strut(V(NAUKA_X - 2.6, Y0 - 10.2, 1.6), V(NAUKA_X - 1.7, Y0 - 14.6, 1.3), 0.1, 8));
-  // ロシア側の太陽電池（向きは固定）: ズヴェズダ（幅 約 30 m）、ザーリャ（畳んだ状態）、ナウカ
-  const ruWing = (x, y, len, w, tilt, root = 2.2) => {
+  RU.add(revolve([[1.3, X.zarya[0]], [2.055, X.zarya[0] + 0.8], [2.055, X.zarya[1] - 3.2], [1.45, X.zarya[1] - 2.4], [1.45, X.zarya[1] - 0.4], [1.1, X.zarya[1]]], { seg: 24, tile: 2.4 }), axisMatrix('x', Y0, 0));
+  for (const d of [1.8, 4.3, 6.8]) band(T, 'x', X.zarya[0] + d, 2.075, Y0, 0, 0.04);
+  // ズヴェズダ（43 ft = 13.11 m、直径 13.5 ft）: 後ろから、ドッキング口 → 太い区画 → 細い区画 → 球形の結合部
+  // （区画の長さの割合は、天頂の側から撮った写真の見た目からの推定）
+  const zv = X.zvezda[0], ZV_NODE = X.zvezda[1] - 1.1;
+  RU.add(revolve([[0, zv], [0.65, zv]], { seg: 24 }), axisMatrix('x', Y0, 0));
+  RU.add(revolve([[0.65, zv], [0.65, zv + 0.45], [2.07, zv + 1.0], [2.07, zv + 7.0], [1.45, zv + 7.6], [1.45, zv + 11.1]], { seg: 24, tile: 2.4 }), axisMatrix('x', Y0, 0));
+  band(DK, 'x', zv + 0.2, 0.68, Y0, 0, 0.07);
+  RU.add(new THREE.SphereGeometry(1.1, 20, 14), TRS(ZV_NODE, Y0, 0));
+  for (const d of [2.5, 4.4, 6.3]) band(T, 'x', zv + d, 2.09, Y0, 0, 0.04);
+  // ラスヴェット（ザーリャの地球の側。長さ 19.7 ft = 6.0 m、直径 7.7 ft = 2.35 m）
+  pod(RU, 'y', Y0 - 7.4, Y0 - 1.4, 1.175, X.zarya[1] - 1.4, 0, { cone: 0.5, end0: 0.7, end1: 0.8 });
+  // ポイスク（ズヴェズダの天頂。長さ 16 ft = 4.88 m、直径 8.4 ft = 2.56 m）
+  pod(RU, 'y', Y0 + 1.0, Y0 + 5.88, 1.28, ZV_NODE, 0, { cone: 0.5, end0: 0.8, end1: 0.7 });
+  band(DK, 'y', Y0 + 5.88, 0.7, ZV_NODE, 0, 0.07);
+  // ピアース（ズヴェズダの地球の側。2021-07-26 まで。長さ 16 ft、直径 8.4 ft）。先に、宇宙船の着く口
+  {
+    const S = part(-Infinity, DATES.pirsOff);
+    pod(S.RU, 'y', Y0 - 5.88, Y0 - 1.0, 1.28, ZV_NODE, 0, { cone: 0.5, end0: 0.7, end1: 0.8 });
+    band(S.DK, 'y', Y0 - 5.88, 0.7, ZV_NODE, 0, 0.07);
+  }
+  // ロシア側の太陽電池（向きは固定）
+  const ruWing = (S, x, y, len, w, tilt, root = 2.2) => {
     for (const s of [-1, 1]) {
       const g = new Builder();
       sheet(g, root, root + len, -w / 2, w / 2, 3.2);
       // 板の長さ方向（板の Y）を ±Z へ向け、長軸まわりに tilt だけ傾ける（左右の板の面が同じ向きになるよう、符号をそろえる）
-      SRU.add(g.build(), TRS(x, y, 0, s * H, 0, 0).multiply(TRS(0, 0, 0, 0, s * tilt, 0)));
-      T.add(...strut(V(x, y, s * 1.2), V(x, y, s * (root + 0.2)), 0.07, 6));
+      S.SRU.add(g.build(), TRS(x, y, 0, s * H, 0, 0).multiply(TRS(0, 0, 0, 0, s * tilt, 0)));
+      S.T.add(...strut(V(x, y, s * 1.2), V(x, y, s * (root + 0.2)), 0.07, 6));
     }
   };
-  ruWing(X.zvezda[0] + 5.2, Y0, 12.6, 3.2, 0.9);
-  ruWing(X.zarya[0] + 4.2, Y0, 4.2, 3.3, 0.2);
-  ruWing(NAUKA_X, Y0 - 9.2, 9.5, 2.4, 1.2, 2.4);
+  // ズヴェズダ: 端から端まで 97.5 ft = 29.7 m（NASA）。細い区画に付く（写真）
+  // 実物は太陽を追って長軸まわりに回る。ここでは、天頂と地球の側の両方から面が見える角度に固定した
+  // （天頂の側からの写真では裏、地球の側の斜め後ろからの写真では表が見えている）
+  ruWing(base, zv + 9.4, Y0, 12.6, 3.2, 1.3);
+  // ザーリャ: 後ろの端の近くに、広げた状態（2021-11 の天頂の側からの写真）。長さと幅は写真からの推定
+  ruWing(base, X.zarya[0] + 1.6, Y0, 10.0, 3.3, 1.3);
+  // ナウカ（ズヴェズダの地球の側。43 ft = 13.1 m。2021-07-29 から）と、その先の結合部プリチャル（直径 約 3.3 m。2021-11-26 から）
+  {
+    const S = part(DATES.nauka), NX = ZV_NODE;
+    S.RU.add(revolve([[0.8, Y0 - 14.2], [2.05, Y0 - 13.4], [2.05, Y0 - 7.4], [1.45, Y0 - 6.6], [1.45, Y0 - 2.2], [1.0, Y0 - 1.1]], { seg: 24, tile: 2.4 }), axisMatrix('y', NX, 0));
+    for (const d of [8.6, 10.6, 12.4]) band(S.T, 'y', Y0 - d, 2.07, NX, 0, 0.04);
+    // ナウカの実験用エアロックと、欧州のロボットアーム（ERA）
+    pod(S.RU, 'x', NX + 1.4, NX + 3.3, 0.6, Y0 - 12.4, 0, { cone: 0.2, end0: 0.5, end1: 0.5 });
+    S.T.add(...strut(V(NX - 1.6, Y0 - 5.0, 1.2), V(NX - 2.6, Y0 - 10.2, 1.6), 0.1, 8));
+    S.T.add(...strut(V(NX - 2.6, Y0 - 10.2, 1.6), V(NX - 1.7, Y0 - 14.6, 1.3), 0.1, 8));
+    ruWing(S, NX, Y0 - 9.2, 9.5, 2.4, 1.2, 2.4);
+    const PR = part(DATES.prichal);
+    PR.RU.add(new THREE.SphereGeometry(1.65, 24, 16), TRS(NX, Y0 - 15.6, 0));
+    // 6 つの口のうち、見える 5 つ（ナウカの側を除く）の輪
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]]) {
+      const c = V(NX + dx * 1.62, Y0 - 15.6 + dy * 1.62, dz * 1.62);
+      const g = new THREE.CylinderGeometry(0.62, 0.66, 0.3, 20, 1, false);
+      const q = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), V(dx, dy, dz));
+      PR.DK.add(g, new THREE.Matrix4().compose(c, q, V(1, 1, 1)));
+    }
+  }
 
   // ---- 中央のトラス（S0・S1・P1。外板と機器の箱で覆われている）----
   {
@@ -412,10 +512,24 @@ export function createIss() {
     const arm = [V(3.6, 0.6, 3.5), V(7.4, 4.2, 4.6), V(12.6, 0.8, 6.8), V(13.4, -1.2, 7.4)];
     for (let i = 0; i < arm.length - 1; i++) W.add(...strut(arm[i], arm[i + 1], 0.18, 10));
     for (const p of arm) T.add(new THREE.SphereGeometry(0.26, 10, 8), TRS(p.x, p.y, p.z));
-    // 船外の物資置き場（トラスの上下に張り出した台）
-    for (const [z, y] of [[-17, 3.4], [16.5, 3.4], [-15.5, -3.4], [17.5, -3.4]]) {
-      box(T, 0.4, y, z, 4.2, 0.25, 3.4);
-      for (let i = 0; i < 4; i++) box(BX, -1.0 + (i % 2) * 2.2, y + Math.sign(y) * 0.7, z - 0.8 + Math.floor(i / 2) * 1.6, 1.6, 1.1, 1.3);
+    // 船外の物資置き場・実験装置の台（ELC・ESP。S3・P3 の上下に張り出した台。ESP-3 が P3 にあるのは AE。
+    // ほかの台の数と位置は、写真の見た目からの推定）。台の大きさは ESP-3 の 13 × 7 ft（AE）に寄せた
+    {
+      const r2 = rng(23);
+      for (const [z, y] of [[-22.6, 3.3], [-22.6, -3.3], [23.4, 3.3], [22.6, -3.3]]) {
+        box(T, 0.2, y, z, 4.0, 0.25, 2.2);
+        for (let i = 0; i < 6; i++) {
+          const h = 0.6 + r2() * 0.8;
+          box(i === 2 ? GD : BX, -1.3 + (i % 3) * 1.3, y + Math.sign(y) * (0.12 + h / 2), z - 0.5 + Math.floor(i / 3) * 1.0, 1.1, h, 0.9);
+        }
+      }
+      // アルファ磁気分光器（AMS-02。S3 の天頂の側、内寄り。2011-05 から）: 大きな枠と、円筒の磁石の部分。大きさは写真からの推定
+      const ax = 0.2, ay = 4.6, az = 20.9;
+      box(T, ax, 3.0, az, 3.0, 0.3, 2.6);
+      W.add(new THREE.CylinderGeometry(1.25, 1.25, 1.6, 24, 1, false), TRS(ax, ay, az));
+      for (const [dx, dz] of [[-1.4, -1.1], [1.4, -1.1], [-1.4, 1.1], [1.4, 1.1]]) T.add(...strut(V(ax + dx, 3.1, az + dz), V(ax + dx, 6.0, az + dz), 0.08, 6));
+      box(BX, ax, 6.0, az, 3.2, 0.5, 2.6);
+      box(GD, ax + 1.75, 4.6, az, 0.4, 1.8, 2.0);
     }
   }
   // ---- 放熱板（S1・P1 の上。3 枚ずつ、後ろ斜め上へ伸びる。長さ 約 23 m）----
@@ -431,7 +545,7 @@ export function createIss() {
   }
 
   // ---- 太陽を追って回る部分（SARJ より外側）----
-  const rotors = [], wings = [];
+  const rotors = [], wings = [], rosas = [];
   // 右舷（s = +1）と左舷（s = −1）を、同じ作りで 1 つずつ
   const buildSide = s => {
     const rotor = new THREE.Group();
@@ -464,7 +578,7 @@ export function createIss() {
         mast.add(...strut(V(0, WING_ROOT + 0.6, -WING_W), V(0, WING_ROOT + 0.6, WING_W), 0.09, 6));
         blanket.add(sb.mesh(M.solar), mast.mesh(M.truss));
         {
-          // iROSA（18.3 m × 6 m）: 古いパドルの根元の手前に、少し傾けて重ねてある。8 枚すべてのパドルに付いている
+          // iROSA（18.3 m × 6 m）: 古いパドルの根元の手前に、少し傾けて重ねてある。取り付けの日は系統ごと（ROSA）
           const rb = new Builder(), rf = new Builder();
           sheet(rb, 0, 18.3, -3, 3, 2.4);
           for (const z of [-3, 3]) rf.add(...strut(V(0, 0, z), V(0, 18.3, z), 0.09, 6));
@@ -474,6 +588,7 @@ export function createIss() {
           holder.rotation.z = -0.17;
           holder.add(rb.mesh(M.rosa), rf.mesh(M.truss));
           blanket.add(holder);
+          rosas.push({ obj: holder, from: ROSA[CHANNEL[s][idx][dir > 0 ? 0 : 1]] });
         }
         rotor.add(root);
         wings.push({ blanket, dir });
@@ -484,12 +599,34 @@ export function createIss() {
   };
   buildSide(1); buildSide(-1);
 
-  for (const [b, m] of [[W, M.white], [P, M.panel], [RU, M.russian], [T, M.truss], [BX, M.box], [DK, M.dark], [GD, M.gold],
-    [GL, M.glass], [FB, M.fabric], [RAD, M.radiator], [SRU, M.solarRu]]) {
-    group.add(b.mesh(m));
-  }
+  // 部品の入れ物を、材質ごとの 1 つのメッシュにする（空のものは作らない）
+  const flush = (set, parent) => {
+    for (const k of Object.keys(kinds)) if (set[k].p.length) parent.add(set[k].mesh(kinds[k]));
+  };
+  flush(base, group);
+  const timed = parts.map(({ s, from, to }) => {
+    const g = new THREE.Group();
+    flush(s, g);
+    group.add(g);
+    return { obj: g, from, to };
+  });
+  for (const r of rosas) timed.push({ obj: r.obj, from: r.from, to: Infinity });
   // 影: 不透明な部品は、影を落とし、影を受ける
   group.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+
+  /**
+   * 構成を、シミュレーションの時刻 t [s] の時のものにする（取り付け日の表 DATES・ROSA による）。
+   * 毎フレーム呼んでよい（20 個ほどの見える・見えないを切り替えるだけ）。
+   */
+  // 軌道のデータの始まり（2011-08-01）より前は、その日の構成のままにする（それより前の組み立ての途中の形は持っていない）
+  const FIRST_DAY = day(2011, 8, 1);
+  function setDate(t) {
+    if (!Number.isFinite(t)) return;
+    const u = Math.max(t, FIRST_DAY);
+    for (const e of timed) e.obj.visible = u >= e.from && u < e.to;
+  }
+  // 呼ばれるまでは、いちばん新しい構成（すべて取り付けた後）
+  setDate(day(2100, 1, 1));
 
   const _s = new THREE.Vector3();
   let alpha = 0, beta = 0;
@@ -512,6 +649,7 @@ export function createIss() {
     focus: new THREE.Vector3(-6, -3, 0),
     cupola: { eye: CUPOLA_EYE.clone(), nadir: new THREE.Vector3(0, -1, 0), forward: new THREE.Vector3(1, 0, 0) },
     setSunDirection,
+    setDate,
     /** 毎フレーム呼ぶ（いまは動くものが無い。形をそろえるために置いてある） */
     update() {},
   };

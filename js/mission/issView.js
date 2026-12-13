@@ -157,6 +157,7 @@ function update(realDt, time) {
   // 太陽電池パドルを太陽へ向ける（機体の座標での太陽の向きを渡す）
   station.setSunDirection(_a.copy(sunDirS).applyQuaternion(_q.copy(attitude).invert()));
   station.update(realDt, time);
+  station.setDate(sys.t);                          // 日時に合わせた構成（後から足された・外された要素）
   cupola.update(realDt, time);
   const inCupola = inside && eyeM.distanceToSquared(station.cupola.eye) < 1.5 * 1.5;
 

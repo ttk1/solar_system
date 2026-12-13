@@ -7,7 +7,9 @@
 //
 // どのモジュールも、ラックの正面が四方を囲む四角い通路で、四隅に「スタンドオフ」（配管と照明が通る斜めの面）がある。
 // 結合部（ノード）は、その一部が、四方へ口の開いた区画になっている。口の向こうは、隣のモジュールへ続くか、閉じたハッチ。
-// 乗組員・ケーブル・持ち込み品の大半は描いていない。資料に基づく所と、推定・簡略化した所の線引きは docs/iss.md。
+// 実物の雑然さ（ラックの前のケーブルの輪・貼り紙・留めた袋・ノートパソコン）は、NASA の写真（iss042e136109・iss042e136094）に
+// 寄せて、決まった乱数で置く。デスティニーには、ロボットアームの操作卓と自転車こぎの運動器具（CEVIS）がある。乗組員は描かない。
+// 資料に基づく所と、推定・簡略化した所の線引きは docs/iss.md。
 
 import * as THREE from '../../vendor/three/three.module.min.js';
 import { rng, canvasTexture, mottle, Builder, strut } from './kit.js';
@@ -43,7 +45,7 @@ const FACE = { deck: 0, plus: 2, overhead: 4, minus: 6 };
 // ---------------------------------------------------------------------------
 // 模様（canvas）
 // ---------------------------------------------------------------------------
-const RACK_KINDS = 6;
+const RACK_KINDS = 7;
 /** ラックの正面（1 台 = 幅 1.05 m × 高さ 約 1.6 m）を、種類ごとに横に並べた 1 枚の絵 */
 function rackAtlas() {
   const W = 256, H = 512;
@@ -54,7 +56,7 @@ function rackAtlas() {
       ctx.translate(x0, 0);
       ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
       // 地の色（白に近い灰色〜生成り）と、かすかなむら
-      const base = [[210, 209, 202], [200, 202, 203], [212, 208, 196], [196, 198, 201], [208, 208, 203], [204, 202, 193]][k];
+      const base = [[210, 209, 202], [200, 202, 203], [212, 208, 196], [196, 198, 201], [208, 208, 203], [204, 202, 193], [206, 204, 196]][k];
       ctx.fillStyle = `rgb(${base})`; ctx.fillRect(0, 0, W, H);
       mottle(ctx, W, H, r, 50, q => [base[0] - 26 + q() * 30, base[1] - 26 + q() * 30, base[2] - 26 + q() * 30], 0.2, 20, 90);
       const line = (a, b, c, d, style = 'rgba(40,42,48,0.55)', w = 1.5) => { ctx.strokeStyle = style; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(c, d); ctx.stroke(); };
@@ -104,6 +106,17 @@ function rackAtlas() {
         panel(m + 2, 14, W - 2 * m - 4, 240); screws(m + 2, 14, W - 2 * m - 4, 240);
         panel(m + 2, 260, W - 2 * m - 4, 238); screws(m + 2, 260, W - 2 * m - 4, 238);
         ctx.fillStyle = 'rgba(60,64,72,0.8)'; ctx.beginPath(); ctx.arc(W - m - 34, 290, 9, 0, 7); ctx.fill();
+      } else if (k === 6) {
+        // 茶色の布の覆い（写真 iss030e032829・iss039e014696 の、デスティニーのラックの前の覆い）: 白い縁取りと、留める帯
+        for (let row = 0; row < 2; row++) {
+          const y = 14 + row * 246, h = 236;
+          ctx.fillStyle = '#f0eee6'; ctx.fillRect(m + 4, y, W - 2 * m - 8, h);
+          ctx.fillStyle = '#8a5a33'; ctx.fillRect(m + 14, y + 10, W - 2 * m - 28, h - 20);
+          mottle(ctx, W, H, r, 30, q => [120 + q() * 30, 78 + q() * 20, 44 + q() * 16], 0.25, 10, 40);
+          ctx.fillStyle = 'rgba(240,238,230,0.95)';
+          ctx.fillRect(m + 14, y + h * 0.48, W - 2 * m - 28, 7);
+          for (const x of [m + 40, W - m - 48]) ctx.fillRect(x, y, 8, h);
+        }
       } else {
         // 収納の袋を並べた面（白い布の袋を、帯で留めてある）
         for (let row = 0; row < 3; row++) for (let col = 0; col < 2; col++) {
@@ -113,6 +126,27 @@ function rackAtlas() {
           ctx.strokeStyle = 'rgba(80,78,70,0.55)'; ctx.lineWidth = 1.5; ctx.stroke();
           line(x + 8, y + h * 0.3, x + w - 8, y + h * 0.3, 'rgba(100,98,90,0.6)', 1);
           ctx.fillStyle = 'rgba(46,78,140,0.8)'; ctx.fillRect(x + w / 2 - 4, y, 8, h);
+        }
+      }
+      // 貼ってある札（写真では、ラックの場所の名前・中身の札・バーコード・注意の縞が、あちこちに貼ってある。文字は入れず、線で表す）
+      for (let i = 0, n = 3 + (r() * 3 | 0); i < n; i++) {
+        const w = 26 + r() * 40, h = 12 + r() * 16, x = m + 6 + r() * (W - 2 * m - 12 - w), y = 10 + r() * (H - 20 - h), kind = r();
+        if (kind < 0.55) {
+          ctx.fillStyle = 'rgba(246,245,238,0.96)'; ctx.fillRect(x, y, w, h);
+          ctx.fillStyle = 'rgba(30,32,36,0.7)';
+          for (let l = 0; l < Math.floor(h / 6); l++) ctx.fillRect(x + 3, y + 3 + l * 6, (w - 6) * (0.4 + r() * 0.6), 1.6);
+        } else if (kind < 0.75) {
+          ctx.fillStyle = 'rgba(250,250,246,0.95)'; ctx.fillRect(x, y, w, 14);
+          ctx.fillStyle = 'rgba(20,20,22,0.85)';
+          for (let bx = x + 3; bx < x + w - 3; bx += 1 + (r() * 3 | 0)) ctx.fillRect(bx, y + 2, r() < 0.5 ? 1 : 2, 9);
+        } else if (kind < 0.88) {
+          ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, 10); ctx.clip();
+          ctx.fillStyle = '#e8b520'; ctx.fillRect(x, y, w, 10);
+          ctx.fillStyle = '#1a1a1a'; for (let sx = x - 10; sx < x + w; sx += 10) { ctx.beginPath(); ctx.moveTo(sx, y + 10); ctx.lineTo(sx + 5, y); ctx.lineTo(sx + 10, y); ctx.lineTo(sx + 5, y + 10); ctx.fill(); }
+          ctx.restore();
+        } else {
+          ctx.fillStyle = 'rgba(176,40,36,0.9)'; ctx.fillRect(x, y, w * 0.6, 9);
+          ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.fillRect(x + 3, y + 3, w * 0.6 - 6, 1.5);
         }
       }
       // 左右の柱（穴の並んだ取り付け用のレール）と、縁の陰
@@ -165,6 +199,79 @@ function hatchTexture() {
       const p = [[t * w, 26], [w - 26, t * h], [t * w, h - 26], [26, t * h]][k];
       ctx.fillRect(p[0] - 7, p[1] - 5, 14, 10);
     }
+  }, { repeat: false });
+}
+const PAPER_KINDS = 4;
+/** 貼り紙（作業の手順書・確認表・黄色の札・付箋）を横に並べた絵。文字は入れず、灰色の線で表す */
+function paperAtlas() {
+  const W = 128, H = 160;
+  return canvasTexture(W * PAPER_KINDS, H, ctx => {
+    for (let k = 0; k < PAPER_KINDS; k++) {
+      const r = rng(300 + k), x0 = k * W;
+      ctx.fillStyle = ['#f3f1e8', '#eef0ee', '#f2d64a', '#f6efa8'][k]; ctx.fillRect(x0, 0, W, H);
+      ctx.fillStyle = 'rgba(40,40,44,0.75)';
+      if (k < 2) {
+        ctx.fillRect(x0 + 10, 10, W * 0.55, 5);                                      // 見出し
+        for (let y = 26; y < H - 10; y += 7) if (r() > 0.12) ctx.fillRect(x0 + 10 + (r() < 0.2 ? 8 : 0), y, (W - 22) * (0.35 + r() * 0.65), 2);
+        if (k === 1) for (let y = 30; y < H - 20; y += 14) { ctx.strokeStyle = 'rgba(40,40,44,0.6)'; ctx.strokeRect(x0 + W - 22, y, 8, 8); }
+      } else {
+        for (let y = 18; y < H * 0.7; y += 12) ctx.fillRect(x0 + 12, y, (W - 24) * (0.4 + r() * 0.6), 3);
+      }
+      ctx.fillStyle = 'rgba(210,212,208,0.55)'; ctx.fillRect(x0 + W * 0.35, 0, W * 0.3, 8);     // 留めてあるテープ
+    }
+  }, { repeat: false });
+}
+export const SCREEN_KINDS = 4;
+/** 画面に映っているもの（操作の画面・表・外のカメラの映像・地図）を横に並べた絵。自ら光る（emissiveMap）。文字は入れない。キューポラの中（issInterior.js）も使う */
+export function screenAtlas() {
+  const W = 128, H = 96;
+  return canvasTexture(W * SCREEN_KINDS, H, ctx => {
+    for (let k = 0; k < SCREEN_KINDS; k++) {
+      const r = rng(500 + k), x0 = k * W;
+      ctx.save(); ctx.translate(x0, 0); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
+      if (k === 0) {
+        // 操作の画面: 明るい灰色の地に、窓と表と押しボタン
+        ctx.fillStyle = '#c9cfd6'; ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = '#2b4f86'; ctx.fillRect(0, 0, W, 8);
+        for (let i = 0; i < 9; i++) { ctx.fillStyle = r() < 0.2 ? '#3c8a52' : '#e9ecef'; ctx.fillRect(6 + (i % 3) * 40, 14 + (i / 3 | 0) * 16, 34, 11); }
+        ctx.fillStyle = '#5a6470'; for (let y = 64; y < H - 4; y += 5) ctx.fillRect(6, y, 40 + r() * 70, 1.5);
+      } else if (k === 1) {
+        // 表: 濃い青の地に、行の並び
+        ctx.fillStyle = '#0f1d33'; ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = '#7fa6d6'; for (let y = 6; y < H - 4; y += 6) ctx.fillRect(6, y, 20 + r() * 90, 2);
+        ctx.fillStyle = '#d9c45a'; ctx.fillRect(W - 30, 10, 22, 8);
+      } else if (k === 2) {
+        // 外のカメラの映像（ロボットアームと機体の白い面。緑がかった灰色）
+        const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#0a0d10'); g.addColorStop(1, '#3d4a48'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = '#b9c2bd'; ctx.beginPath(); ctx.moveTo(10, H); ctx.lineTo(60, 40); ctx.lineTo(74, 46); ctx.lineTo(30, H); ctx.fill();
+        ctx.fillStyle = '#8f9a96'; ctx.fillRect(56, 30, 26, 18);
+        ctx.strokeStyle = 'rgba(220,240,220,0.8)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(W / 2 - 10, H / 2); ctx.lineTo(W / 2 + 10, H / 2); ctx.moveTo(W / 2, H / 2 - 10); ctx.lineTo(W / 2, H / 2 + 10); ctx.stroke();
+      } else {
+        // 地図（ISS の位置の表示: 濃い地に大陸の形のむらと、軌道の波線）
+        ctx.fillStyle = '#10243a'; ctx.fillRect(0, 0, W, H);
+        mottle(ctx, W, H, r, 14, q => [70 + q() * 30, 110 + q() * 30, 70 + q() * 20], 0.8, 6, 16);
+        ctx.strokeStyle = '#f0d050'; ctx.lineWidth = 1.5; ctx.beginPath();
+        for (let x = 0; x <= W; x += 2) { const y = H / 2 - Math.sin(x / W * 2 * Math.PI + 1) * H * 0.3; x ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }, { repeat: false });
+}
+/** 操作盤（ロボットアームの操作卓の、押しボタンの並んだ面）: 黒い地に灰色のボタン、赤と白の縞 */
+export function buttonPanelTexture() {
+  return canvasTexture(256, 128, (ctx, w, h) => {
+    const r = rng(41);
+    ctx.fillStyle = '#16181c'; ctx.fillRect(0, 0, w, h);
+    for (let row = 0; row < 4; row++) for (let col = 0; col < 9; col++) {
+      if (row === 3 && col > 5) continue;
+      const x = 12 + col * 26, y = 12 + row * 24;
+      ctx.fillStyle = '#9aa0a8'; ctx.fillRect(x, y, 16, 12);
+      ctx.fillStyle = r() < 0.15 ? '#7fe08a' : '#2a2d33'; ctx.fillRect(x + 3, y + 2, 10, 3);
+    }
+    ctx.save(); ctx.beginPath(); ctx.rect(170, 92, 76, 22); ctx.clip();
+    for (let x = 150; x < 260; x += 12) { ctx.fillStyle = '#c8302a'; ctx.beginPath(); ctx.moveTo(x, 114); ctx.lineTo(x + 6, 92); ctx.lineTo(x + 12, 92); ctx.lineTo(x + 6, 114); ctx.fill(); }
+    ctx.restore();
+    ctx.strokeStyle = '#3a3d44'; ctx.lineWidth = 3; ctx.strokeRect(2, 2, w - 4, h - 4);
   }, { repeat: false });
 }
 
@@ -235,15 +342,23 @@ export function createStationInterior() {
     rack: std({ map: rackAtlas() }),
     fabric: std({ map: fabricTexture() }),
     standoff: std({ color: 0xb9bcc0, roughness: 0.7 }),
-    frame: std({ color: 0x8c9096, roughness: 0.45, metalness: 0.5 }),
+    // ハッチの枠: 写真では、白っぽい金属の縁（金属らしさを強くすると、映り込む周りが無いので暗く沈む）
+    frame: std({ color: 0xb4b8be, roughness: 0.45, metalness: 0.25 }),
     dark: std({ color: 0x191b20, roughness: 0.6 }),
     hatch: std({ map: hatchTexture(), roughness: 0.6, metalness: 0.2 }),
-    rail: std({ color: 0x3a5788, roughness: 0.55 }),
+    // 手すり・縁の帯: 写真の青いアルマイトの色（iss039e014696・iss038e013587）
+    rail: std({ color: 0x2c6fbe, roughness: 0.45 }),
     lamp: new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xfff4e0, emissiveIntensity: 1.7 }),
     screen: new THREE.MeshStandardMaterial({ color: 0x06080c, emissive: 0x6f9fd8, emissiveIntensity: 0.5, roughness: 0.3 }),
+    display: new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: screenAtlas(), emissiveIntensity: 0.75, roughness: 0.25, side: THREE.DoubleSide }),
+    buttons: std({ map: buttonPanelTexture(), roughness: 0.6 }),
+    paper: std({ map: paperAtlas(), roughness: 0.9 }),
     black: std({ color: 0x0c0d10, roughness: 0.5 }),
     bag: std({ color: 0xe6e3d6, roughness: 0.95 }),
+    cable: std({ color: 0xe2e1da, roughness: 0.7 }),
+    seal: std({ color: 0x8a3a2c, roughness: 0.6 }),
     metal: std({ color: 0x9a9ea6, roughness: 0.4, metalness: 0.6 }),
+    gray: std({ color: 0x6d7178, roughness: 0.5, metalness: 0.3 }),
     red: std({ color: 0x9c2f2a, roughness: 0.6 }),
     glass: new THREE.MeshStandardMaterial({ color: 0x8fb4d8, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.06, depthWrite: false }),
   };
@@ -253,7 +368,7 @@ export function createStationInterior() {
 
   // ---- 部品 ----
   /** 通路の壁（八角形の筒）を s0〜s1 に張る。faces は面ごとの中身: 'rack'（既定）・'fabric'・null（張らない。口の区画が自分で張る） */
-  function aisle(F, s0, s1, { racks = null, faces = {}, lights = true, handrails = true, cables = true, bags = true } = {}) {
+  function aisle(F, s0, s1, { racks = null, faces = {}, lights = true, handrails = true, cables = true, bags = true, mess = true } = {}) {
     const len = s1 - s0, n = racks ? Math.max(1, Math.round(len / BAY)) : 1, ds = len / n;
     for (let f = 0; f < 8; f++) {
       const [a0, b0] = OCT[f], [a1, b1] = OCT[(f + 1) % 8];
@@ -302,6 +417,20 @@ export function createStationInterior() {
         prev = p;
       }
     }
+    // 面の雑然さ（呼ぶ側が別のもので埋める場所 = 番号が負、と、張らない面は除く。布の壁の短い区画にも置く）
+    if (mess && (racks || len >= 0.6)) clutter(F, s0, s1, racks ? n : Math.max(1, Math.round(len / BAY)), (f, k) => {
+      const name = Object.keys(FACE).find(q => FACE[q] === f);
+      return (name in faces && faces[name] === null) || (racks?.[name]?.[k] ?? 0) < 0;
+    });
+    // 天井の側の配線の束（写真では、白いケーブルが束になって、天井の角の留め具の間にたるんでいる）
+    if (cables && racks && len > 1.2) for (const f of [3, 5]) {
+      const [a, b] = OCT[f], n3 = Math.max(2, Math.round(len / 0.7));
+      for (let i = 0; i < n3; i++) {
+        const sa = s0 + len * i / n3, sb = s0 + len * (i + 1) / n3, k0 = 0.93;
+        const p0 = F.at(sa, a * k0, b * k0), p1 = F.at(sb, a * k0, b * k0);
+        for (let j = 0; j < 3; j++) cable(B.cable, p0.clone().addScaledVector(F.w, -j * 0.012), p1.clone().addScaledVector(F.w, -j * 0.012), F.at(0, -a, -b).sub(F.o).normalize().multiplyScalar(0.04 + 0.03 * j + rand() * 0.04), 0.006, 6);
+      }
+    }
     // 端の区画（ラックの無い所）には、留めてある収納の袋
     if (bags && !racks && len >= 0.5) {
       const f = [0, 2, 4, 6][Math.floor(rand() * 4)];
@@ -313,7 +442,7 @@ export function createStationInterior() {
     const o = F.at(s, 0, 0);
     plate(B.fabric, o, F.v, F.w, OCT, hatch ? HATCH_PTS : null, 0.9);
     if (!hatch) return;
-    hatchFrame(o, F.v, F.w, hatch === 'closed');
+    hatchFrame(o, F.v, F.w, hatch === 'closed', true);
     // 口の両わきの手すり（くぐる時につかむ）
     for (const a of [-(HATCH + 0.2), HATCH + 0.2]) {
       const p0 = F.at(s + dir * 0.06, a, -0.3), p1 = F.at(s + dir * 0.06, a, 0.3);
@@ -322,10 +451,17 @@ export function createStationInterior() {
     }
   }
   /** ハッチの枠（口のまわりの金属の縁）。closed なら、扉でふさぐ */
-  function hatchFrame(o, ex, ey, closed) {
+  function hatchFrame(o, ex, ey, closed, blue = false) {
     const ez = new THREE.Vector3().crossVectors(ex, ey);
     const outer = roundedSquare(HATCH + 0.09, HATCH_R + 0.05);
     for (const d of [-0.012, 0.012]) plate(B.frame, o.clone().addScaledVector(ez, d), ex, ey, outer, HATCH_PTS);
+    // 写真の口のまわり: 内側の縁に赤茶の封じの線。モジュールの端の壁の口（blue）は、外側に青い縁取りの帯
+    // （デスティニーの前の端の写真 iss039e014696・iss030e032829 で見えるもの。結合部の横の口では確かめていないので付けない）
+    const seal = roundedSquare(HATCH + 0.018, HATCH_R + 0.01), blueIn = roundedSquare(HATCH + 0.095, HATCH_R + 0.05), blueOut = roundedSquare(HATCH + 0.12, HATCH_R + 0.065);
+    for (const d of [-0.02, 0.02]) {
+      plate(B.seal, o.clone().addScaledVector(ez, d), ex, ey, seal, HATCH_PTS);
+      if (blue) plate(B.rail, o.clone().addScaledVector(ez, d * 0.6), ex, ey, blueOut, blueIn);
+    }
     if (closed) {
       const g = new THREE.ShapeGeometry(new THREE.Shape(HATCH_PTS.map(p => new THREE.Vector2(p[0], p[1]))));
       const uv = g.attributes.uv;
@@ -350,7 +486,9 @@ export function createStationInterior() {
   function portBay(F, s0, s1, ports) {
     const centers = {};
     for (const name of Object.keys(FACE)) centers[name] = facePanel(F, s0, s1, name, ports[name] ?? 'wall');
-    aisle(F, s0, s1, { faces: { deck: null, plus: null, overhead: null, minus: null }, handrails: false, bags: false });
+    aisle(F, s0, s1, { faces: { deck: null, plus: null, overhead: null, minus: null }, handrails: false, bags: false, mess: false });
+    // 口の無い面（布の壁）には、ほかの面と同じ雑然さ
+    clutter(F, s0, s1, 1, f => (ports[Object.keys(FACE).find(q => FACE[q] === f)] ?? 'wall') !== 'wall');
     return centers;
   }
   /** 通路の 1 つの面（s0〜s1）を、布の壁で張る。kind: 'open'（ハッチの口）・'closed'（閉じたハッチ）・'wall' */
@@ -381,9 +519,71 @@ export function createStationInterior() {
     const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(F.u, ey, ez));
     const p = F.at(s, ma * k, mb * k).addScaledVector(ey, shift);
     box(B.black, p, 0.36, 0.25, 0.016, q);
-    box(B.screen, p.clone().addScaledVector(ez, -0.009), 0.32, 0.2, 0.002, q);
-    box(B.black, p.clone().addScaledVector(ey, -0.13).addScaledVector(ez, -0.11), 0.36, 0.016, 0.24, q);
-    B.metal.add(...strut(p.clone().addScaledVector(ez, 0.01), F.at(s, ma, mb).addScaledVector(ey, shift), 0.012, 6));
+    // 画面は、通路の側（軸に近い側）の面に貼る
+    const inn = ez.clone().multiplyScalar(ez.dot(F.at(s, 0, 0).sub(p)) > 0 ? 1 : -1);
+    screenQuad(p.clone().addScaledVector(inn, 0.0095), F.u, ey, 0.32, 0.2, Math.floor(rand() * SCREEN_KINDS));
+    box(B.black, p.clone().addScaledVector(ey, -0.13).addScaledVector(inn, 0.11), 0.36, 0.016, 0.24, q);
+    B.metal.add(...strut(p.clone().addScaledVector(inn, -0.01), F.at(s, ma, mb).addScaledVector(ey, shift), 0.012, 6));
+  }
+  /** 画面（自ら光る板）。c = 中心、ex・ey = 面の中の向き、kind = 絵の種類 */
+  function screenQuad(c, ex, ey, w, h, kind) {
+    const u0 = kind / SCREEN_KINDS, u1 = (kind + 1) / SCREEN_KINDS;
+    const P = (a, b) => c.clone().addScaledVector(ex, a * w / 2).addScaledVector(ey, b * h / 2);
+    quad(B.display, P(-1, -1), P(1, -1), P(1, 1), P(-1, 1), [u0, 0, u1, 0, u1, 1, u0, 1]);
+  }
+  /**
+   * 通路の偶数の面（0 = 床・2 = 横（+v）・4 = 天井・6 = 横（−v））の上の点。s = 軸に沿った位置、t = 面の中の横の位置（−1〜1。
+   * 面の 2 つの角）、h = 面から通路の側へ浮かせる量
+   */
+  function onFace(F, s, f, t, h = 0) {
+    const [a0, b0] = OCT[f], [a1, b1] = OCT[(f + 1) % 8], ma = (a0 + a1) / 2, mb = (b0 + b1) / 2, n = Math.hypot(ma, mb);
+    return F.at(s, ma + (a1 - a0) / 2 * t - ma / n * h, mb + (b1 - b0) / 2 * t - mb / n * h);
+  }
+  /** 面の向き: ex = 軸、ey = 面の中の横、ez = 通路の側（面から軸へ向かう向き）。ex・ey・ez は右手系 */
+  function faceBasis(F, f) {
+    const [a0, b0] = OCT[f], [a1, b1] = OCT[(f + 1) % 8], ma = (a0 + a1) / 2, mb = (b0 + b1) / 2;
+    const ez = F.at(0, -ma, -mb).sub(F.o).normalize(), ex = F.u.clone(), ey = new THREE.Vector3().crossVectors(ez, ex);
+    return { ex, ey, ez };
+  }
+  /** 貼り紙（テープで留めた紙・札）を、面の上に、少し傾けて貼る */
+  function paper(F, s, f, t, w, h, rot, kind) {
+    const { ex, ey } = faceBasis(F, f), c = onFace(F, s, f, t, 0.004);
+    const cx = ex.clone().multiplyScalar(Math.cos(rot)).addScaledVector(ey, Math.sin(rot)), cy = ey.clone().multiplyScalar(Math.cos(rot)).addScaledVector(ex, -Math.sin(rot));
+    const P = (a, b) => c.clone().addScaledVector(cx, a * w / 2).addScaledVector(cy, b * h / 2);
+    const u0 = kind / PAPER_KINDS, u1 = (kind + 1) / PAPER_KINDS;
+    quad(B.paper, P(-1, -1), P(1, -1), P(1, 1), P(-1, 1), [u0, 0, u1, 0, u1, 1, u0, 1]);
+  }
+  /** たるんだケーブル: p0 から p1 へ、bulge（ベクトル）の向きにふくらんだ弧を、細い棒をつないで描く */
+  function cable(b, p0, p1, bulge, r = 0.006, n = 8) {
+    let prev = p0;
+    for (let i = 1; i <= n; i++) {
+      const t = i / n, p = p0.clone().lerp(p1, t).addScaledVector(bulge, Math.sin(Math.PI * t));
+      b.add(...strut(prev, p, r, 5));
+      prev = p;
+    }
+  }
+  /**
+   * 雑然さ（写真 iss042e136109・iss042e136094 の、ラックの前の様子）: ラックの面ごとに、決まった乱数で、
+   * 貼り紙、スタンドオフから出てラックの正面へつながるケーブルの輪、留めた袋を置く
+   */
+  function clutter(F, s0, s1, n, skip) {
+    const ds = (s1 - s0) / n;
+    for (let k = 0; k < n; k++) for (const f of [0, 2, 4, 6]) {
+      if (skip(f, k)) continue;
+      const s = s0 + (k + 0.5) * ds, { ez } = faceBasis(F, f);
+      for (let i = 0, m = rand() < 0.7 ? 1 + (rand() * 3 | 0) : 0; i < m; i++) {
+        const kind = Math.floor(rand() * PAPER_KINDS), big = kind < 2;
+        paper(F, s + (rand() - 0.5) * ds * 0.7, f, (rand() - 0.5) * 1.3, big ? 0.15 : 0.08, big ? 0.2 : 0.08, (rand() - 0.5) * 0.25, kind);
+      }
+      if (rand() < 0.6) {
+        const side = rand() < 0.5 ? -1 : 1, mat = rand() < 0.7 ? B.cable : rand() < 0.5 ? B.dark : B.rail;
+        const p0 = onFace(F, s + (rand() - 0.5) * ds * 0.6, f, side * 0.99, 0.01);
+        const p1 = onFace(F, s + (rand() - 0.5) * ds * 0.6, f, side * (0.1 + rand() * 0.6), 0.03);
+        cable(mat, p0, p1, ez.clone().multiplyScalar(0.06 + rand() * 0.14).addScaledVector(F.u, (rand() - 0.5) * 0.2), 0.005 + rand() * 0.004);
+        if (rand() < 0.4) cable(B.cable, p0, onFace(F, s + (rand() - 0.5) * ds * 0.6, f, side * (0.2 + rand() * 0.6), 0.03), ez.clone().multiplyScalar(0.05 + rand() * 0.1), 0.004);
+      }
+      if (rand() < 0.1) bag(F, s + (rand() - 0.5) * ds * 0.4, f, [0.42 + rand() * 0.15, 0.3 + rand() * 0.12, 0.2 + rand() * 0.08], (rand() - 0.5) * 0.5);
+    }
   }
 
   // ---- 前後の列: ユニティ → デスティニー → ハーモニー（軸は +X）----
@@ -415,7 +615,13 @@ export function createStationInterior() {
     const s0 = L.destiny[0] + END, s1 = L.destiny[1] - END, r0 = s0 + 0.65, r1 = r0 + 6 * BAY;
     bulkhead(FX, s0, 'open', 1);
     aisle(FX, s0, r0, {});
-    aisle(FX, r0, r1, { racks: { deck: [4, 1, -1, 0, 1, 4], plus: [3, 3, 0, 3, 1, 0], overhead: [1, 2, 0, 1, 2, 5], minus: [0, 3, 3, 1, 3, 3] } });
+    // ラックの場所の番号は、後ろ（ユニティの側）から 1〜6 と見た（推定。docs/iss.md）。床の 3 番 = 窓、左舷の 5 番 = ロボットアームの操作卓、
+    // 床の 4 番の前 = 自転車こぎの運動器具（CEVIS）
+    aisle(FX, r0, r1, { racks: { deck: [4, 1, -1, -1, 1, 4], plus: [3, 3, 0, 3, 1, 6], overhead: [1, 2, 0, 1, 2, 5], minus: [6, 3, 6, 1, -1, 3] } });
+    rackFace(FX, r0 + 3 * BAY, r0 + 4 * BAY, 0, 4);
+    rackFace(FX, r0 + 4 * BAY, r0 + 5 * BAY, 6, 1);
+    robotics(FX, r0 + 4.5 * BAY);
+    cevis(FX, r0 + 3.5 * BAY);
     aisle(FX, r1, s1, {});
     bulkhead(FX, s1, 'open', -1);
     // 窓: 床のラック 1 台ぶんを、丸い口の開いた板にして、外板まで暗い筒を通す（筒の底は開いていて、地球が見える）
@@ -427,7 +633,7 @@ export function createStationInterior() {
     plate(B.frame, o.clone().add(V(0, 0.006, 0)), FX.u, FX.v, rim, rimIn);
     B.glass.add(new THREE.CircleGeometry(wr, 28), new THREE.Matrix4().makeRotationX(-Math.PI / 2).setPosition(V(labWindowX, Y0 - 2.1, 0)));
     // 作業の跡: ノートパソコンと、留めてある袋
-    laptop(FX, r0 + 1.5 * BAY, 2, 0.25); laptop(FX, r0 + 4.5 * BAY, 6, -0.1); laptop(FX, r0 + 3.5 * BAY, 4, 0.3);
+    laptop(FX, r0 + 1.5 * BAY, 2, 0.25); laptop(FX, r0 + 0.5 * BAY, 6, -0.1); laptop(FX, r0 + 3.5 * BAY, 4, 0.3); laptop(FX, r0 + 5.5 * BAY, 2, -0.2);
     bag(FX, r0 + 5.5 * BAY, 0, [0.6, 0.5, 0.3], 0.2); bag(FX, r0 + 0.5 * BAY, 0, [0.5, 0.45, 0.28], -0.3);
   }
   tunnel(V(L.destiny[1] - END, Y0, 0), V(L.harmony[0] + END, Y0, 0), FX.v, FX.w);
@@ -460,6 +666,77 @@ export function createStationInterior() {
     const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(F.u, ey, ez));
     box(B.metal, o.clone().addScaledVector(inn, 0.03).addScaledVector(F.u, 0.22), 0.03, 0.16, 0.03, q);
     box(B.standoff, o.clone().addScaledVector(inn, 0.008).addScaledVector(ey, 0.66), 0.36, 0.06, 0.004, q);
+  }
+  /** ラック 1 台の正面（aisle が番号を負にして空けた場所を、呼ぶ側が埋める） */
+  function rackFace(F, s0, s1, f, kind) {
+    const [a0, b0] = OCT[f], [a1, b1] = OCT[(f + 1) % 8], u0 = kind / RACK_KINDS, u1 = (kind + 1) / RACK_KINDS;
+    quad(B.rack, F.at(s0, a0, b0), F.at(s1, a0, b0), F.at(s1, a1, b1), F.at(s0, a1, b1), [u0, 0, u1, 0, u1, 1, u0, 1]);
+  }
+  /**
+   * ロボットアーム（カナダアーム 2）の操作卓。デスティニーの左舷（−v の面）のラックの前に組む。
+   * 形は写真 iss038e019276 に寄せた: 上にノートパソコン 3 台、その下に小さな表示器 3 台、下の段に押しボタンの操作盤、
+   * 平行に動かす操作桿（銀色の箱）、ノートパソコン、回す操作桿（握り）。写真の札「LAB1P5」から、左舷の 5 番の場所に置いた
+   */
+  function robotics(F, s) {
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(F.u, F.w, F.v));
+    const P = (ds, b, h) => F.at(s + ds, -HW + h, b);                     // 軸に沿って ds、高さ b、壁から通路へ h
+    box(B.gray, P(0, 0, 0.012), 1.0, 1.4, 0.02, q);                       // 取り付けの板
+    const lap = (ds, b, kind) => {
+      box(B.black, P(ds, b, 0.1), 0.32, 0.22, 0.014, q);
+      screenQuad(P(ds, b, 0.108), F.u, F.w, 0.29, 0.18, kind);
+      box(B.black, P(ds, b - 0.115, 0.215), 0.32, 0.014, 0.23, q);
+      box(B.gray, P(ds, b - 0.107, 0.225), 0.28, 0.003, 0.12, q);        // キーボード
+      B.metal.add(...strut(P(ds, b - 0.12, 0.13), P(ds, b - 0.14, 0.02), 0.01, 6));
+    };
+    for (const [i, ds] of [-0.34, 0, 0.34].entries()) lap(ds, 0.45, [0, 1, 3][i]);
+    for (const ds of [-0.29, 0, 0.29]) {
+      box(B.black, P(ds, 0.06, 0.06), 0.27, 0.2, 0.05, q);
+      screenQuad(P(ds, 0.065, 0.086), F.u, F.w, 0.21, 0.155, 2);
+      B.metal.add(...strut(P(ds, 0.06, 0.035), P(ds, 0.06, 0.02), 0.012, 6));
+    }
+    // 操作盤（押しボタンの並んだ面）
+    box(B.black, P(-0.3, -0.3, 0.07), 0.42, 0.24, 0.12, q);
+    quad(B.buttons, P(-0.51, -0.42, 0.131), P(-0.09, -0.42, 0.131), P(-0.09, -0.18, 0.131), P(-0.51, -0.18, 0.131));
+    // 平行に動かす操作桿（銀色の箱と T 字のつまみ）と、回す操作桿（握り）
+    box(B.metal, P(0, -0.2, 0.07), 0.15, 0.14, 0.1, q);
+    B.black.add(...strut(P(0, -0.2, 0.12), P(0, -0.2, 0.18), 0.018, 8));
+    B.black.add(...strut(P(-0.05, -0.2, 0.18), P(0.05, -0.2, 0.18), 0.012, 6));
+    lap(0.28, -0.26, 0);
+    box(B.black, P(0.47, -0.42, 0.05), 0.09, 0.08, 0.08, q);
+    B.black.add(...strut(P(0.47, -0.42, 0.09), P(0.47, -0.33, 0.21), 0.022, 8));
+    // 機器をつなぐケーブル（白と黒が、操作卓のまわりで輪になっている）
+    for (const [x0, y0, x1, y1, c] of [[-0.45, 0.3, -0.5, -0.1, 'cable'], [0.45, 0.32, 0.5, 0.0, 'cable'], [-0.1, -0.05, 0.15, -0.12, 'dark'], [0.2, 0.25, 0.42, -0.2, 'cable'], [-0.2, -0.45, 0.05, -0.55, 'dark'], [0.38, 0.05, 0.5, -0.5, 'rail']]) {
+      cable(B[c], P(x0, y0, 0.03), P(x1, y1, 0.03), F.v.clone().multiplyScalar(0.08 + rand() * 0.08).addScaledVector(F.u, 0.05), 0.006);
+    }
+    paper(F, s - 0.45, 6, -0.92, 0.12, 0.16, 0.05, 0);
+    paper(F, s + 0.4, 6, 0.85, 0.08, 0.08, -0.1, 3);
+  }
+  /**
+   * 自転車こぎの運動器具（CEVIS）。デスティニーの床に据える。写真（iss030e032829・iss039e014696）の形に寄せた:
+   * 白い布で覆った箱（こぐ時の負荷を作る本体）の両わきにペダル、手前に灰色の柱と握り。座る所は無い（体を帯で留めて、こぐ）
+   */
+  function cevis(F, s) {
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(F.u, F.w, F.v));
+    const P = (ds, a, h) => F.at(s + ds, a - 0.15, -HW + h);              // 軸に沿って ds、横へ a（左舷へ 0.15 m 寄せる）、床から h
+    box(B.bag, P(0.05, -0.15, 0.17), 0.62, 0.32, 0.38, q);
+    for (const d of [-0.2, 0.2]) box(B.gray, P(0.05 + d, -0.15, 0.17), 0.025, 0.33, 0.39, q);     // 留める帯
+    box(B.gray, P(0.05, -0.15, 0.01), 0.7, 0.02, 0.44, q);                // 床の取り付け台
+    // ペダル: 回る軸から、両側へ逆向きのクランク
+    const axle = P(0.2, -0.15, 0.2);
+    for (const side of [-1, 1]) {
+      const ang = side > 0 ? 0.7 : 0.7 + Math.PI, hub = axle.clone().addScaledVector(F.v, side * 0.215);
+      const end = hub.clone().addScaledVector(F.u, 0.17 * Math.cos(ang)).addScaledVector(F.w, 0.17 * Math.sin(ang)).addScaledVector(F.v, side * 0.02);
+      B.metal.add(...strut(hub, end, 0.012, 6));
+      box(B.black, end.clone().addScaledVector(F.v, side * 0.05), 0.1, 0.025, 0.08, q);
+    }
+    // 手前の柱と握り、小さな表示器
+    for (const a of [-0.36, 0.06]) B.gray.add(...strut(P(-0.42, a, 0.02), P(-0.42, a, 0.6), 0.02, 8));
+    B.gray.add(...strut(P(-0.42, -0.36, 0.6), P(-0.42, 0.06, 0.6), 0.018, 8));
+    for (const a of [-0.36, 0.06]) B.black.add(...strut(P(-0.42, a, 0.55), P(-0.32, a, 0.55), 0.018, 8));
+    box(B.black, P(-0.42, -0.15, 0.66), 0.05, 0.1, 0.17, q);
+    screenQuad(P(-0.392, -0.15, 0.66), F.v, F.w, 0.14, 0.07, 0);
+    cable(B.dark, P(0.3, -0.05, 0.1), P(0.5, 0.3, 0.005), F.w.clone().multiplyScalar(0.08), 0.007);
+    cable(B.cable, P(-0.42, 0.08, 0.6), P(-0.2, 0.45, 0.005), F.u.clone().multiplyScalar(0.12), 0.005);
   }
 
   // ---- トランクウィリティ（第 3 結合部。ユニティの左舷。軸は −Z）----

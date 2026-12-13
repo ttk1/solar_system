@@ -11,7 +11,14 @@ import assert from 'node:assert/strict';
 import { iss, issStateAt, issInfo, geodetic, sunlight, jdToSim, ISS_RANGE, IssOrbit } from '../js/mission/iss.js';
 import { ISS_ANCHORS } from '../js/mission/issData.js';
 import { ISS_REF } from './iss_ref.mjs';
-import { DAY } from '../js/sim/constants.js';
+import { DAY, DEG } from '../js/sim/constants.js';
+import {
+  issSkyAt, issMagnitude, sunDirSampler, searchVisiblePass, passLatitudeLimit, DARK_SUN_ALT, MIN_PASS_ALT, PASS_SEARCH_DAYS,
+} from '../js/mission/issPass.js';
+import { runSync } from '../js/sim/events.js';
+import { PHYS_DT } from '../js/sim/nbody.js';
+import { EARTH, SUN } from '../js/sim/bodies.js';
+import { systemAt, utc, iso } from './helpers.mjs';
 
 const y = new Float64Array(6);
 // 参照値との差のしきい値（根拠は、下の「分布で判定」のテストの中）
@@ -142,4 +149,99 @@ test('直下点の値の範囲と、粗いアンカー（2 日おき）でも同
   const a = new Float64Array(6);
   coarse.stateAt(ISS_RANGE.start + 2 * DAY, a); issStateAt(ISS_RANGE.start + 2 * DAY, y);
   assert.ok(Math.hypot(a[0] - y[0], a[1] - y[1], a[2] - y[2]) < 5, 'アンカーの時刻で値が合わない');
+});
+
+// ---------------------------------------------------------------------------
+// 地表から見上げた ISS（js/mission/issPass.js）
+// 日時は、軌道のデータのうち実績の部分（2026-06-21。データの始まりは 2011-08-01 で固定なので、取り直しても範囲の中に残る）。
+// 夏至の前後の中緯度は、夜の間も ISS に日が当たり続ける時期で、見える通過が多い
+// ---------------------------------------------------------------------------
+const TOKYO = [35.68, 139.77];
+let skyCtx = null;
+/** 探索の出発の時刻と、地球から太陽への向き（系を 1 回だけ進めて、テストの間で使い回す） */
+function skyContext() {
+  if (skyCtx) return skyCtx;
+  const t0 = utc('2026-06-21T00:00:00Z');
+  const sys = systemAt('2026-06-21T00:00:00Z');
+  skyCtx = { t0, sys, sunAt: sunDirSampler(sys, t0, t0 + (PASS_SEARCH_DAYS + 1) * DAY) };
+  return skyCtx;
+}
+
+test('地表から見上げる ISS: 東京から見える次の通過が見つかり、その時刻に 3 つの条件が揃っている', () => {
+  const { t0, sunAt } = skyContext();
+  const r = runSync(searchVisiblePass(t0, ...TOKYO, sunAt));
+  assert.ok(r.pass, `見つからない（${r.reason}）`);
+  const p = r.pass, sun = [0, 0, 0];
+  console.log(`  次に見える通過: ${iso(p.tStart)} 〜 ${iso(p.tEnd)}、いちばん高い時 ${iso(p.tMax)} 方位 ${p.az.toFixed(0)}°・高度 ${p.alt.toFixed(1)}°・${p.mag.toFixed(1)} 等`);
+  assert.ok(p.tStart > t0 && p.tMax <= t0 + PASS_SEARCH_DAYS * DAY);
+  assert.ok(p.tStart <= p.tMax && p.tMax <= p.tEnd, '見え始め・いちばん高い時・見え終わりの順になっていない');
+  assert.ok(p.tEnd - p.tStart > 30 && p.tEnd - p.tStart < 12 * 60, `見えている長さ ${p.tEnd - p.tStart} 秒`);
+  const s = issSkyAt(p.tMax, ...TOKYO, sunAt(p.tMax, sun));
+  assert.ok(s.inRange && !s.predicted, 'データの実績の範囲の中のはず');
+  assert.ok(s.alt > 0, '(1) 地平線より上');
+  assert.ok(s.sunlit >= 0.5, '(2) 日が当たっている');
+  assert.ok(s.sunAlt < DARK_SUN_ALT, `(3) 空が暗い（太陽の高度 ${(s.sunAlt / DEG).toFixed(1)}°）`);
+  assert.ok(s.visible && s.alt >= MIN_PASS_ALT, `高度 ${(s.alt / DEG).toFixed(1)}°`);
+  // 見え始めの少し前・見え終わりの少し後は、見えない（境目を正しく求めている）
+  assert.ok(!issSkyAt(p.tStart - 2, ...TOKYO, sunAt(p.tStart - 2, sun)).visible, '見え始めの前なのに見える');
+  assert.ok(!issSkyAt(p.tEnd + 2, ...TOKYO, sunAt(p.tEnd + 2, sun)).visible, '見え終わりの後なのに見える');
+  // 高度 400 km の ISS は、高く昇る通過ほど近く、明るい: 距離は 2,500 km より近く、明るさは −5〜+3 等の間
+  assert.ok(s.range > 380e3 && s.range < 2500e3, `距離 ${s.range / 1e3} km`);
+  assert.ok(p.mag > -5 && p.mag < 3, `明るさ ${p.mag}`);
+  // 見つけた通過の途中から探し直すと、その通過は数えず、後の通過を見つける
+  const again = runSync(searchVisiblePass(p.tMax, ...TOKYO, sunAt));
+  assert.ok(!again.pass || again.pass.tStart > p.tEnd, '同じ通過をもう一度見つけた');
+});
+
+test('地表から見上げる ISS: 昼の通過は「見えない」。大気を描かない時（dark: false）だけ見える', () => {
+  const { t0, sunAt } = skyContext();
+  const sun = [0, 0, 0];
+  // 空の暗さを問わずに通過を順に探し、太陽が地平線の上にある時の通過を 1 つ見つける
+  let t = t0, day = null;
+  for (let i = 0; i < 40 && !day; i++) {
+    const r = runSync(searchVisiblePass(t, ...TOKYO, sunAt, { dark: false }));
+    assert.ok(r.pass, `通過が見つからない（${r.reason}）`);
+    if (issSkyAt(r.pass.tMax, ...TOKYO, sunAt(r.pass.tMax, sun)).sunAlt > 10 * DEG) day = r.pass;
+    t = r.pass.tEnd + 60;
+  }
+  assert.ok(day, '昼の通過が見つからない');
+  const lit = issSkyAt(day.tMax, ...TOKYO, sunAt(day.tMax, sun), { dark: false });
+  assert.ok(lit.visible && lit.alt > 0 && lit.sunlit >= 0.5);
+  const s = issSkyAt(day.tMax, ...TOKYO, sunAt(day.tMax, sun));
+  assert.equal(s.visible, false, '昼なのに見える');
+});
+
+test('地表から見上げる ISS: データの範囲の外と、緯度の高い地点では探さない', () => {
+  const { sunAt } = skyContext();
+  assert.equal(runSync(searchVisiblePass(ISS_RANGE.end + DAY, ...TOKYO, sunAt)).reason, 'range');
+  assert.equal(runSync(searchVisiblePass(ISS_RANGE.start - DAY, ...TOKYO, sunAt)).reason, 'range');
+  // 軌道の傾き 51.6° ＋ 高さ 10° に見える範囲（約 12〜13°）。昭和基地（南緯 69°）・北極点は届かない、ロンドンは届く
+  const lim = passLatitudeLimit();
+  assert.ok(lim > 63 && lim < 65.5, `届く緯度の上限 ${lim}°`);
+  assert.equal(runSync(searchVisiblePass(skyContext().t0, -69, 39.58, sunAt)).reason, 'latitude');
+  assert.equal(runSync(searchVisiblePass(skyContext().t0, 90, 0, sunAt)).reason, 'latitude');
+  // データの範囲の外は、軌道の上のどこにいるかが目安でしかないので、見えないものとして扱う
+  const s = issSkyAt(ISS_RANGE.end + DAY, ...TOKYO, [1, 0, 0], { dark: false });
+  assert.equal(s.inRange, false);
+  assert.equal(s.visible, false);
+});
+
+test('地表から見上げる ISS: 明るさの目安（いちばん明るい通過で −4 等ほど。遠いほど・横から照らされるほど暗い）', () => {
+  near(issMagnitude(500e3, 30 * DEG), -4, 0.2, '500 km・位相角 30° の等級');
+  assert.ok(issMagnitude(2000e3, 30 * DEG) > issMagnitude(500e3, 30 * DEG) + 2.9, '距離 4 倍で 3 等級ほど暗くなる');
+  assert.ok(issMagnitude(800e3, 120 * DEG) > issMagnitude(800e3, 60 * DEG), '位相角が大きいほど暗い');
+  assert.ok(Number.isFinite(issMagnitude(800e3, Math.PI)), '真後ろから照らされても、壊れた値にならない');
+});
+
+test('地表から見上げる ISS: 太陽の向きの補間（1 日おきの線形）は、系を直に進めた向きと 0.01° 以内で合う', () => {
+  const { t0, sys, sunAt } = skyContext();
+  const s = sys.clone(), out = [0, 0, 0];
+  for (const dt of [0.37 * DAY, 5.5 * DAY, 13.81 * DAY]) {
+    s.advanceTo(t0 + dt, PHYS_DT);
+    const p = s.p, e = EARTH * 3, o = SUN * 3;
+    const v = [p[o] - p[e], p[o + 1] - p[e + 1], p[o + 2] - p[e + 2]], d = Math.hypot(...v);
+    sunAt(t0 + dt, out);
+    const ang = Math.acos(Math.min(1, (v[0] * out[0] + v[1] * out[1] + v[2] * out[2]) / d)) / DEG;
+    assert.ok(ang < 0.01, `${dt / DAY} 日後の太陽の向きの差 ${ang}°`);
+  }
 });
