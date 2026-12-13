@@ -94,7 +94,10 @@ const BODY_FRAG = /* glsl */`
     vec3 albedo = mix(uColor, texture2D(uMap, vUv).rgb, uHasMap);
 
     #ifdef MOON
-      // 月面の起伏: 明るさの勾配を高さの勾配に見立てて法線を傾ける（近くで見た時に、欠け際のクレーターが浮き出る）
+      // 月面の起伏: 明るさの勾配を高さの勾配に見立てて法線を傾ける（近くで見た時に、欠け際のクレーターが浮き出る）。
+      // 標高のデータではなく、見せかけ。球としての向き（傾ける前の法線）も取っておく: 傾けた法線だけで明るさを
+      // 決めると、夜の側でも、傾きがたまたま太陽を向いた所（クレーターの縁）が光ってしまう
+      float terminator = dot(N, L);
       vec2 px = vec2(1.0 / 4096.0, 1.0 / 2048.0);
       float hx = dot(texture2D(uMap, vUv + vec2(px.x, 0.0)).rgb - texture2D(uMap, vUv - vec2(px.x, 0.0)).rgb, vec3(0.333));
       float hy = dot(texture2D(uMap, vUv + vec2(0.0, px.y)).rgb - texture2D(uMap, vUv - vec2(0.0, px.y)).rgb, vec3(0.333));
@@ -125,6 +128,10 @@ const BODY_FRAG = /* glsl */`
     float seeliger = ndl > 0.0 ? 2.0 * ndl / (ndl + ndv + 1e-4) : 0.0;
     float diff = mix(mix(lambert, soft, clamp(uAtmo * 1.5, 0.0, 1.0)), min(seeliger, 1.3), uAirless);
     diff *= mix(1.0, pow(ndv, 0.45), uLimb);
+    #ifdef MOON
+      // 夜の側は暗いまま。起伏が光を受けるのは、欠け際のごく近くだけ（数 km の山の頂でも、欠け際から 4° ほどまで）
+      diff *= smoothstep(-0.05, 0.07, terminator);
+    #endif
 
     vec3 col;
     #ifdef EARTH
