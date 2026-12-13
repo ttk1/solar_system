@@ -338,6 +338,20 @@ export function toggleFocus(type, i) {
   if (S.focus && S.focus.type === type && S.focus.i === i) clearFocus();
   else setFocus(type, i);
 }
+/**
+ * 宇宙の視点の、いまの構図（共有リンクに載せる）: off = 注視点から見たカメラの位置、tgt = 注目している対象
+ * （無ければ原点）から見た注視点の位置。どちらも描画の座標
+ */
+export function viewPose() {
+  const center = focusPosition(_w1) ?? _zero;
+  const off = camera.position.clone().sub(controls.target), tgt = controls.target.clone().sub(center);
+  return { off: [off.x, off.y, off.z], tgt: [tgt.x, tgt.y, tgt.z] };
+}
+/** 宇宙の視点を、その構図にする（viewPose の逆。注目を決めた後に呼ぶ） */
+export function setViewPose(off, tgt = [0, 0, 0]) {
+  if (S.surface || approach || S.galaxy) return;
+  startFly(new THREE.Vector3(off[0], off[1], off[2]), 0.01, new THREE.Vector3(tgt[0], tgt[1], tgt[2]));
+}
 /** 既定の視点（太陽系の全体）へ戻す */
 export function resetView(quick = false) {
   controls.minDistance = 0;
@@ -531,7 +545,27 @@ function apTilt(h) {
 }
 export const inApproach = () => !!approach;
 /** 確認用: 降下帯の中の位置（いなければ null） */
-export const approachState = () => (approach ? { z: approach.z, zTarget: approach.zTarget, height: apHeight(approach.z) } : null);
+export const approachState = () => (approach ? { z: approach.z, zTarget: approach.zTarget, height: apHeight(approach.z), yaw: approach.yaw } : null);
+/**
+ * 降下帯の途中から始める（共有リンク用）: 緯度・経度 [度] の地点の上の、位置 z（0 = 上の端、1 = 地表）。
+ * yaw は、降りきった時に正面になる方位 [rad]
+ */
+export function enterApproachAt(lat, lon, z, yaw = 0) {
+  if (S.surface || S.mission || S.galaxy) return;
+  approach = null;
+  bodies.place(sys);
+  setObserver(lat, lon);
+  placeGround();
+  const wasReal = settings.real, fovHigh = camera.fov;
+  if (!wasReal) setSetting('real', true);
+  fly = null;
+  controls.enabled = false;
+  S.focus = { type: 'body', i: EARTH };
+  if (S.speedLog > SURFACE_MAX_SPEED_LOG) setSpeedLog(SURFACE_MAX_SPEED_LOG);
+  const zz = Math.max(0.001, Math.min(0.999, z));
+  approach = { z: zz, zTarget: zz, v: 0, speed: AP_WHEEL_SPEED, yaw, pitch: 0.18, fovLow: 70, fovHigh, wasReal };
+  hooks.onFocus();
+}
 
 /** 地球に注目した視点から、降下帯へ入る（カメラの真下の地点が、降りる地点になる） */
 function enterApproachFromOrbit() {

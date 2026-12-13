@@ -14,7 +14,7 @@ import { EARTH, MOON, SUN, BODIES } from '../sim/bodies.js';
 import { YEAR, unixMsToSim } from '../sim/constants.js';
 import { earthMatrix, earthPole, localFrame } from '../sim/orientation.js';
 import { $, toast, fmtDist } from '../ui/dom.js';
-import { selectTab, collapseIfNarrow } from '../ui/panel.js';
+import { selectTab, collapseIfNarrow, applySharedView } from '../ui/panel.js';
 
 const { camera, controls, localScene, localCamera } = engine;
 const MU_E = BODIES[EARTH].gm, MU_M = BODIES[MOON].gm;
@@ -673,6 +673,9 @@ function activate(eventId) {
       if (o.el != null) head.pitch = Math.max(-1.1, Math.min(1.1, o.el));
       if (o.zoom != null) head.fov = Math.max(10, Math.min(95, o.zoom));
       if (o.eye === 'window') eye = 'window';
+    } else if (o.at != null) {
+      // 「軌道全体」は自由な視点: 注目している天体と構図を、URL から戻す
+      applySharedView();
     }
     if (o.pause) app.setRunning(false);
   }

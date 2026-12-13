@@ -14,7 +14,7 @@ import { EARTH, SUN } from '../sim/bodies.js';
 import { YEAR, DAY, DEG, simToUnixMs, unixMsToSim } from '../sim/constants.js';
 import { earthMatrix, mulMTV, surfaceDirection } from '../sim/orientation.js';
 import { $, toast } from '../ui/dom.js';
-import { selectTab, placeName, collapseIfNarrow } from '../ui/panel.js';
+import { selectTab, placeName, collapseIfNarrow, applySharedView } from '../ui/panel.js';
 
 const { camera, controls, localScene, localCamera } = engine;
 const SPEED_REAL = Math.log10(1 / YEAR);
@@ -754,6 +754,9 @@ export function initIss() {
         if (az != null) head.az = az;
         if (el != null) head.tilt = Math.max(0, el);
         if (z != null) head.fov = Math.min(95, z);
+      } else if (cam === 'orbit') {
+        // 「軌道」は自由な視点: 注目している天体と構図を、URL から戻す
+        applySharedView(qp);
       }
       if (qp.get('ipause') === '1') app.setRunning(false);
     });

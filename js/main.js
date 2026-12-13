@@ -1,6 +1,6 @@
 // 起動: 画面の部品をつなぎ、URL の設定を反映して、メインループを始める。
 import * as app from './app.js';
-import { initPanel } from './ui/panel.js';
+import { initPanel, buildShareUrl } from './ui/panel.js';
 import { initMission } from './mission/view.js';
 import { initIss } from './mission/issView.js';
 import { initGalaxyPanel } from './ui/galaxyPanel.js';
@@ -32,6 +32,8 @@ window.__app = {
     iss: iss.active ? { camera: iss.camera, place: iss.place, eye: iss.eye, telemetry: document.getElementById('issTelemetry').textContent } : null,
     milkyway: app.milkyway.mesh.visible,
     galaxyArrow: app.galaxyArrowVisible(),
+    /** いまの状態から作った共有リンクの、? より後ろ（開いた時と同じ状態を指しているかを確かめる） */
+    share: buildShareUrl().split('?')[1] ?? '',
     compass: document.getElementById('compass').classList.contains('hidden') ? null : document.getElementById('compassRead').textContent,
     approach: app.approachState(),
     view: (a => ({ el: Math.round(a.el * 180 / Math.PI), kind: a.kind }))(app.viewAngles()),

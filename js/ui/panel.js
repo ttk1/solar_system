@@ -273,9 +273,16 @@ function updateSurfaceInfo() {
 // ---------------------------------------------------------------------------
 // 共有リンク
 // ---------------------------------------------------------------------------
-function buildShareUrl() {
+export function buildShareUrl() {
   const qp = new URLSearchParams();
-  qp.set('t', new Date(simToUnixMs(sys.t)).toISOString().slice(0, 16) + 'Z');
+  // 日時は秒まで（同じ画面を再現できるように。月や内惑星は、1 分でも見え方が変わる場面がある）
+  qp.set('t', new Date(simToUnixMs(sys.t)).toISOString().slice(0, 19) + 'Z');
+  // 宇宙の視点の構図（注視点から見たカメラの位置と、注目している対象から見た注視点の位置。描画の座標）
+  const pose = () => {
+    const p = app.viewPose(), f = v => v.map(x => Number(x.toPrecision(5))).join(',');
+    qp.set('cam', f(p.off));
+    if (Math.hypot(...p.tgt) > 1e-7 * Math.hypot(...p.off)) qp.set('tgt', f(p.tgt));
+  };
   if (Math.abs(S.speedLog - app.DEFAULT_SPEED_LOG) > 0.005) qp.set('speed', S.speedLog.toFixed(2));
   for (const [key, , name, def] of TOGGLES) {
     if (key === 'real' && S.surface) continue;   // 地表モードは実スケール固定なので載せない
@@ -285,18 +292,31 @@ function buildShareUrl() {
     qp.set('surface', '1');
     qp.set('yaw', (S.yaw / DEG).toFixed(1)); qp.set('pitch', (S.pitch / DEG).toFixed(1)); qp.set('fov', S.fov.toFixed(1));
   } else if (S.mission?.share) {
-    // ミッション・ISS の表示: 視点を載せる（読むのは js/mission/view.js・issView.js）。日時は秒まで載せる
-    // （ISS は 1 分で 460 km 進む。打ち上げは、数秒で場面が変わる）
-    qp.set('t', new Date(simToUnixMs(sys.t)).toISOString().slice(0, 19) + 'Z');
+    // ミッション・ISS の表示: 視点を載せる（読むのは js/mission/view.js・issView.js）
     qp.delete('real');
     S.mission.share(qp);
-  } else if (S.focus) {
-    qp.set(S.focus.type === 'body' ? 'focus' : 'comet', String(S.focus.i));
+    // 「軌道（全体）」の視点は、自由な視点: 注目している天体と、構図も載せる
+    if (!S.mission.controlsCamera) {
+      if (S.focus) qp.set(S.focus.type === 'body' ? 'focus' : 'comet', String(S.focus.i));
+      pose();
+    }
+  } else if (app.inApproach()) {
+    // 降下帯の途中（地球へ降りる・上がる途中）: 地点（下の lat・lon）の上の、位置と、降りきった時の方位
+    const a = app.approachState();
+    qp.set('apz', a.z.toFixed(3)); qp.set('apyaw', (a.yaw / DEG).toFixed(1));
+  } else if (!S.galaxy) {
+    if (S.focus) qp.set(S.focus.type === 'body' ? 'focus' : 'comet', String(S.focus.i));
+    pose();
   }
-  if (S.surface || Math.abs(S.lat - 35.68) > 0.01 || Math.abs(S.lon - 139.77) > 0.01) { qp.set('lat', S.lat.toFixed(2)); qp.set('lon', S.lon.toFixed(2)); }
+  if (S.surface || app.inApproach() || Math.abs(S.lat - 35.68) > 0.01 || Math.abs(S.lon - 139.77) > 0.01) {
+    // 降下帯では、地点を細かく載せる（低い所では、0.01° = 約 1 km のずれが見える）
+    const d = app.inApproach() ? 4 : 2;
+    qp.set('lat', S.lat.toFixed(d)); qp.set('lon', S.lon.toFixed(d));
+  }
   if (sys.sunMul !== 1) qp.set('sun', String(sys.sunMul));
   if (sys.gMul !== 1) qp.set('g', String(sys.gMul));
   if (stars.brightness !== 1.3) qp.set('starbright', String(stars.brightness));
+  if (Math.abs(engine.bloom - 0.9) > 0.005) qp.set('bloom', engine.bloom.toFixed(2));
   if (S.galaxy) {
     // 銀河スケールの表示: 視点と、縮尺の段階か時刻（読むのは js/ui/galaxyPanel.js）
     qp.set('gx', S.galaxy.view);
@@ -318,6 +338,22 @@ function copyText(text) {
   });
 }
 
+/**
+ * URL から、注目する天体（focus・comet）と、宇宙の視点の構図（cam・tgt）を読んで、その視点にする。
+ * ミッション・ISS の「軌道（全体）」の視点からも呼ぶ（js/mission/view.js・issView.js）。値は、数としてだけ読む
+ */
+export function applySharedView(qp = new URLSearchParams(location.search)) {
+  const focus = parseInt(qp.get('focus'), 10), comet = parseInt(qp.get('comet'), 10);
+  if (focus >= 0 && focus < BODIES.length) app.setFocus('body', focus, { quick: true });
+  else if (comet >= 0 && comet < COMETS.length) app.setFocus('comet', comet, { quick: true });
+  const vec = k => {
+    const v = (qp.get(k) ?? '').split(',').map(Number);
+    return v.length === 3 && v.every(x => Number.isFinite(x) && Math.abs(x) < 1e7) ? v : null;
+  };
+  const cam = vec('cam');
+  if (cam && Math.hypot(...cam) > 1e-9) app.setViewPose(cam, vec('tgt') ?? [0, 0, 0]);
+}
+
 /** URL のパラメータを読んで、設定と視点を復元する。戻り値は、起動の後に行う処理 */
 function applyUrl() {
   const qp = new URLSearchParams(location.search);
@@ -330,6 +366,7 @@ function applyUrl() {
   if (sun != null) sys.sunMul = Math.max(0, Math.min(10, sun));
   if (g != null) sys.gMul = Math.max(0, Math.min(10, g));
   const sb = num('starbright'); if (sb != null) stars.setBrightness(Math.max(0.3, Math.min(4, sb)));
+  const bl = num('bloom'); if (bl != null) engine.bloom = Math.max(0, Math.min(2, bl));
   const yaw = num('yaw'), pitch = num('pitch'), fov = num('fov');
   if (yaw != null) S.yaw = yaw * DEG;
   if (pitch != null) S.pitch = Math.max(-0.5, Math.min(Math.PI / 2 - 0.001, pitch * DEG));
@@ -349,10 +386,11 @@ function applyUrl() {
         if (fov != null) S.fov = fov;
         if (look === 'sun') app.lookAtBody(SUN, fov ?? undefined);
         if (look === 'moon') app.lookAtBody(MOON, fov ?? undefined);
+      } else if (num('apz') != null) {
+        // 降下帯の途中から（地点は、上で読んだ lat・lon）
+        app.enterApproachAt(S.lat, S.lon, Math.max(0, Math.min(1, num('apz'))), (num('apyaw') ?? 0) * DEG);
       } else {
-        const focus = parseInt(qp.get('focus'), 10), comet = parseInt(qp.get('comet'), 10);
-        if (focus >= 0 && focus < BODIES.length) app.setFocus('body', focus, { quick: true });
-        else if (comet >= 0 && comet < COMETS.length) app.setFocus('comet', comet, { quick: true });
+        applySharedView(qp);
       }
     };
     const tMs = qp.has('t') ? Date.parse(qp.get('t')) : NaN;

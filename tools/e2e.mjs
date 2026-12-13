@@ -79,6 +79,19 @@ const SCENES = [
     check: s => (s.mission && s.focus?.type === 'body' && s.focus.i === 4 ? null : `ミッション ${s.mission}・注目 ${JSON.stringify(s.focus)}`) },
   { name: 'mission-earthset', what: 'アルテミス II: 地球の入り（月の縁に沈む地球。時刻は軌道から計算）', query: '?mission=earthset&mdt=150&mpause=1', wait: 9000,
     check: s => (s.mission ? null : 'ミッションが始まっていない') },
+  // 共有リンク: 開いた状態から作り直したリンクが、元と同じ状態を指す（構図・にじみ・降下帯の位置）
+  { name: 'share-pose', what: '共有リンク: 土星を、決まった構図（カメラの向きと距離）・にじみの値で開く', query: '?t=2032-05-01T00:00:00Z&jump=1&real=1&focus=7&cam=0.03,0.012,-0.02&bloom=0.40', wait: 4000,
+    check: s => {
+      const q = new URLSearchParams(s.share), cam = (q.get('cam') ?? '').split(',').map(Number), want = [0.03, 0.012, -0.02];
+      const ok = cam.length === 3 && cam.every((v, i) => Math.abs(v - want[i]) < 3e-4) && q.get('focus') === '7' && q.get('bloom') === '0.40' && !s.running;
+      return ok ? null : `作り直したリンク ${s.share}・再生 ${s.running}`;
+    } },
+  { name: 'share-approach', what: '共有リンク: 降下帯の途中（シドニーの上、位置 0.6）から開く', query: '?t=2026-06-21T03:00:00Z&jump=1&lat=-33.8700&lon=151.2100&apz=0.600&apyaw=30.0', wait: 4000,
+    check: s => {
+      const q = new URLSearchParams(s.share);
+      const ok = s.approach && Math.abs(s.approach.z - 0.6) < 0.002 && q.get('apz') === '0.600' && q.get('lat') === '-33.8700' && q.get('apyaw') === '30.0';
+      return ok ? null : `降下帯 ${JSON.stringify(s.approach)}・作り直したリンク ${s.share}`;
+    } },
   { name: 'mission-share', what: 'アルテミス II: 共有リンク（日時・視点・窓の向き・機内灯つき）から、その場面を止めた状態で開く', query: '?t=2026-04-06T23:01:00Z&speed=-6.50&mission=at&mcam=pilot&mlook=moon&maz=0.10&mel=-0.10&mzoom=60&mlamp=0', wait: 9000,
     check: s => (s.mission && !s.running && s.time.startsWith('2026-04-06T23:01:0') && s.look.cameraFov === 60 && s.view.kind === 'mission'
       ? null : `ミッション ${s.mission}・再生 ${s.running}・日時 ${s.time}・画角 ${s.look.cameraFov}・視点 ${JSON.stringify(s.view)}`) },
