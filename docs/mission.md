@@ -132,6 +132,26 @@
 - **打ち上げの時の窓**: LAS のフェアリングに覆われて外は見えない、としている。実機では LAS の側にも窓とハッチがある（R-CM）が、作っていない。
 - **外観**: クルーモジュールの外装は、銀色の面として描いている（飛行中の写真 art002e012278 で、窓の外の縁に銀色の面が見える）。全体が銀色の反射テープで覆われているかは、外から撮った飛行時の写真では確かめていない。発射台・移動式発射台・塔は、形を簡略にしている。
 
+## 機体の姿勢（どちらを向いて飛んだか）
+
+**姿勢の時系列データは、公開されていない**（2026-12-14 に調べた範囲）。NASA の追跡サイト AROW が配っているのは状態ベクトル（位置と速度）で、JPL の NAIF の `ARTEMIS/kernels/` にあるのも軌道（SPK）だけ（姿勢の CK は無い）。そのため、機体の向きは、NASA の資料にある「運用上の姿勢」に合わせ、分からない所は推定で埋めている。
+
+| 段階 | このアプリの機首の向き | 根拠 |
+| --- | --- | --- |
+| 発射台・上昇・ICPS とつながっている間 | 真上 → 進行方向 | 機体の配置と、推力の向き（推定） |
+| ICPS の切り離しの後、離脱の噴射まで（約 1 時間半） | 進行方向のまま | **再現していない**。実際は、自動で宙返りして機首を ICPS へ向け、約 300 ft で止まり、手動で約 30 ft まで寄った（NASA「Key Test Drive of Orion on NASA's Artemis II to Aid Future Missions」 https://www.nasa.gov/humans-in-space/key-test-drive-of-orion-on-nasas-artemis-ii-to-aid-future-missions ）。このアプリの切り離した段は見た目の演出で、機体と一緒に回ってしまうので、宙返りは入れていない |
+| 巡航（高軌道・月へ・地球へ） | 機体の後ろ（サービスモジュールのエンジンの側）を太陽へ | **資料に基づく**。基本の姿勢は「tail-to-Sun」（熱と電力のため。パドルを太陽へ向けて発電する）。アルテミス II の飛行 7・8 日目のブログ（ https://www.nasa.gov/blogs/missions/2026/04/07/artemis-ii-flight-day-7-first-return-correction-burn-complete/ 、 https://www.nasa.gov/blogs/missions/2026/04/08/artemis-ii-flight-day-8-crew-conducts-key-tests-on-return-to-earth ）と、アルテミス I の飛行 14 日目のブログ（ https://www.nasa.gov/blogs/missions/2022/11/29/artemis-i-i-flight-day-14-deep-space-testing-continues/ ） |
+| 噴射（近地点上昇・月遷移・軌道修正） | 進行方向 | 推定（主エンジンは機体の後ろへ噴くので、機首は加速する向き）。噴射中の正確な姿勢は確かめられなかった |
+| 月の観測（4/6 14:45〜21:20 EDT） | 主な窓を月へ向ける。そのうえで、できるだけ後ろを太陽へ | **窓を月へ向けたことは資料に基づく**（飛行 4 日目のブログ「Orion's main cabin windows will be pointed toward the Moon」 https://www.nasa.gov/blogs/missions/2026/04/04/artemis-ii-flight-day-4-deep-space-flying-lunar-flyby-prep/ 、観測の時間帯は飛行 6 日目のブログ）。どの窓がどちらを向いたか、姿勢を変えた時刻と角度は分からない |
+| 再突入 | 耐熱シールドを進行方向へ | 資料に基づく（飛行 10 日目のブログ: サービスモジュールの分離の後、耐熱シールドを合わせる噴射） |
+
+- **機首のまわりの回転の角度は、どの段階も分からない。** 巡航中は、窓のある側を黄道の北の側へ向けて、動かさない（ゆっくり回し続ける運用をした、という記述は見つからなかった）。
+- 姿勢を変える速さ（シミュレーションの時間で 1 秒に 3°）は、見た目に無理のない値で、実機の値ではない。
+- 窓の正面と機首のなす角（約 48°）は、機内のモデルの配置から（寸法は写真からの目測）。
+- 機内（パイロットの視点）は、選んだ天体へ窓の正面を向ける作りのままで、上の姿勢とはつながっていない（月の観測の時間帯だけは、実際にも窓が月を向いていた）。
+- 太陽電池パドルは、実機でも 2 軸で太陽を追う（ESA「European Service Module: Power」 https://www.esa.int/Science_Exploration/Human_and_Robotic_Exploration/Orion/European_Service_Module_Power ）。
+- 月遷移噴射の長さは、NASA のブログが 5 分 50 秒、カナダ宇宙庁のまとめが 6 分 5 秒で、食い違っている（このアプリは HORIZONS のイベント表の時刻を使っている）。
+
 ## 機内の表示の単位
 
 機内の画面は、速さを ft/s、高度と距離を海里（NM）、加速度を G、気圧を psia、温度を °F、二酸化炭素分圧を mmHg で出している。画面の外（このアプリのパネル）は、これまでどおり km・km/s。

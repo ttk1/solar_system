@@ -120,13 +120,37 @@ function compute(force = false) {
     const out = upS.clone().addScaledVector(v, -upS.dot(v)).normalize();
     nose.copy(v).multiplyScalar(Math.cos(mission.log.arbPitch)).addScaledVector(out, Math.sin(mission.log.arbPitch));
   } else {
-    // 軌道上: 進行方向。月の近くでは、月に対する速度の向き
+    // 軌道上: 進行方向（ICPS とつながっている間・噴射の間は、推力の向き = ほぼ進行方向）
     nose.copy(vIn).normalize();
   }
+  // ---- 単独飛行の間の姿勢（実際の運用に合わせる。出典と、分かっていない所は docs/mission.md の「機体の姿勢」）----
+  //   巡航: 機体の後ろ（サービスモジュールのエンジンの側）を太陽へ向ける（tail-to-Sun。熱と電力のための基本の姿勢）
+  //   月の観測の時間帯: 主な窓を月へ向ける（そのうえで、できるだけ後ろを太陽へ向けたままにする）
+  //   噴射の間: 上のまま（推力の向き）
+  // 姿勢の時系列データは公開されていないので、機首のまわりの回転の角度は分からない。ここでは、窓のある側（機体の +Z）を
+  // 黄道の北の側へ向けて、動かさない（勝手に回って見えないように）
+  const burning = phase.thrust.esm > 0 || phase.thrust.icps > 0;
+  const cruise = t >= EVENTS.uss && t < EVENTS.smSep && !burning;
+  let z = null;
+  if (cruise && t >= EVENTS.obsStart && t < EVENTS.obsEnd) {
+    // 窓の向き（機首から窓の側へ WINDOW_TILT 傾いた向き）を、月へ。機首は、月から WINDOW_TILT 離れた向きのうち、太陽の反対にいちばん近い向き
+    const tilt = windowTilt();
+    const p = _c.copy(sunDirS).negate().addScaledVector(moonDirS, sunDirS.dot(moonDirS));
+    if (p.lengthSq() < 1e-8) p.set(0, 1, 0).addScaledVector(moonDirS, -moonDirS.y);
+    p.normalize();
+    nose.copy(moonDirS).multiplyScalar(Math.cos(tilt)).addScaledVector(p, Math.sin(tilt));
+    z = _b.copy(moonDirS).multiplyScalar(Math.sin(tilt)).addScaledVector(p, -Math.cos(tilt));
+  } else if (cruise) {
+    nose.copy(sunDirS).negate();
+    z = _b.set(0, 1, 0).addScaledVector(nose, -nose.y);
+    if (z.lengthSq() < 1e-6) z.set(1, 0, 0).addScaledVector(nose, -nose.x);
+  }
   noseS.copy(nose);
-  // 横転の基準: 機体の +Z（窓のある側）を、その場の上へ向ける
-  const z = _b.copy(upS).addScaledVector(noseS, -upS.dot(noseS));
-  if (z.lengthSq() < 1e-6) z.copy(northS).multiplyScalar(-1).addScaledVector(noseS, northS.dot(noseS));   // 真上を向いている時は南を基準に
+  if (!z) {
+    // 地球のそば（上昇〜ICPS のそばでの運用）と再突入: 機体の +Z（窓のある側）を、その場の上へ向ける
+    z = _b.copy(upS).addScaledVector(noseS, -upS.dot(noseS));
+    if (z.lengthSq() < 1e-6) z.copy(northS).multiplyScalar(-1).addScaledVector(noseS, northS.dot(noseS));   // 真上を向いている時は南を基準に
+  }
   z.normalize();
   const x = _c.crossVectors(noseS, z).normalize();
   attitudeTarget.setFromRotationMatrix(_m4.makeBasis(x, noseS, z));
@@ -137,9 +161,10 @@ function compute(force = false) {
 // ---------------------------------------------------------------------------
 function updateCamera(realDt) {
   compute();
-  // 姿勢はなめらかに追う（時刻を飛ばした直後は、すぐ合わせる）
+  // 姿勢は、決まった速さ（シミュレーションの時間で 1 秒に SLEW_RATE まで）で向きを変える。巡航の姿勢と噴射・観測の姿勢の
+  // 間は、実際の機体と同じく、ゆっくり回って移る（時刻を飛ばした直後は、すぐ合わせる。止めている間は回らない）
   const jumped = !(Math.abs(sys.t - prevT) < 30);
-  if (jumped) attitude.copy(attitudeTarget); else attitude.slerp(attitudeTarget, Math.min(1, realDt * 3));
+  if (jumped) attitude.copy(attitudeTarget); else attitude.rotateTowards(attitudeTarget, Math.abs(sys.t - prevT) * SLEW_RATE);
   const focus = vehicle ? vehicle.focusY(phase.config) : 40;
   noseS.set(0, 1, 0).applyQuaternion(attitude);
 
@@ -203,6 +228,13 @@ function updateCamera(realDt) {
     setFov(head.fov);
   }
   if (camera.near !== 1e-9) { camera.near = 1e-9; camera.updateProjectionMatrix(); }
+}
+/** 姿勢を変える速さの上限 [rad/秒]（シミュレーションの時間で。約 3°/秒。実機の値ではなく、見た目に無理のない速さ） */
+const SLEW_RATE = 3 * Math.PI / 180;
+/** 機首と、窓の正面の向きのなす角 [rad]（機内のモデルの配置から。js/mission/cockpit.js の noseAxis。寸法は写真からの目測） */
+function windowTilt() {
+  const n = cockpit?.noseAxis;
+  return n ? Math.acos(Math.max(-1, Math.min(1, -n.z))) : 0.84;
 }
 const _qId = new THREE.Quaternion();
 /** 地球の近さ（1 = 近い、0 = 遠い）: 高度 3,000 km より下で 1、4 万 km より上で 0。間は、高度の対数でなめらかに移る */
@@ -368,10 +400,10 @@ const NOTE = {
   heo: '地球を 23.5 時間で 1 周する高軌道。機器の点検と、ICPS のまわりでの操縦の試験を行う。',
   prb: 'Orion の主エンジンで近地点を上げる。',
   tli: 'Orion の主エンジンを約 6 分噴射して、月へ向かう軌道に乗る。',
-  outbound: '月へ向かう 4 日間。速さは地球の重力でしだいに落ちる。',
+  outbound: '月へ向かう 4 日間。速さは地球の重力でしだいに落ちる。機体は、後ろ（エンジンの側）を太陽へ向けて飛ぶ。',
   otc: '月への狙いを合わせる軌道修正（この計算で求めた量を噴射）。',
   flyby: '月の裏側を回る。エンジンは使わず、月の重力で向きを変えて地球へ戻る（自由帰還軌道）。',
-  return: '地球へ戻る 4 日間。地球の重力で加速していく。',
+  return: '地球へ戻る 4 日間。地球の重力で加速していく。機体は、後ろ（エンジンの側）を太陽へ向けて飛ぶ。',
   rtc: '大気圏への入り方を合わせる軌道修正。',
   entry: '秒速 11 km で大気圏へ。空気抵抗で減速し、パラシュートで降りる。',
   splash: '太平洋に着水。',
