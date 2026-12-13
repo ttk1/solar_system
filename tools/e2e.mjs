@@ -45,14 +45,19 @@ const SCENES = [
     check: s => (s.milkyway ? '切ったのに天の川が出ている' : null) },
   { name: 'surface-day', what: '地表モード: 東京の昼', query: '?t=2026-06-21T03:00Z&jump=1&surface=1&yaw=180&pitch=40', wait: 3000 },
   { name: 'surface-day-noair', what: '地表モード: 東京の昼、大気を切る（昼の星と星座線。太陽のそばの星座が見える）', query: '?t=2026-06-21T03:00Z&jump=1&surface=1&air=0&const=1&look=sun&fov=60', wait: 3000 },
-  { name: 'surface-rise', what: '地表モードから出る → その場から宇宙へ上がり、いた地点（東京）を中心に地球を見下ろす', query: '?t=2026-06-21T03:00Z&jump=1&surface=1&yaw=180&pitch=20', wait: 14000,
+  // 降下帯（俯瞰と地表の間。ふだんはホイールで昇り降りする）。ここでは、自動の昇り降りで端から端まで通す
+  { name: 'surface-rise', what: '地表モードから出る → 降下帯を上がって、いた地点（東京）を中心に地球を見下ろす', query: '?t=2026-06-21T03:00Z&jump=1&surface=1&yaw=180&pitch=20', wait: 40000,
     before: () => window.__app.app.setSurface(false, { rise: true }),
-    check: s => (!s.surface && s.focus?.type === 'body' && s.focus.i === 3 && s.view.kind === 'space' && s.look.cameraFov < 60
-      ? null : `地表 ${s.surface}・注目 ${JSON.stringify(s.focus)}・視点 ${JSON.stringify(s.view)}・画角 ${s.look.cameraFov}`) },
-  { name: 'surface-descend', what: '地球に寄りきって降りる → 真下の地点の地表モードに入り、視線が水平の少し上へ起きる', query: '?t=2026-06-21T03:00Z&jump=1&focus=3', wait: 16000,
+    check: s => (!s.surface && !s.approach && s.focus?.type === 'body' && s.focus.i === 3 && s.view.kind === 'space' && s.look.cameraFov < 60
+      ? null : `地表 ${s.surface}・降下帯 ${JSON.stringify(s.approach)}・注目 ${JSON.stringify(s.focus)}・視点 ${JSON.stringify(s.view)}・画角 ${s.look.cameraFov}`) },
+  { name: 'surface-descend', what: '地球から降下帯を降りる → 真下の地点の地表モードに入る（視線は水平の少し上）', query: '?t=2026-06-21T03:00Z&jump=1&focus=3', wait: 40000,
     before: () => window.__app.app.descendToSurface(),
-    check: s => (s.surface && s.look.fov === 70 && s.look.pitch > 8
-      ? null : `地表 ${s.surface}・視線 ${JSON.stringify(s.look)}`) },
+    check: s => (s.surface && !s.approach && s.look.fov === 70 && s.look.pitch > 8
+      ? null : `地表 ${s.surface}・降下帯 ${JSON.stringify(s.approach)}・視線 ${JSON.stringify(s.look)}`) },
+  { name: 'approach-mid', what: '降下帯の途中（高さ 約 2.5 km）で止まる。視線は斜め下、足元の地面と空が見えている', query: '?t=2026-06-21T03:00Z&jump=1&focus=3', wait: 30000,
+    before: () => window.__app.app.descendToSurface(0.6),
+    check: s => (!s.surface && s.approach && Math.abs(s.approach.z - 0.6) < 0.01 && s.approach.height > 1500 && s.approach.height < 4000
+      ? null : `地表 ${s.surface}・降下帯 ${JSON.stringify(s.approach)}`) },
   { name: 'surface-night', what: '地表モード: 東京の夜（星座線つき）', query: '?t=2026-12-13T13:00Z&jump=1&surface=1&const=1&yaw=180&pitch=40', wait: 3000 },
   { name: 'eclipse-2012', what: '地表モード: 2012-05-21 東京の金環日食', query: '?t=2012-05-20T22:34Z&jump=1&surface=1&look=sun&fov=8', wait: 3000 },
   { name: 'search-solar', what: '「次の日食」を押す → 探索 → 移動 → 東京の 2030-06-01 の部分日食で止まる', query: '?t=2026-12-13T00:00Z&jump=1', wait: 30000,

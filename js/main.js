@@ -26,6 +26,7 @@ window.__app = {
     look: { yaw: Math.round(app.S.yaw * 180 / Math.PI), pitch: Math.round(app.S.pitch * 180 / Math.PI), fov: app.S.fov, cameraFov: app.engine.camera.fov },
     mission: mission.active,
     milkyway: app.milkyway.mesh.visible,
+    approach: app.approachState(),
     view: (a => ({ el: Math.round(a.el * 180 / Math.PI), kind: a.kind }))(app.viewAngles()),
     galaxy: app.S.galaxy ? { mode: galaxy.mode, view: app.S.galaxy.view, tMyr: app.S.galaxy.tMyr, stage: app.S.galaxy.readout().stageId } : null,
   }),

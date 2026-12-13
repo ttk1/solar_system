@@ -309,7 +309,8 @@ function update(realDt, time) {
     site.setExhaust(s < -6.4 ? 0 : Math.min(1, (s + 6.4) / 34), time);
   }
   view.nearGround = altitude < 90e3;
-  view.hideLabels = !overview;
+  // 天体名は「天体名」のスイッチに従う。機内だけは出さない（壁や計器盤の向こうにある天体の名前まで、手前に浮いて見える）
+  view.hideLabels = inside;
 
   // ---- 軌道の線（地球に対する道筋）と、軌道全体の表示での機体の印 ----
   // 線の原点は機体（頂点は機体からの相対位置。rebuildPath）。機内からは線を見せない
@@ -317,11 +318,12 @@ function update(realDt, time) {
   // 絵の上では、いま見えている機体（Orion など）は、機体の原点（発射時の全体の根元）から機首の側へ数十 m 離れている。
   // 線がその絵を通るよう、同じだけずらす（軌道の計算の上では、意味のない差）
   _a.copy(craftS).addScaledVector(noseS, vehicle.focusY(config) * M2U);
-  for (const l of [pathLine, doneLine, moonLine]) { l.position.copy(_a); l.visible = !inside; }
+  // ミッションの間は、「軌跡」のスイッチが、この軌道の線（機体の道筋と、月の道筋）を切り替える
+  for (const l of [pathLine, doneLine, moonLine]) { l.position.copy(_a); l.visible = !inside && settings.trails; }
   marker.position.copy(craftS);
   marker.visible = overview;
   const far = !overview && chase.dist > 3e5;
-  if (overview || far) labels.place(craftLabel, craftS, camera, engine.width, engine.height, 10, 1); else labels.hide(craftLabel);
+  if ((overview || far) && settings.labels) labels.place(craftLabel, craftS, camera, engine.width, engine.height, 10, 1); else labels.hide(craftLabel);
 
   // ---- 計器 ----
   telemetryTimer -= realDt;
@@ -592,13 +594,16 @@ function activate(eventId) {
   if (active) { goEvent(eventId); return; }
   if (S.surface) app.setSurface(false);
   if (S.galaxy) app.setGalaxyScale(false);
-  saved = { real: settings.real, speedLog: S.speedLog, fov: camera.fov, trails: settings.trails };
+  app.cancelApproach();
+  saved = { real: settings.real, speedLog: S.speedLog, fov: camera.fov };
   if (!vehicle) build3d();
   active = true;
   S.mission = view;
   S.focus = null; app.hooks.onFocus();
+  // 実スケールに固定する（誇張した大きさだと、地球と月が機体に対して巨大になる。スイッチは、終えるまで押せなくする）。
+  // 惑星の軌跡は、ミッションの間は描かない（js/app.js の frame。地球のそばでは長い筋になるだけ）
   app.setSetting('real', true);
-  app.setSetting('trails', false);        // 太陽系の軌跡は、地球の近くでは長い筋になるだけなので切る
+  app.hooks.onSurface();
   setLinesVisible(true);
   $('mission').classList.remove('hidden');
   selectTab('mission');
@@ -631,7 +636,7 @@ function close() {
   camera.fov = saved.fov; camera.near = 0.001; camera.updateProjectionMatrix();
   S.focus = null; app.hooks.onFocus();
   app.setSetting('real', saved.real);
-  app.setSetting('trails', saved.trails);
+  app.hooks.onSurface();
   app.setSpeedLog(saved.speedLog);
   app.resetView(true);
 }

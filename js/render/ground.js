@@ -94,7 +94,9 @@ const FRAG = /* glsl */`
     // 霞: 遠いほど地平線の色へ（大気を切っている時は、霞も無い）
     float haze = (1.0 - exp(-d / 38000.0)) * uHaze;
     lit = mix(lit, uHorizon, haze * 0.9);
-    gl_FragColor = vec4(lit, uOpacity);
+    // 円盤の端は、透かして消す（上空から見下ろすと、端が見える。その先は、宇宙から見た地球の絵につながる）
+    float edge = 1.0 - smoothstep(${(RADIUS * 0.55).toFixed(1)}, ${RADIUS.toFixed(1)}, length(vPos.xz));
+    gl_FragColor = vec4(lit, uOpacity * edge);
   }
 `;
 

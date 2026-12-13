@@ -243,7 +243,8 @@ function updateInfo() {
 // ---------------------------------------------------------------------------
 function updateSurfaceUi() {
   $('optSurface').checked = S.surface;
-  $('optReal').disabled = S.surface;
+  // 地表モードとミッションの間は、実スケールに固定（誇張した大きさでは、見え方が成り立たない）
+  $('optReal').disabled = S.surface || !!S.mission;
   $('obsLat').value = S.lat; $('obsLon').value = S.lon;
   $('obsLatVal').textContent = `${S.lat >= 0 ? '北緯' : '南緯'} ${Math.abs(S.lat).toFixed(1)}°`;
   $('obsLonVal').textContent = `${S.lon >= 0 ? '東経' : '西経'} ${Math.abs(S.lon).toFixed(1)}°`;
@@ -612,7 +613,7 @@ export function initPanel() {
     else if (k === 'n' || k === 'N') app.goNow();
     else if (k === 't' || k === 'T') app.setSetting('trails', !settings.trails);
     else if (k === 'l' || k === 'L') app.setSetting('labels', !settings.labels);
-    else if ((k === 'r' || k === 'R') && !S.surface) app.setSetting('real', !settings.real);
+    else if ((k === 'r' || k === 'R') && !S.surface && !S.mission) app.setSetting('real', !settings.real);
     else if (k === 'g' || k === 'G') app.setSurface(!S.surface, { rise: true });
     else if ((k === 'a' || k === 'A') && S.surface) app.setSetting('sky', !settings.sky);
     else if (k === 'm' || k === 'M') setCollapsed(!isCollapsed());
@@ -632,9 +633,10 @@ export function initPanel() {
   const coarse = window.matchMedia('(pointer: coarse)').matches;
   let hintShown = null;
   const updateHint = () => {
-    const text = coarse ? '' : S.surface ? 'ドラッグで見回す ・ 引ききると宇宙へ'
+    const text = coarse ? '' : app.inApproach() ? 'ホイールで昇り降り ・ ドラッグで地点を選ぶ'
+      : S.surface ? 'ドラッグで見回す ・ 引ききると上空へ'
       : S.mission ? 'ドラッグで見回す ・ Esc で終える'
-        : S.focus?.type === 'body' && S.focus.i === EARTH ? '寄りきると、真下の地表へ降りる'
+        : S.focus?.type === 'body' && S.focus.i === EARTH ? 'ホイールで寄っていくと、地表まで降りる'
           : '天体をクリックで注目 ・ ? で操作の一覧';
     if (text !== hintShown) { hintShown = text; $('hint').textContent = text; }
   };

@@ -185,6 +185,7 @@ export function goNow() {
 export function resetAll() {
   if (S.mission) S.mission.close();
   if (S.galaxy) setGalaxyScale(false);
+  cancelApproach();
   sys.reset();
   S.jump = null; S.search = null;
   trails.clear();
@@ -281,6 +282,7 @@ function startFly(toOffset, dur, toTarget = _zero) {
 export function setFocus(type, i, o = {}) {
   if (S.surface) return;
   if (S.galaxy) setGalaxyScale(false);
+  if (approach) cancelApproach();
   // ミッションの表示がカメラを握っている間（機体を追う・機内）に天体へ注目したら、ミッションの表示を終える
   if (S.mission?.controlsCamera) S.mission.close();
   S.focus = { type, i };
@@ -309,7 +311,8 @@ export function setFocus(type, i, o = {}) {
   if (dir.lengthSq() < 1e-12) dir.set(0, 0.5, 1);
   dir.normalize();
   startFly(dir.multiplyScalar(dist), o.quick ? 0.01 : o.dur ?? 0.9);
-  controls.minDistance = type === 'body' ? bodies.radius[i] * 1.15 : 0.05;
+  // 地球は、降下帯の上の端までを OrbitControls が受け持つ（その内側は、ホイールで降下帯を昇り降りする）
+  controls.minDistance = type !== 'body' ? 0.05 : bodies.radius[i] * (i === EARTH ? AP_TOP * 0.99 : 1.15);
   focusPosition(focusPrev);
   hooks.onFocus();
 }
@@ -330,7 +333,8 @@ export function resetView(quick = false) {
 }
 
 function updateCamera(realDt) {
-  if (arriving) { updateArriving(realDt); if (!S.surface) return; }
+  // 降下帯の中: 着いたら（地表モードか、地球に注目した視点へ渡したら）、そのままそちらの処理へ続く
+  if (approach) { updateApproach(realDt); if (approach) return; }
   if (S.surface) { updateSurfaceCamera(); return; }
   const center = focusPosition(_w1) ?? _zero;
   if (fly) {
@@ -373,6 +377,7 @@ export function rotateView(dAz, dEl) {
     S.pitch = Math.max(-0.5, Math.min(Math.PI / 2 - 0.001, S.pitch + dEl));
     return;
   }
+  if (approach) { approach.yaw += dAz; return; }        // 降下帯: 着いた時に向く方位だけを変える（上下は高さで決まる）
   if (S.mission?.controlsCamera) { S.mission.rotate?.(dAz, dEl); return; }
   if (!S.galaxy && fly) return;                       // 視点の移動の演出の間は触らない
   const cam = S.galaxy ? S.galaxy.camera : camera, ctl = S.galaxy ? S.galaxy.controls : controls;
@@ -388,6 +393,10 @@ export function rotateView(dAz, dEl) {
  */
 export function viewAngles() {
   if (S.surface) return { theta: -S.yaw, phi: Math.PI / 2 + S.pitch, el: S.pitch, kind: 'surface' };
+  if (approach) {
+    const el = -Math.PI / 2 + (approach.pitch + Math.PI / 2) * apTilt(apHeight(approach.z));
+    return { theta: -approach.yaw, phi: Math.PI / 2 + el, el, kind: 'surface' };
+  }
   if (S.mission?.controlsCamera && S.mission.angles) return { ...S.mission.angles(), kind: 'mission' };
   const cam = S.galaxy ? S.galaxy.camera : camera, ctl = S.galaxy ? S.galaxy.controls : controls;
   _sph.setFromVector3(_w1.subVectors(cam.position, ctl.target));
@@ -404,8 +413,6 @@ let realBeforeSurface = false, fovBeforeSurface = 50;
 // 足元の地面: 濃さ（入った時に 0 から上げて、宇宙から見た地球の絵となめらかに入れ替える）と、
 // 色を決め直す必要があるか（地球のテクスチャを読み終える前は決められないので、読めるまで試す）
 let groundOpacity = 0, groundPending = false;
-/** 地表から宇宙へ上がる途中か（setSurface(false, { rise: true })）: { alt0, fov0, fov1, sky0 } */
-let leaving = null;
 function placeGround() {
   const c = bodies.sampleEarthColor(S.lat, S.lon);
   ground.setPlace(S.lat, S.lon, c);
@@ -429,16 +436,16 @@ function updateSurfaceCamera() {
 /**
  * 地表モードに入る・出る。
  * @param {boolean} on
- * @param {{rise?:boolean}} [o] rise: 出る時に、その場から真上へ上がって、いた地点を中心に地球を見下ろす視点へつなぐ
- *   （省くと、太陽系全体の視点へすぐ戻る。ほかの場面へ移る前の片付けに使う）
+ * @param {{rise?:boolean}} [o] rise: 出る時に、その場からゆっくり上がって、いた地点を中心に地球を見下ろす視点へつなぐ
+ *   （下の「降下帯」。省くと、太陽系全体の視点へすぐ戻る。ほかの場面へ移る前の片付けに使う）
  */
 export function setSurface(on, o = {}) {
   if (S.surface === on) return;
   if (on && S.mission) S.mission.close();
   if (on && S.galaxy) setGalaxyScale(false);
+  if (on) approach = null;        // 降下帯の途中で入った時は、その地点の地表モードになる
   S.surface = on;
   if (on) {
-    leaving = null;
     S.focus = null; fly = null;
     controls.enabled = false;
     realBeforeSurface = settings.real;
@@ -455,19 +462,13 @@ export function setSurface(on, o = {}) {
     groundOpacity = 0;
     engine.localActive = true;
   } else if (o.rise) {
-    // その場から真上へ上がって、いた地点を中心に地球を見下ろす視点へつなぐ。上がる間は、足元の地面と空を、
-    // 高さに応じて薄くしていく（下の frame の leaving）。大きさは実スケールのまま（戻すと地球の大きさが飛ぶ）
-    updateLocalFrame();
-    const earth = bodies.position(EARTH);
-    controls.enabled = true;
-    camera.up.set(0, 1, 0);
-    camera.near = 0.001;
-    camera.position.copy(earth).addScaledVector(upS, bodies.radius[EARTH] * OBS_EYE);
-    controls.target.copy(earth);
-    leaving = { alt0: bodies.radius[EARTH] * (OBS_EYE - 1) / M2U, fov0: S.fov, fov1: fovBeforeSurface, sky0: skyDensity };
-    setFocus('body', EARTH, { from: upS.clone(), dist: bodies.radius[EARTH] * 4.2, dur: 2.6 });
+    // 降下帯のいちばん下（地表と同じ位置・同じ向き）から、上の端までゆっくり上がる。途中でホイールを回せば、そこからは手動
+    approach = {
+      z: 1, zTarget: 0, v: 0, speed: AP_AUTO_SPEED, yaw: S.yaw, pitch: S.pitch,
+      fovLow: S.fov, fovHigh: fovBeforeSurface, wasReal: realBeforeSurface,
+    };
+    S.focus = { type: 'body', i: EARTH };
   } else {
-    leaving = null;
     sky.mesh.visible = false;
     ground.mesh.visible = false;
     engine.localActive = false;
@@ -479,26 +480,155 @@ export function setSurface(on, o = {}) {
   }
   hooks.onFocus(); hooks.onSurface();
 }
-/** 地表から宇宙へ上がる途中の、足元の地面と空（毎コマ。上がりきったら片付ける） */
-function updateLeaving(time) {
-  const earth = bodies.position(EARTH), R = bodies.radius[EARTH];
-  const done = !fly || S.focus?.i !== EARTH || S.surface || S.mission || S.galaxy;
-  // 目の高さ [m]: 地表モードの足元（EYE_HEIGHT）から、カメラが上がったぶんだけ高くなる
-  const h = EYE_HEIGHT + Math.max(0, (camera.position.distanceTo(earth) - R) / M2U - leaving.alt0);
-  const tidy = () => { if (!S.surface && !S.mission) { sky.mesh.visible = false; ground.mesh.visible = false; engine.localActive = false; } };
-  if (done) {
-    camera.fov = leaving.fov1; camera.updateProjectionMatrix();
-    tidy();
-    leaving = null;
-    return 0;
+
+// ---------------------------------------------------------------------------
+// 降下帯: 地球を見下ろす視点と地表モードの間を、ホイールで連続に昇り降りする
+// ---------------------------------------------------------------------------
+// 以前は、寄りきる・引ききるのを合図に、決まった速さの自動の移動（約 2.6 秒）で切り替えていた。急に加速して見え、
+// 途中で止めることも、降りる地点を直すこともできなかった（ユーザーの指摘、2026-12-14:「ギュンと加速して酔いそう。
+// 狙いを外しそう。自分でズームできる範囲を広げてほしい」）。そこで、地球のそば（中心から半径の AP_TOP 倍より内側）は
+// 1 本の「降下帯」にして、その中の位置 z（0 = 上の端、1 = 地表）を、ホイールで動かす。
+//   - 高さは z の指数関数（上の端の約 7,600 km から、地表の目の高さ 12 m まで）。ホイール 1 目盛りで高さが同じ割合だけ
+//     変わるので、どの高さでも同じ手ごたえで昇り降りできる。途中で止められ、いつでも逆へ戻せる。
+//   - 視線は、上空では真下（地球の中心）。低くなるにつれて、着いた時の向き（水平の少し上）へ少しずつ起きる。
+//     画角も一緒に変える。高さで決まるので、止めればその向きで止まる（視線が飛ぶ瞬間が無い）。
+//   - ドラッグは、地面をつかんで動かす（真下の地点 = 降りる地点が動く）。高度が低いほど細かく動く。
+//   - z が 1 に着いたら地表モード、0 を越えたら地球に注目した視点（OrbitControls）へ、同じ位置・同じ向きで渡す。
+//   - スイッチ・G・Esc で地表モードを出る時も、ここをゆっくり（AP_AUTO_SPEED）上がる。途中でホイールを回せば手動になる。
+/** 降下帯の上の端: 地球の中心からの距離が、地球半径のこの倍数 */
+const AP_TOP = 2.2;
+/** ホイール 1 目盛りで動く量（降下帯の全体が 1） */
+const AP_NOTCH = 1 / 28;
+/** z の動く速さの上限 [1/秒]: ホイールに付いて行く時と、自動で昇り降りする時 */
+const AP_WHEEL_SPEED = 1.4, AP_AUTO_SPEED = 0.2;
+/** 降下帯にいる間の状態（いなければ null）: { z, zTarget, v, speed, yaw, pitch, fovLow, fovHigh, wasReal } */
+let approach = null;
+const _q0 = new THREE.Quaternion(), _q1 = new THREE.Quaternion(), _m4 = new THREE.Matrix4();
+/** 地球の半径 [m]（実スケールの描画の半径から）と、地表モードの時の宇宙のカメラの高度 [m] */
+const earthRadiusM = () => bodies.radius[EARTH] / M2U;
+const surfaceCamAlt = () => earthRadiusM() * (OBS_EYE - 1);
+/** 降下帯のいちばん上での、目の高さ [m] */
+const apTopHeight = () => (AP_TOP - 1) * earthRadiusM() - surfaceCamAlt() + EYE_HEIGHT;
+/** z → 目の高さ [m]、その逆 */
+const apHeight = z => EYE_HEIGHT * Math.pow(apTopHeight() / EYE_HEIGHT, 1 - Math.max(0, Math.min(1, z)));
+const apZ = h => 1 - Math.log(Math.max(h, EYE_HEIGHT) / EYE_HEIGHT) / Math.log(apTopHeight() / EYE_HEIGHT);
+/** 目の高さ → 視線をどれだけ起こすか（0 = 真下、1 = 着いた時の向き）。400 km より下で、少しずつ起こす */
+function apTilt(h) {
+  const u = Math.max(0, Math.min(1, Math.log(4e5 / Math.max(h, EYE_HEIGHT)) / Math.log(4e5 / EYE_HEIGHT)));
+  return u * u * (3 - 2 * u);
+}
+export const inApproach = () => !!approach;
+/** 確認用: 降下帯の中の位置（いなければ null） */
+export const approachState = () => (approach ? { z: approach.z, zTarget: approach.zTarget, height: apHeight(approach.z) } : null);
+
+/** 地球に注目した視点から、降下帯へ入る（カメラの真下の地点が、降りる地点になる） */
+function enterApproachFromOrbit() {
+  if (approach || S.surface || S.mission || S.galaxy) return;
+  bodies.place(sys);
+  const earth = bodies.position(EARTH);
+  // 真下の地点（カメラの向きを、地球に固定した座標へ直して、緯度・経度にする）
+  const d = sceneToVec(_w1.subVectors(camera.position, earth), [0, 0, 0]);
+  const ll = directionToLatLon(earthMatrix(sys.t, _M), d);
+  setObserver(ll.lat, ll.lon);
+  placeGround();
+  // 地表は実スケールで見る。誇張表示だったら、先に実スケールへ（地球の半径に対する距離の比を保つので、見かけの大きさは同じ）
+  const wasReal = settings.real, fovHigh = camera.fov;
+  const ratio = camera.position.distanceTo(earth) / bodies.radius[EARTH];
+  if (!wasReal) setSetting('real', true);
+  fly = null;
+  controls.enabled = false;
+  S.focus = { type: 'body', i: EARTH };
+  // 地点の真上に留まるので、速い再生のままだと、昼と夜がめまぐるしく入れ替わる。地表モードと同じ上限へ下げる
+  if (S.speedLog > SURFACE_MAX_SPEED_LOG) {
+    setSpeedLog(SURFACE_MAX_SPEED_LOG);
+    toast('地表へ降りていくので、速さを 1 秒 = 1 時間 に下げました');
   }
-  // 画角は、上がりきるまでかけて、宇宙の視点の画角へなめらかに寄せる
-  const k = fly.t * fly.t * (3 - 2 * fly.t);
-  camera.fov = leaving.fov0 + (leaving.fov1 - leaving.fov0) * k;
+  const h = (ratio - 1) * earthRadiusM() - surfaceCamAlt() + EYE_HEIGHT;
+  // 着いた時の向き: 真下を見ている時の「画面の上」が、そのまま正面になる方位（視線を起こす動きが、ねじれない）
+  updateLocalFrame();
+  _w2.copy(_yUp).addScaledVector(upS, -_yUp.dot(upS));
+  const yaw = _w2.lengthSq() > 1e-6 ? Math.atan2(_w2.dot(eastS), _w2.dot(northS)) : 0;
+  const z = Math.max(0, Math.min(1, apZ(h)));
+  approach = { z, zTarget: z, v: 0, speed: AP_WHEEL_SPEED, yaw, pitch: 0.18, fovLow: 70, fovHigh, wasReal };
+  hooks.onFocus();
+}
+/**
+ * 地球に寄った所から、真下の地点の地表へ降りる（ボタン・確認用。ふだんは、ホイールで降りる）。
+ * @param {number} [zTarget=1] どこまで降りるか（1 = 地表。途中で止める時は 0〜1）
+ */
+export function descendToSurface(zTarget = 1) {
+  enterApproachFromOrbit();
+  if (!approach) return;
+  approach.zTarget = Math.max(0, Math.min(1, zTarget));
+  approach.speed = AP_AUTO_SPEED;
+}
+/** 降下帯を、ほかの場面へ移る前に片付ける（地球に注目した視点へ戻す） */
+export function cancelApproach() {
+  if (approach) approachToOrbit();
+}
+function approachToOrbit() {
+  const a = approach, earth = bodies.position(EARTH);
+  approach = null;
+  sky.mesh.visible = false; ground.mesh.visible = false; engine.localActive = false;
+  camera.up.set(0, 1, 0);
+  camera.fov = a.fovHigh; camera.near = 0.001; camera.updateProjectionMatrix();
+  controls.target.copy(earth);
+  camera.lookAt(earth);
+  S.focus = { type: 'body', i: EARTH };
+  focusPosition(focusPrev);
+  controls.minDistance = bodies.radius[EARTH] * AP_TOP * 0.99;
+  controls.enabled = true;
+  fly = null;
+  hooks.onFocus(); hooks.onSurface();
+}
+function approachToSurface() {
+  const a = approach;
+  approach = null;
+  setSurface(true);
+  // 地表モードは、降下帯のいちばん下と同じ位置・同じ向きから始まる
+  realBeforeSurface = a.wasReal; fovBeforeSurface = a.fovHigh;
+  groundOpacity = 1;
+  S.yaw = a.yaw; S.pitch = a.pitch; S.fov = a.fovLow;
+}
+/** 降下帯の中のカメラ（毎コマ） */
+function updateApproach(realDt) {
+  const a = approach;
+  // z を zTarget へ。速さに上限を付け、動き出しと止まり際はなめらかに（急に加速しない）
+  const want = Math.max(-a.speed, Math.min(a.speed, (a.zTarget - a.z) * 5));
+  a.v += (want - a.v) * Math.min(1, realDt * 7);
+  a.z += a.v * realDt;
+  if (Math.abs(a.zTarget - a.z) < 2e-4 && Math.abs(a.v) < 0.01) { a.z = a.zTarget; a.v = 0; }
+  if (a.zTarget >= 1 && a.z >= 0.9995) { approachToSurface(); return; }
+  if (a.zTarget <= 0 && a.z <= 0.0005) { approachToOrbit(); return; }
+  a.z = Math.max(0, Math.min(1, a.z));
+
+  updateLocalFrame();
+  const earth = bodies.position(EARTH);
+  const h = apHeight(a.z), alt = surfaceCamAlt() + h - EYE_HEIGHT;       // 宇宙のカメラの高度 [m]
+  camera.position.copy(earth).addScaledVector(upS, bodies.radius[EARTH] + alt * M2U);
+  // 向き: 真下（地球の中心。画面の上は黄道の北 = 地球に注目した視点と同じ）から、着いた時の向きへ
+  _q0.setFromRotationMatrix(_m4.lookAt(camera.position, earth, _yUp));
+  const cp = Math.cos(a.pitch);
+  _w2.set(0, 0, 0).addScaledVector(northS, cp * Math.cos(a.yaw)).addScaledVector(eastS, cp * Math.sin(a.yaw)).addScaledVector(upS, Math.sin(a.pitch));
+  _q1.setFromRotationMatrix(_m4.lookAt(camera.position, _w3.copy(camera.position).add(_w2), upS));
+  const g = apTilt(h);
+  camera.quaternion.slerpQuaternions(_q0, _q1, g);
+  camera.fov = a.fovHigh + (a.fovLow - a.fovHigh) * g;
+  camera.near = Math.max(1e-9, Math.min(0.001, alt * M2U * 0.3));
   camera.updateProjectionMatrix();
-  // 地面と空は、120 km まで上がったら消えている（その先は、宇宙から見た地球の絵だけ）
-  if (h > 1.2e5) { tidy(); return 0; }
-  return drawTransit(time, h, leaving.sky0);
+}
+/** 降下帯でのドラッグ: 地面をつかんで動かす（真下の地点が動く）。dx・dy は画面の画素 */
+function panApproach(dx, dy) {
+  const a = approach, R = earthRadiusM();
+  const alt = Math.min(surfaceCamAlt() + apHeight(a.z) - EYE_HEIGHT, R * 0.9);
+  const span = 2 * Math.tan(camera.fov * DEG / 2) * alt / engine.height;        // 真下の地面の、1 画素ぶんの長さ [m]
+  // 画面の右・上の向きを、地面（東・北）の成分に直す
+  _w1.set(1, 0, 0).applyQuaternion(camera.quaternion);
+  _w2.set(0, 1, 0).applyQuaternion(camera.quaternion);
+  const east = -(dx * _w1.dot(eastS) - dy * _w2.dot(eastS)) * span;
+  const north = -(dx * _w1.dot(northS) - dy * _w2.dot(northS)) * span;
+  setObserver(S.lat + north / R / DEG, S.lon + east / (R * Math.max(0.05, Math.cos(S.lat * DEG))) / DEG);
+  placeGround();
 }
 /** 地表と宇宙の間を移っている時の、足元の地面と空を、目の高さ h [m] に合わせて描く。戻り値は星を絞る量 */
 function drawTransit(time, h, sky0) {
@@ -519,57 +649,6 @@ function drawTransit(time, h, sky0) {
   return sky.starDim;
 }
 
-/**
- * 地球に寄りきった所から、真下の地点の地表モードへ降りる（setSurface(false, { rise: true }) の逆）。
- * 真下の地点を観測地点にして、カメラを地球の中心へ向けたまま、地表モードの目の高さまで下ろす。降りる間は、
- * 足元の地面と空を、高さに応じて濃くしていく。着いたら地表モードに入り、視線を下から水平の少し上へ起こす。
- */
-let arriving = null;      // { t, dur, d0, fov0 }
-export function descendToSurface() {
-  if (S.surface || S.mission || S.galaxy || arriving) return;
-  bodies.place(sys);
-  const earth = bodies.position(EARTH);
-  // 真下の地点（カメラの向きを、地球に固定した座標へ直して、緯度・経度にする）
-  const d = sceneToVec(_w1.subVectors(camera.position, earth), [0, 0, 0]);
-  const ll = directionToLatLon(earthMatrix(sys.t, _M), d);
-  setObserver(ll.lat, ll.lon);
-  placeGround();
-  // 地表は実スケールで見る。誇張表示だったら、先に実スケールへ。地球の半径に対する距離の比を保つので、見かけの大きさは変わらない
-  const wasReal = settings.real;
-  const ratio = camera.position.distanceTo(earth) / bodies.radius[EARTH];
-  if (!wasReal) setSetting('real', true);
-  fly = null;
-  controls.enabled = false;
-  S.focus = null; hooks.onFocus();
-  arriving = { t: 0, dur: 2.6, d0: ratio * bodies.radius[EARTH], fov0: camera.fov, wasReal };
-}
-function updateArriving(realDt) {
-  const a = arriving;
-  a.t = Math.min(1, a.t + realDt / a.dur);
-  const e = a.t * a.t * (3 - 2 * a.t);
-  updateLocalFrame();
-  const earth = bodies.position(EARTH), d1 = bodies.radius[EARTH] * OBS_EYE;
-  // 距離は対数で縮める（どの高さも、同じ調子で通り過ぎる）
-  const dist = Math.exp(Math.log(a.d0) + (Math.log(d1) - Math.log(a.d0)) * e);
-  camera.position.copy(earth).addScaledVector(upS, dist);
-  camera.up.set(0, 1, 0);
-  camera.lookAt(earth);
-  camera.fov = a.fov0 + (70 - a.fov0) * e;
-  camera.near = Math.max(1e-8, Math.min(0.001, (dist - bodies.radius[EARTH]) * 0.2));
-  camera.updateProjectionMatrix();
-  if (a.t >= 1) {
-    arriving = null;
-    // 地表モードへ。視線は、いちばん下向きから始めて、水平の少し上へ起こす（frame の tiltUp）
-    setSurface(true);
-    realBeforeSurface = a.wasReal;
-    fovBeforeSurface = a.fov0;
-    groundOpacity = 1;
-    S.fov = 70; S.pitch = -0.5;
-    tiltUp = true;
-  }
-}
-/** 地表へ着いた直後に、視線を起こしている途中か（ドラッグしたら、やめる） */
-let tiltUp = false;
 export function setObserver(lat, lon) {
   S.lat = Math.max(-90, Math.min(90, lat)); S.lon = ((lon + 540) % 360) - 180;
   if (S.surface) placeGround();
@@ -610,6 +689,7 @@ function startSearch(name, gen, onDone) {
   if (S.search) return;
   if (S.mission) S.mission.close();
   if (S.galaxy) setGalaxyScale(false);
+  cancelApproach();
   S.search = { name, gen, onDone };
   hooks.onSearch(0);
 }
@@ -717,18 +797,23 @@ function pick(clientX, clientY) {
   let lastX = 0, lastY = 0, pinch = 0;
   cv.addEventListener('pointerdown', e => {
     downX = e.clientX; downY = e.clientY; downT = performance.now();
-    if (!S.surface) return;
-    tiltUp = false;          // 自分で見回し始めたら、着いた直後の視線の起こしはやめる
+    if (!S.surface && !approach) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     cv.setPointerCapture(e.pointerId);
     if (pointers.size === 1) { lastX = e.clientX; lastY = e.clientY; }
     else if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); }
   });
   cv.addEventListener('pointermove', e => {
-    if (!S.surface) return;
+    if (!S.surface && !approach) return;
     const p = pointers.get(e.pointerId);
     if (!p) return;
     p.x = e.clientX; p.y = e.clientY;
+    if (approach) {
+      // 降下帯: 地面をつかんで動かす（降りる地点が動く）
+      if (pointers.size === 1) panApproach(e.clientX - lastX, e.clientY - lastY);
+      lastX = e.clientX; lastY = e.clientY;
+      return;
+    }
     if (pointers.size >= 2) {
       // 2 本指: 指の間隔で画角を変える（広げる = 望遠）
       const [a, b] = [...pointers.values()];
@@ -750,31 +835,40 @@ function pick(clientX, clientY) {
   };
   cv.addEventListener('pointerup', e => {
     end(e);
-    if (S.surface || S.mission || S.galaxy) return;
+    if (S.surface || S.mission || S.galaxy || approach) return;
     if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5 || performance.now() - downT > 500) return;
     const hit = pick(e.clientX, e.clientY);
     if (hit) setFocus(hit.type, hit.i);
   });
   cv.addEventListener('pointercancel', end);
-  // 地球に注目して、いちばん近くまで寄った後も、さらに寄ろうとしたら、真下の地点の地表へ降りる
-  let wheelIn = 0;
+  // ホイール: 降下帯の中では昇り降り。地表モードでは画角（引ききった先は、降下帯を上がる）。
+  // 地球に注目している時は、降下帯の上の端より内側へ寄ろうとしたら、降下帯へ入る
+  const notch = e => -Math.sign(e.deltaY) * AP_NOTCH * Math.max(0.25, Math.min(2, Math.abs(e.deltaY) / 100));
   cv.addEventListener('wheel', e => {
-    if (S.surface || S.mission || S.galaxy || arriving || fly) return;
-    if (!(S.focus?.type === 'body' && S.focus.i === EARTH) || e.deltaY >= 0) { wheelIn = 0; return; }
-    if (camera.position.distanceTo(controls.target) > controls.minDistance * 1.03) { wheelIn = 0; return; }
-    if (++wheelIn >= 3) { wheelIn = 0; descendToSurface(); }
-  }, { passive: true });
-  let wheelOut = 0;
-  cv.addEventListener('wheel', e => {
-    if (!S.surface) return;
-    e.preventDefault();
-    // いちばん広い画角まで引いた後も、さらに引こうとしたら、その場から宇宙へ上がる（地球を見下ろす視点へつなぐ）
-    if (e.deltaY > 0 && S.fov >= 109.9) {
-      if (++wheelOut >= 3) { wheelOut = 0; setSurface(false, { rise: true }); }
+    if (approach) {
+      e.preventDefault();
+      // 行き過ぎた先（1 より少し上・0 より少し下）を許すのは、地表モード・地球の視点へ渡す合図にするため
+      approach.zTarget = Math.max(-0.02, Math.min(1.02, approach.zTarget + notch(e)));
+      approach.speed = AP_WHEEL_SPEED;
       return;
     }
-    wheelOut = 0;
-    S.fov = Math.max(1.5, Math.min(110, S.fov * Math.exp(Math.sign(e.deltaY) * 0.1)));
+    if (S.surface) {
+      e.preventDefault();
+      if (e.deltaY > 0 && S.fov >= 109.9) {
+        setSurface(false, { rise: true });
+        approach.zTarget = 1 + notch(e);
+        approach.speed = AP_WHEEL_SPEED;
+        return;
+      }
+      S.fov = Math.max(1.5, Math.min(110, S.fov * Math.exp(Math.sign(e.deltaY) * 0.1)));
+      return;
+    }
+    if (S.mission || S.galaxy || fly || e.deltaY >= 0) return;
+    if (S.focus?.type === 'body' && S.focus.i === EARTH
+      && camera.position.distanceTo(controls.target) <= bodies.radius[EARTH] * AP_TOP * 1.02) {
+      enterApproachFromOrbit();
+      if (approach) approach.zTarget = Math.min(1.02, approach.z + notch(e));
+    }
   }, { passive: false });
 }
 
@@ -791,6 +885,7 @@ export function setGalaxyScale(on) {
   if (on) {
     if (S.mission) S.mission.close();
     if (S.surface) setSurface(false);
+    cancelApproach();
     if (S.focus) { S.focus = null; hooks.onFocus(); }
     galaxyView ??= new GalaxyView(engine);
     galaxyView.setActive(true);
@@ -961,15 +1056,14 @@ function frame(now) {
 
   tickSearch();
   if (S.mission) S.mission.beforeStep(realDt);
-  // 地表と宇宙の間を移っている数秒は、時間を進めない（速い再生だと、移っている間に地球が回って、地点が中心から外れる）
-  if (!leaving && !arriving) stepSimulation(realDt);
+  stepSimulation(realDt);
 
   bodies.place(sys);
   if (S.mission && S.mission.controlsCamera) S.mission.updateCamera(realDt);
   else updateCamera(realDt);
   camera.updateMatrixWorld();
   bodies.update(sys, camera, {
-    time, hideEarthAtmosphere: S.surface || !!S.mission?.nearGround,
+    time, hideEarthAtmosphere: S.surface || !!S.mission?.nearGround || (!!approach && apHeight(approach.z) < 9e4),
     // 地表とミッションの表示は、いまの太陽の見え方で調整してあるので、遠くの輝きは足さない
     sunGlare: !S.surface && !S.mission, viewportHeight: engine.height, pixelRatio: engine.renderer.getPixelRatio(),
   });
@@ -992,11 +1086,6 @@ function frame(now) {
       radius: bodies.radius[EARTH] * 12, horizonDip: GROUND_HORIZON_DIP,
     });
     starDim = sky.starDim; twinkle = skyDensity;        // 星のまたたきも大気のせいなので、一緒に消える
-    // 地表へ降りて来た直後は、視線を下向きから水平の少し上へ起こす
-    if (tiltUp) {
-      S.pitch += (0.3 - S.pitch) * Math.min(1, realDt * 2.2);
-      if (Math.abs(S.pitch - 0.3) < 0.01) tiltUp = false;
-    }
     // 足元の地面
     if (groundPending && frames % 20 === 0) placeGround();
     groundOpacity = Math.min(1, groundOpacity + realDt * 1.5);
@@ -1007,12 +1096,11 @@ function frame(now) {
     });
   } else if (S.mission?.sky) {
     starDim = S.mission.sky.starDim;
-  } else if (leaving) {
-    starDim = updateLeaving(time);
-  } else if (arriving) {
-    const alt = (camera.position.distanceTo(bodies.position(EARTH)) - bodies.radius[EARTH]) / M2U;
-    const h = EYE_HEIGHT + Math.max(0, alt - bodies.radius[EARTH] * (OBS_EYE - 1) / M2U);
-    if (h < 1.2e5) starDim = drawTransit(time, h, settings.sky ? 1 : 0);
+  } else if (approach) {
+    // 降下帯: 150 km より下では、足元の地面と空を高さに合わせて描く。それより上は、宇宙から見た地球の絵だけ
+    const h = apHeight(approach.z);
+    if (h < 1.5e5) starDim = drawTransit(time, h, settings.sky ? 1 : 0);
+    else if (engine.localActive) { sky.mesh.visible = false; ground.mesh.visible = false; engine.localActive = false; }
   }
   stars.update(sys.t / YEAR, { dim: starDim, fov: camera.fov, twinkle, time });
   // 「天の川」のスイッチが切れている時は 0（setBrightness は、明るさから表示・非表示も決める。
@@ -1023,7 +1111,8 @@ function frame(now) {
     real: settings.real,
   });
   // 地表から見上げた空に、軌跡の線は描かない（地球のそばを通る線が、空を横切る筋に見える）
-  trails.group.visible = !S.surface;
+  // ミッションの間も描かない（地球のそばでは長い筋になるだけ。「軌跡」のスイッチは、ミッションの軌道の線を切り替える）
+  trails.group.visible = !S.surface && !S.mission;
   trails.finish();
   updateLabels();
   engine.render();
