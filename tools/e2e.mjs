@@ -49,6 +49,10 @@ const SCENES = [
     before: () => window.__app.app.setSurface(false, { rise: true }),
     check: s => (!s.surface && s.focus?.type === 'body' && s.focus.i === 3 && s.view.kind === 'space' && s.look.cameraFov < 60
       ? null : `地表 ${s.surface}・注目 ${JSON.stringify(s.focus)}・視点 ${JSON.stringify(s.view)}・画角 ${s.look.cameraFov}`) },
+  { name: 'surface-descend', what: '地球に寄りきって降りる → 真下の地点の地表モードに入り、視線が水平の少し上へ起きる', query: '?t=2026-06-21T03:00Z&jump=1&focus=3', wait: 16000,
+    before: () => window.__app.app.descendToSurface(),
+    check: s => (s.surface && s.look.fov === 70 && s.look.pitch > 8
+      ? null : `地表 ${s.surface}・視線 ${JSON.stringify(s.look)}`) },
   { name: 'surface-night', what: '地表モード: 東京の夜（星座線つき）', query: '?t=2026-12-13T13:00Z&jump=1&surface=1&const=1&yaw=180&pitch=40', wait: 3000 },
   { name: 'eclipse-2012', what: '地表モード: 2012-05-21 東京の金環日食', query: '?t=2012-05-20T22:34Z&jump=1&surface=1&look=sun&fov=8', wait: 3000 },
   { name: 'search-solar', what: '「次の日食」を押す → 探索 → 移動 → 東京の 2030-06-01 の部分日食で止まる', query: '?t=2026-12-13T00:00Z&jump=1', wait: 30000,

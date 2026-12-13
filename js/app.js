@@ -12,11 +12,11 @@ import { Trails, GALAXY_DIR } from './render/trails.js';
 import { SUN_GALACTIC_MOTION, ECLIPTIC_TILT_DEG } from './sim/galaxy.js';
 import { GalaxyView } from './render/galaxyView.js';
 import { Labels } from './render/labels.js';
-import { vecToScene, M2U } from './render/coords.js';
+import { vecToScene, sceneToVec, M2U } from './render/coords.js';
 import { NBody, PHYS_DT } from './sim/nbody.js';
 import { ALL_BODIES, BODIES, COMETS, N_VISIBLE, SUN, EARTH, MOON } from './sim/bodies.js';
 import { YEAR, DAY, DEG, AU, unixMsToSim } from './sim/constants.js';
-import { earthMatrix, localFrame } from './sim/orientation.js';
+import { earthMatrix, localFrame, directionToLatLon } from './sim/orientation.js';
 import {
   OBS_EYE, searchAlignment, searchSolarEclipse, searchLunarEclipse, solarEclipseInfo, sunVisibleFraction, lunarEclipseInfo,
 } from './sim/events.js';
@@ -330,6 +330,7 @@ export function resetView(quick = false) {
 }
 
 function updateCamera(realDt) {
+  if (arriving) { updateArriving(realDt); if (!S.surface) return; }
   if (S.surface) { updateSurfaceCamera(); return; }
   const center = focusPosition(_w1) ?? _zero;
   if (fly) {
@@ -497,22 +498,78 @@ function updateLeaving(time) {
   camera.updateProjectionMatrix();
   // 地面と空は、120 km まで上がったら消えている（その先は、宇宙から見た地球の絵だけ）
   if (h > 1.2e5) { tidy(); return 0; }
+  return drawTransit(time, h, leaving.sky0);
+}
+/** 地表と宇宙の間を移っている時の、足元の地面と空を、目の高さ h [m] に合わせて描く。戻り値は星を絞る量 */
+function drawTransit(time, h, sky0) {
   sunDirS.subVectors(bodies.position(SUN), camera.position).normalize();
-  const density = leaving.sky0 * Math.exp(-(h - EYE_HEIGHT) / 9000);
+  const density = sky0 * Math.exp(-(h - EYE_HEIGHT) / 9000);
   sky.mesh.visible = density > 0.002;
   sky.update({
     cameraPos: camera.position, up: upS, sunDir: sunDirS, sunVisible: 1, density,
-    radius: R * 12, horizonDip: Math.acos(6371e3 / (6371e3 + h)),
+    radius: bodies.radius[EARTH] * 12, horizonDip: Math.acos(6371e3 / (6371e3 + h)),
   });
   engine.localActive = true;
   engine.localCamera.position.set(0, 0, 0);
   const f = Math.max(0, Math.min(1, (h - 3000) / 60000));
   ground.update({
     east: eastS, up: upS, north: northS, sunDir: sunDirS, horizonColor: sky.horizonColor,
-    sunVisible: 1, haze: leaving.sky0, opacity: 1 - f * f * (3 - 2 * f), time, height: h,
+    sunVisible: 1, haze: sky0, opacity: 1 - f * f * (3 - 2 * f), time, height: h,
   });
   return sky.starDim;
 }
+
+/**
+ * 地球に寄りきった所から、真下の地点の地表モードへ降りる（setSurface(false, { rise: true }) の逆）。
+ * 真下の地点を観測地点にして、カメラを地球の中心へ向けたまま、地表モードの目の高さまで下ろす。降りる間は、
+ * 足元の地面と空を、高さに応じて濃くしていく。着いたら地表モードに入り、視線を下から水平の少し上へ起こす。
+ */
+let arriving = null;      // { t, dur, d0, fov0 }
+export function descendToSurface() {
+  if (S.surface || S.mission || S.galaxy || arriving) return;
+  bodies.place(sys);
+  const earth = bodies.position(EARTH);
+  // 真下の地点（カメラの向きを、地球に固定した座標へ直して、緯度・経度にする）
+  const d = sceneToVec(_w1.subVectors(camera.position, earth), [0, 0, 0]);
+  const ll = directionToLatLon(earthMatrix(sys.t, _M), d);
+  setObserver(ll.lat, ll.lon);
+  placeGround();
+  // 地表は実スケールで見る。誇張表示だったら、先に実スケールへ。地球の半径に対する距離の比を保つので、見かけの大きさは変わらない
+  const wasReal = settings.real;
+  const ratio = camera.position.distanceTo(earth) / bodies.radius[EARTH];
+  if (!wasReal) setSetting('real', true);
+  fly = null;
+  controls.enabled = false;
+  S.focus = null; hooks.onFocus();
+  arriving = { t: 0, dur: 2.6, d0: ratio * bodies.radius[EARTH], fov0: camera.fov, wasReal };
+}
+function updateArriving(realDt) {
+  const a = arriving;
+  a.t = Math.min(1, a.t + realDt / a.dur);
+  const e = a.t * a.t * (3 - 2 * a.t);
+  updateLocalFrame();
+  const earth = bodies.position(EARTH), d1 = bodies.radius[EARTH] * OBS_EYE;
+  // 距離は対数で縮める（どの高さも、同じ調子で通り過ぎる）
+  const dist = Math.exp(Math.log(a.d0) + (Math.log(d1) - Math.log(a.d0)) * e);
+  camera.position.copy(earth).addScaledVector(upS, dist);
+  camera.up.set(0, 1, 0);
+  camera.lookAt(earth);
+  camera.fov = a.fov0 + (70 - a.fov0) * e;
+  camera.near = Math.max(1e-8, Math.min(0.001, (dist - bodies.radius[EARTH]) * 0.2));
+  camera.updateProjectionMatrix();
+  if (a.t >= 1) {
+    arriving = null;
+    // 地表モードへ。視線は、いちばん下向きから始めて、水平の少し上へ起こす（frame の tiltUp）
+    setSurface(true);
+    realBeforeSurface = a.wasReal;
+    fovBeforeSurface = a.fov0;
+    groundOpacity = 1;
+    S.fov = 70; S.pitch = -0.5;
+    tiltUp = true;
+  }
+}
+/** 地表へ着いた直後に、視線を起こしている途中か（ドラッグしたら、やめる） */
+let tiltUp = false;
 export function setObserver(lat, lon) {
   S.lat = Math.max(-90, Math.min(90, lat)); S.lon = ((lon + 540) % 360) - 180;
   if (S.surface) placeGround();
@@ -661,6 +718,7 @@ function pick(clientX, clientY) {
   cv.addEventListener('pointerdown', e => {
     downX = e.clientX; downY = e.clientY; downT = performance.now();
     if (!S.surface) return;
+    tiltUp = false;          // 自分で見回し始めたら、着いた直後の視線の起こしはやめる
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     cv.setPointerCapture(e.pointerId);
     if (pointers.size === 1) { lastX = e.clientX; lastY = e.clientY; }
@@ -698,6 +756,14 @@ function pick(clientX, clientY) {
     if (hit) setFocus(hit.type, hit.i);
   });
   cv.addEventListener('pointercancel', end);
+  // 地球に注目して、いちばん近くまで寄った後も、さらに寄ろうとしたら、真下の地点の地表へ降りる
+  let wheelIn = 0;
+  cv.addEventListener('wheel', e => {
+    if (S.surface || S.mission || S.galaxy || arriving || fly) return;
+    if (!(S.focus?.type === 'body' && S.focus.i === EARTH) || e.deltaY >= 0) { wheelIn = 0; return; }
+    if (camera.position.distanceTo(controls.target) > controls.minDistance * 1.03) { wheelIn = 0; return; }
+    if (++wheelIn >= 3) { wheelIn = 0; descendToSurface(); }
+  }, { passive: true });
   let wheelOut = 0;
   cv.addEventListener('wheel', e => {
     if (!S.surface) return;
@@ -895,7 +961,8 @@ function frame(now) {
 
   tickSearch();
   if (S.mission) S.mission.beforeStep(realDt);
-  stepSimulation(realDt);
+  // 地表と宇宙の間を移っている数秒は、時間を進めない（速い再生だと、移っている間に地球が回って、地点が中心から外れる）
+  if (!leaving && !arriving) stepSimulation(realDt);
 
   bodies.place(sys);
   if (S.mission && S.mission.controlsCamera) S.mission.updateCamera(realDt);
@@ -925,6 +992,11 @@ function frame(now) {
       radius: bodies.radius[EARTH] * 12, horizonDip: GROUND_HORIZON_DIP,
     });
     starDim = sky.starDim; twinkle = skyDensity;        // 星のまたたきも大気のせいなので、一緒に消える
+    // 地表へ降りて来た直後は、視線を下向きから水平の少し上へ起こす
+    if (tiltUp) {
+      S.pitch += (0.3 - S.pitch) * Math.min(1, realDt * 2.2);
+      if (Math.abs(S.pitch - 0.3) < 0.01) tiltUp = false;
+    }
     // 足元の地面
     if (groundPending && frames % 20 === 0) placeGround();
     groundOpacity = Math.min(1, groundOpacity + realDt * 1.5);
@@ -937,6 +1009,10 @@ function frame(now) {
     starDim = S.mission.sky.starDim;
   } else if (leaving) {
     starDim = updateLeaving(time);
+  } else if (arriving) {
+    const alt = (camera.position.distanceTo(bodies.position(EARTH)) - bodies.radius[EARTH]) / M2U;
+    const h = EYE_HEIGHT + Math.max(0, alt - bodies.radius[EARTH] * (OBS_EYE - 1) / M2U);
+    if (h < 1.2e5) starDim = drawTransit(time, h, settings.sky ? 1 : 0);
   }
   stars.update(sys.t / YEAR, { dim: starDim, fov: camera.fov, twinkle, time });
   // 「天の川」のスイッチが切れている時は 0（setBrightness は、明るさから表示・非表示も決める。

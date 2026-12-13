@@ -632,9 +632,10 @@ export function initPanel() {
   const coarse = window.matchMedia('(pointer: coarse)').matches;
   let hintShown = null;
   const updateHint = () => {
-    const text = coarse ? '' : S.surface ? 'ドラッグで見回す ・ ホイールで望遠（引ききると宇宙へ）'
+    const text = coarse ? '' : S.surface ? 'ドラッグで見回す ・ 引ききると宇宙へ'
       : S.mission ? 'ドラッグで見回す ・ Esc で終える'
-        : '天体をクリックで注目 ・ ? で操作の一覧';
+        : S.focus?.type === 'body' && S.focus.i === EARTH ? '寄りきると、真下の地表へ降りる'
+          : '天体をクリックで注目 ・ ? で操作の一覧';
     if (text !== hintShown) { hintShown = text; $('hint').textContent = text; }
   };
   updateHint();
