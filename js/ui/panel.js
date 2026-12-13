@@ -217,7 +217,7 @@ function updateSurfaceUi() {
   $('obsLatVal').textContent = `${S.lat >= 0 ? '北緯' : '南緯'} ${Math.abs(S.lat).toFixed(1)}°`;
   $('obsLonVal').textContent = `${S.lon >= 0 ? '東経' : '西経'} ${Math.abs(S.lon).toFixed(1)}°`;
   const k = CITIES.findIndex(c => Math.abs(c[1] - S.lat) < 0.06 && Math.abs(c[2] - S.lon) < 0.06);
-  $('obsCity').value = k >= 0 ? String(k) : '';
+  $('obsCity').value = $('evCity').value = k >= 0 ? String(k) : '';
   // 日食は観測地点から見えるものを探すので、どこから見るのかを現象のタブにも出す
   $('evSolarPlace').textContent = k >= 0 ? `${CITIES[k][0]}から` : '指定の地点から';
   if (S.surface && currentTab !== 'surface' && !isCollapsed() && !narrow.matches) selectTab('surface');
@@ -449,16 +449,22 @@ export function initPanel() {
     updatePlayState();
   };
 
-  // 地表
-  for (const [k, c] of CITIES.entries()) {
-    const o = document.createElement('option');
-    o.value = String(k); o.textContent = c[0];
-    $('obsCity').appendChild(o);
+  // 地表: 観測地点の一覧（「現象」タブの「日食を見る場所」も、同じ一覧・同じ地点）
+  for (const id of ['obsCity', 'evCity']) {
+    for (const [k, c] of CITIES.entries()) {
+      const o = document.createElement('option');
+      o.value = String(k); o.textContent = c[0];
+      $(id).appendChild(o);
+    }
+    const other = document.createElement('option');
+    other.value = ''; other.textContent = '（緯度・経度で指定）';
+    $(id).appendChild(other);
+    $(id).addEventListener('change', e => {
+      const c = CITIES[parseInt(e.target.value, 10)];
+      if (c) app.setObserver(c[1], c[2]);
+      else if (id === 'evCity') selectTab('surface');      // 緯度・経度のつまみは「地表」タブにある
+    });
   }
-  const other = document.createElement('option');
-  other.value = ''; other.textContent = '（緯度・経度で指定）';
-  $('obsCity').appendChild(other);
-  $('obsCity').addEventListener('change', e => { const c = CITIES[parseInt(e.target.value, 10)]; if (c) app.setObserver(c[1], c[2]); });
   $('obsLat').addEventListener('input', e => app.setObserver(parseFloat(e.target.value), S.lon));
   $('obsLon').addEventListener('input', e => app.setObserver(S.lat, parseFloat(e.target.value)));
   $('optSurface').addEventListener('change', e => app.setSurface(e.target.checked));

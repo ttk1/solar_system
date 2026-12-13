@@ -502,6 +502,28 @@ export class Bodies {
     u.uMap.value = tex; u.uHasMap.value = 1;
   }
 
+  /**
+   * 地球のテクスチャの、緯度・経度 [度] の地点の色（0〜1 の sRGB。約 40 km 四方の平均）。
+   * まだ読めていない・読めない時は null。地表モードの足元の地面の色に使う（js/render/ground.js）
+   */
+  sampleEarthColor(lat, lon) {
+    const img = this._materials[EARTH].uniforms.uMap.value?.image;
+    if (!img || !img.width || !img.height) return null;
+    try {
+      const cv = this._sampleCanvas ??= Object.assign(document.createElement('canvas'), { width: 1, height: 1 });
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      const s = Math.max(1, Math.round(img.width / 1024));
+      // 正距円筒図法: 左端が西経 180°、上端が北極
+      const x = Math.max(0, Math.min(img.width - 2 * s, (lon + 180) / 360 * img.width - s));
+      const y = Math.max(0, Math.min(img.height - 2 * s, (90 - lat) / 180 * img.height - s));
+      ctx.drawImage(img, x, y, 2 * s, 2 * s, 0, 0, 1, 1);
+      const d = ctx.getImageData(0, 0, 1, 1).data;
+      return { r: d[0] / 255, g: d[1] / 255, b: d[2] / 255 };
+    } catch {
+      return null;        // 画像でない（読み込み前の仮のテクスチャ）など
+    }
+  }
+
   /** 高画質: 地球（昼・夜）と月を 8K に差し替える。読み終えたら解決する（読めなければ false） */
   async setHiRes(on) {
     this.hiRes = on;

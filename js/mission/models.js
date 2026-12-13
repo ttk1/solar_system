@@ -430,7 +430,8 @@ function buildIcps(M) {
   // 宇宙船アダプターの内側
   inner.add(new THREE.Mesh(revolve([[2.66, OSA_TOP], [FAIRING_R - 0.04, SA_TOP]], { flip: true }), M.black));
   // RL10 のノズル（炭素複合材の長い延長ノズル）
-  const nozzle = revolve([[1.07, 62.9], [1.02, 63.6], [0.86, 64.5], [0.6, 65.4], [0.34, 66.2], [0.22, 66.6]], { smooth: true, seg: 36 });
+  // 奥（スロートの先の燃焼室）は閉じる（開いたままだと、後ろからのぞいた時に向こうが透ける）
+  const nozzle = revolve([[1.07, 62.9], [1.02, 63.6], [0.86, 64.5], [0.6, 65.4], [0.34, 66.2], [0.22, 66.6], [0.12, 66.74], [0.18, 66.9], [0.18, 67.02], [0, 67.02]], { smooth: true, seg: 36 });
   inner.add(new THREE.Mesh(nozzle, M.carbon), new THREE.Mesh(nozzle, M.nozzleIn));
   // RL10 の細部: 出口と継ぎ目の輪、燃焼室とターボポンプ、配管、首振りの作動筒
   const eng = new Builder();
@@ -559,7 +560,9 @@ function buildEsm(M) {
   const gold = new Builder()
     .add(revolve([[ESM_R + 0.025, ESM_BOTTOM], [ESM_R + 0.025, ESM_BOTTOM + 0.45]], { tile: 1.2 }))
     .add(revolve([[ESM_R + 0.025, ESM_TOP - 0.3], [ESM_R + 0.025, ESM_TOP]], { tile: 1.2 }))
-    .add(revolve([[0.25, ESM_BOTTOM - 0.25], [1.2, ESM_BOTTOM - 0.05], [ESM_R + 0.025, ESM_BOTTOM]], { tile: 1.2 }));
+    // 底の断熱材は、主エンジンのノズルの外側で止める（中心の近くまで延ばすと、ノズルの鐘の内側へ突き抜けて、
+    // 後ろからのぞいた時に、ノズルの奥に金色の輪が見える。この高さでのノズルの半径は 約 0.39）
+    .add(revolve([[0.45, ESM_BOTTOM - 0.2], [1.2, ESM_BOTTOM - 0.05], [ESM_R + 0.025, ESM_BOTTOM]], { tile: 1.2 }));
   inner.add(gold.mesh(M.gold));
   const metal = new Builder();
   // 姿勢制御スラスターの台（4 か所）と小さなノズル
@@ -590,8 +593,10 @@ function buildEsm(M) {
   }
   inner.add(dark.mesh(M.darkSteel));
   // 主エンジン（AJ10）と、補助エンジン 8 基
+  // ノズルは、いちばん細い所（スロート）の先に燃焼室を付けて、奥を閉じる。開いたままだと、後ろからのぞいた時に、
+  // スロートの穴の向こうの外装（金色の断熱材）が透けて見える
   const nozzles = new Builder()
-    .add(revolve([[0.75, 77.9], [0.7, 78.25], [0.55, 78.7], [0.36, 79.05], [0.22, 79.25]], { smooth: true, seg: 32 }));
+    .add(revolve([[0.75, 77.9], [0.7, 78.25], [0.55, 78.7], [0.36, 79.05], [0.22, 79.25], [0.13, 79.36], [0.19, 79.5], [0.19, 79.62], [0, 79.62]], { smooth: true, seg: 32 }));
   for (let k = 0; k < 8; k++) {
     const a = k / 8 * Math.PI * 2 + Math.PI / 8;
     nozzles.add(new THREE.CylinderGeometry(0.06, 0.14, 0.4, 12, 1, true), TRS(Math.cos(a) * 1.5, ESM_BOTTOM - 0.22, Math.sin(a) * 1.5));
@@ -601,10 +606,11 @@ function buildEsm(M) {
   // 主エンジンの出口の輪と、首振りの枠。タンクの球の下の面（金色の断熱材の間にのぞく）
   const eng = new Builder();
   eng.add(new THREE.TorusGeometry(0.75, 0.025, 8, 40), TRS(0, 77.92, 0, Math.PI / 2, 0, 0));
-  eng.add(new THREE.TorusGeometry(0.4, 0.03, 8, 28), TRS(0, 79.0, 0, Math.PI / 2, 0, 0));
+  // 首振りの輪は、ノズルの外側（ノズルと断熱材のすき間をふさぐ位置）に置く
+  eng.add(new THREE.TorusGeometry(0.43, 0.035, 8, 28), TRS(0, 79.0, 0, Math.PI / 2, 0, 0));
   for (let k = 0; k < 4; k++) {
     const a = k * Math.PI / 2 + Math.PI / 4;
-    eng.add(...strut(new THREE.Vector3(Math.cos(a) * 0.4, 79.0, Math.sin(a) * 0.4), new THREE.Vector3(Math.cos(a) * 1.0, 79.25, Math.sin(a) * 1.0), 0.03, 6));
+    eng.add(...strut(new THREE.Vector3(Math.cos(a) * 0.43, 79.0, Math.sin(a) * 0.43), new THREE.Vector3(Math.cos(a) * 1.0, 79.25, Math.sin(a) * 1.0), 0.03, 6));
   }
   inner.add(eng.mesh(M.steel));
   const arrays = buildArrays(M);

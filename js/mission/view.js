@@ -31,6 +31,12 @@ let building = null;         // 計算中のジェネレーター
 let active = false;
 let cam = 'chase';           // 'chase'（外から）| 'pilot'（機内）| 'orbit'（軌道全体）
 let look = 'auto';           // パイロット視点の窓の向き: 'auto' | 'forward' | 'earth' | 'moon'
+let cabinLamp = true;        // 機内灯（消すと、窓の外と表示装置の光が引き立つ）
+// 機内の目の位置: 'seat'（席）か 'window'（窓のそば）。窓のそばから見るのは、望遠で見せる場面（地球の入り・出）だけで、
+// 場面が決める。ズームに連動させてはいけない: 目の位置だけが窓の前へ飛ぶので、窓の中心から外れた向きを
+// 見ていると、同じ向きの先が壁になる（ズームを 1 段進めたら真っ黒になる、という不具合になった）。
+// 視点・窓の向きを選び直した時と、広い画角へ戻した時は、席へ戻す
+let eye = 'seat';
 let saved = null;            // 始める前の設定（終える時に戻す）
 let urlOpts = null;          // 確認用の URL の指定（始めた時に 1 回だけ使う）
 
@@ -240,8 +246,9 @@ function update(realDt, time) {
     cockpit.group.visible = inside;
     cockpit.group.quaternion.copy(baseQ);
     cockpit.setCovered(t < EVENTS.lasJettison);
-    // 望遠にした時は、目を窓のそばへ寄せる（席からのままだと、窓枠が視野を切る）
-    cockpit.setViewpoint?.(head.fov < 35 ? 'window' : 'seat');
+    cockpit.setCabinLight?.(cabinLamp ? 1 : 0);
+    // 目の位置（席か、窓のそば）。ズームでは変えない（下の eye の説明）
+    cockpit.setViewpoint?.(eye);
     cockpit.update?.(realDt, time);          // 表示装置の描き直しは、一時停止中も続ける（止めると、値が入らないまま残る）
   }
   // 太陽電池パドルを太陽へ向ける（機首と太陽のなす角だけ回す）
@@ -514,6 +521,7 @@ function setCam(name) {
   cam = name;
   for (const b of $('missionCams').querySelectorAll('button')) b.classList.toggle('active', b.dataset.cam === name);
   $('missionLook').classList.toggle('hidden', name !== 'pilot');
+  $('missionLampRow').classList.toggle('hidden', name !== 'pilot');
   if (!active) return;
   view.controlsCamera = name !== 'orbit';
   controls.enabled = name === 'orbit';
@@ -530,13 +538,20 @@ function setCam(name) {
     app.hooks.onFocus();
     chase.userDist = false;
     head.yaw = 0; head.pitch = HEAD_PITCH;
+    eye = 'seat';
     prevT = NaN;       // 姿勢と基準の向きを、すぐ合わせる
   }
+}
+function setLamp(on) {
+  cabinLamp = on;
+  $('missionLamp').checked = on;
 }
 function setLook(name) {
   look = name;
   for (const b of $('missionLook').querySelectorAll('button')) b.classList.toggle('active', b.dataset.look === name);
   head.yaw = 0; head.pitch = HEAD_PITCH;
+  eye = 'seat';
+  if (head.fov < 45) head.fov = HEAD_FOV;      // 望遠のままだと、席からは窓枠の一部しか見えない
 }
 
 // 出来事ごとの、移る先（その何秒前へ）・速さ・視点
@@ -548,9 +563,10 @@ const STEP = {
   icpsSep: { lead: 15, speed: SPEED_REAL, cam: 'chase', az: 0.8, el: 0.3 },
   tli: { lead: 20, speed: speedOf(10), cam: 'chase', az: 2.6, el: 0.2 },
   // 地球の入り・出: 地球の円盤（月の近くからは直径 約 2°）が月の縁を横切るのに 4 分ほどかかる。望遠で見る
-  earthset: { lead: 330, speed: speedOf(20), cam: 'pilot', look: 'earth', fov: 16, pitch: 0 },
-  flyby: { lead: 2400, speed: speedOf(60), cam: 'pilot', look: 'moon' },
-  earthrise: { lead: 50, speed: speedOf(20), cam: 'pilot', look: 'earth', fov: 16, pitch: 0 },
+  // 月の観測の場面は、機内灯を消して始める（実際の飛行でも、観測の間は機内を暗くしていた。docs/mission.md）
+  earthset: { lead: 330, speed: speedOf(20), cam: 'pilot', look: 'earth', fov: 16, pitch: 0, lamp: false, eye: 'window' },
+  flyby: { lead: 2400, speed: speedOf(60), cam: 'pilot', look: 'moon', lamp: false },
+  earthrise: { lead: 50, speed: speedOf(20), cam: 'pilot', look: 'earth', fov: 16, pitch: 0, lamp: false, eye: 'window' },
   entry: { lead: 90, speed: speedOf(4), cam: 'chase', az: 0.5, el: 0.2 },
   splash: { lead: 150, speed: speedOf(4), cam: 'chase', az: 0.6, el: 0.15 },
 };
@@ -565,6 +581,8 @@ function goEvent(id) {
   setLook(st.look ?? 'auto');
   head.fov = st.fov ?? HEAD_FOV;
   head.pitch = st.pitch ?? HEAD_PITCH;
+  eye = st.eye ?? 'seat';
+  setLamp(st.lamp ?? true);
   prevT = NaN;
 }
 
@@ -590,6 +608,7 @@ function activate(eventId) {
     // URL の値は、決まった候補の時だけ使う
     if (['chase', 'pilot', 'orbit'].includes(o.cam)) setCam(o.cam);
     if (['auto', 'forward', 'earth', 'moon'].includes(o.look)) setLook(o.look);
+    if (o.lamp === '0' || o.lamp === '1') setLamp(o.lamp === '1');
     if (o.pause) app.setRunning(false);
   }
 }
@@ -599,6 +618,8 @@ function close() {
   active = false;
   S.mission = null;
   engine.localActive = false;
+  // 近景のシーンは地表モードの地面も使うので、機体・発射台・機内は隠しておく
+  for (const o of [vehicle, site, cockpit]) if (o) o.group.visible = false;
   sky.mesh.visible = false;
   setLinesVisible(false);
   labels.hide(craftLabel);
@@ -682,6 +703,7 @@ export function initMission() {
   $('missionClose').addEventListener('click', close);
   for (const b of $('missionCams').querySelectorAll('button')) b.addEventListener('click', () => setCam(b.dataset.cam));
   for (const b of $('missionLook').querySelectorAll('button')) b.addEventListener('click', () => setLook(look === b.dataset.look ? 'auto' : b.dataset.look));
+  $('missionLamp').addEventListener('change', e => setLamp(e.target.checked));
 
   // 視点の操作（外から: ドラッグで回す・ホイールで距離。機内: ドラッグで見回す・ホイールで画角）
   const cv = engine.renderer.domElement;
@@ -697,7 +719,10 @@ export function initMission() {
   });
   const zoom = f => {
     if (cam === 'chase') { chase.dist = Math.max(6, Math.min(2e7, chase.dist * f)); chase.userDist = true; }
-    else head.fov = Math.max(10, Math.min(95, head.fov * f));
+    else {
+      head.fov = Math.max(10, Math.min(95, head.fov * f));
+      if (eye === 'window' && head.fov > 45) eye = 'seat';
+    }
   };
   cv.addEventListener('pointermove', e => {
     if (!using()) return;
@@ -741,7 +766,7 @@ export function initMission() {
   const qp = new URLSearchParams(location.search);
   const m = qp.get('mission');
   if (m) {
-    urlOpts = { dt: parseFloat(qp.get('mdt')) || 0, cam: qp.get('mcam'), look: qp.get('mlook'), pause: qp.get('mpause') === '1' };
+    urlOpts = { dt: parseFloat(qp.get('mdt')) || 0, cam: qp.get('mcam'), look: qp.get('mlook'), pause: qp.get('mpause') === '1', lamp: qp.get('mlamp') };
     start(STEP[m] ? m : 'launch');
   }
   return { start, close, setCam, setLook, get mission() { return mission; }, get active() { return active; } };

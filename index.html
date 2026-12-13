@@ -112,7 +112,9 @@
             <button id="evAlign" title="全惑星が 90° 以内に集まる、次の時期へ">次</button>
           </div>
         </div>
-        <p class="caption">日付の表を引かず、その場で計算して探します。</p>
+        <label class="field" title="日食は、見る場所によって日時も欠け方も変わります。「地表」タブの観測地点と同じものです">日食を見る場所
+          <select id="evCity"></select></label>
+        <p class="caption">日付の表を引かず、その場で計算して探します。日食は、選んだ場所から見えるものを探します（月食は、どこから見ても同じ時刻です）。</p>
       </section>
 
       <!-- 地表 -->
@@ -238,6 +240,7 @@
       <button data-look="moon">月</button>
     </div>
   </div>
+  <label class="tgl hidden" id="missionLampRow" title="機内灯を消すと、窓の外の星や月と、表示装置の光が引き立つ"><span>機内灯</span><input type="checkbox" id="missionLamp" checked><i></i></label>
   <div id="missionNote" class="caption"></div>
 </aside>
 

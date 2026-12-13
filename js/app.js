@@ -6,6 +6,7 @@ import { Bodies } from './render/planets.js';
 import { StarField } from './render/stars.js';
 import { MilkyWay } from './render/milkyway.js';
 import { SkyDome } from './render/sky.js';
+import { SurfaceGround, GROUND_HORIZON_DIP } from './render/ground.js';
 import { CometVisuals } from './render/comets.js';
 import { Trails, GALAXY_DIR } from './render/trails.js';
 import { SUN_GALACTIC_MOTION, ECLIPTIC_TILT_DEG } from './sim/galaxy.js';
@@ -37,6 +38,9 @@ scene.add(milkyway.mesh);
 export const sky = new SkyDome();
 sky.mesh.visible = false;
 scene.add(sky.mesh);
+/** 地表モードの足元の地面（近景のシーンに置く。メートル単位） */
+export const ground = new SurfaceGround();
+engine.localScene.add(ground.mesh);
 export const cometVis = new CometVisuals(scene, COMETS);
 export const trails = new Trails(scene);
 export const labels = new Labels($('labels'));
@@ -107,7 +111,7 @@ function applySetting(key) {
       });
       break;
     case 'stars': stars.setVisible(v); break;
-    case 'milkyway': milkyway.mesh.visible = v; break;
+    case 'milkyway': break;      // 毎コマの明るさの更新（frame）が、この設定を見て表示・非表示を決める
     case 'constLines': stars.constellations.visible = v; break;
     case 'asterisms': stars.asterisms.visible = v; break;
     case 'comets': trails.setCometsVisible(v); if (!v && S.focus?.type === 'comet') clearFocus(); break;
@@ -394,6 +398,14 @@ const _M = new Float64Array(9);
 const _up = [0, 0, 0], _east = [0, 0, 0], _north = [0, 0, 0];
 const upS = new THREE.Vector3(), eastS = new THREE.Vector3(), northS = new THREE.Vector3();
 let realBeforeSurface = false, fovBeforeSurface = 50;
+// 足元の地面: 濃さ（入った時に 0 から上げて、宇宙から見た地球の絵となめらかに入れ替える）と、
+// 色を決め直す必要があるか（地球のテクスチャを読み終える前は決められないので、読めるまで試す）
+let groundOpacity = 0, groundPending = false;
+function placeGround() {
+  const c = bodies.sampleEarthColor(S.lat, S.lon);
+  ground.setPlace(S.lat, S.lon, c);
+  groundPending = !c;
+}
 
 function updateLocalFrame() {
   earthMatrix(sys.t, _M);
@@ -427,8 +439,13 @@ export function setSurface(on) {
     }
     skyDensity = settings.sky ? 1 : 0;
     sky.mesh.visible = settings.sky;
+    placeGround();
+    groundOpacity = 0;
+    engine.localActive = true;
   } else {
     sky.mesh.visible = false;
+    ground.mesh.visible = false;
+    engine.localActive = false;
     controls.enabled = true;
     camera.up.set(0, 1, 0);
     camera.fov = fovBeforeSurface; camera.near = 0.001; camera.updateProjectionMatrix();
@@ -439,6 +456,7 @@ export function setSurface(on) {
 }
 export function setObserver(lat, lon) {
   S.lat = Math.max(-90, Math.min(90, lat)); S.lon = ((lon + 540) % 360) - 180;
+  if (S.surface) placeGround();
   hooks.onSurface();
 }
 /** 地表モードで、天体（太陽・月など）の方を向く。地平線の下なら false */
@@ -686,6 +704,11 @@ function updateGalaxyArrow() {
 }
 const _order = new Array(N_VISIBLE);
 
+/** 地表モードで、その位置（描画の座標）が地平線の下か */
+function belowHorizon(pos) {
+  _w3.subVectors(pos, camera.position);
+  return _w3.dot(upS) < -0.004 * _w3.length();
+}
 function updateLabels() {
   const w = engine.width, h = engine.height;
   camera.updateMatrixWorld();
@@ -699,6 +722,8 @@ function updateLabels() {
     const item = bodyLabels[i];
     if (!settings.labels || (S.surface && i === EARTH) || S.mission?.hideLabels) { labels.hide(item); continue; }
     const pos = bodies.position(i);
+    // 地表モード: 地平線の下にある天体の名前は出さない（地面に隠れている）
+    if (S.surface && belowHorizon(pos)) { labels.hide(item); continue; }
     const rpx = Labels.screenRadius(pos, bodies.radius[i], camera, h);
     // 画面いっぱいに寄った天体の名前は、じゃまなので出さない
     if (rpx > h * 0.3) { labels.hide(item); continue; }
@@ -715,7 +740,8 @@ function updateLabels() {
   for (let q = 0; q < COMETS.length; q++) {
     const item = cometLabels[q];
     const focused = S.focus?.type === 'comet' && S.focus.i === q;
-    if (!settings.labels || !settings.comets || (cometVis.activity(q) < 0.03 && !focused) || S.mission?.hideLabels) { labels.hide(item); continue; }
+    if (!settings.labels || !settings.comets || (cometVis.activity(q) < 0.03 && !focused) || S.mission?.hideLabels
+      || (S.surface && belowHorizon(cometVis.position(q, _w1)))) { labels.hide(item); continue; }
     labels.place(item, cometVis.position(q, _w1), camera, w, h, 10, 0.9);
     item.el.classList.toggle('active', focused);
   }
@@ -826,16 +852,28 @@ function frame(now) {
     skyDensity += ((settings.sky ? 1 : 0) - skyDensity) * Math.min(1, realDt * 8);
     if (Math.abs((settings.sky ? 1 : 0) - skyDensity) < 0.003) skyDensity = settings.sky ? 1 : 0;
     sky.mesh.visible = skyDensity > 0;
+    // 地平線は、足元の地面（目の高さ 12 m）のもの。宇宙のシーンのカメラは日食の判定と同じ高さ（OBS_EYE）に置いて
+    // あるが、その高さから見える丸い地球は、地面が覆い隠す
     sky.update({
       cameraPos: camera.position, up: upS, sunDir: sunDirS, sunVisible: vis, density: skyDensity,
-      radius: bodies.radius[EARTH] * 12, horizonDip: Math.acos(1 / OBS_EYE),
+      radius: bodies.radius[EARTH] * 12, horizonDip: GROUND_HORIZON_DIP,
     });
     starDim = sky.starDim; twinkle = skyDensity;        // 星のまたたきも大気のせいなので、一緒に消える
+    // 足元の地面
+    if (groundPending && frames % 20 === 0) placeGround();
+    groundOpacity = Math.min(1, groundOpacity + realDt * 1.5);
+    engine.localCamera.position.set(0, 0, 0);
+    ground.update({
+      east: eastS, up: upS, north: northS, sunDir: sunDirS, horizonColor: sky.horizonColor,
+      sunVisible: vis, haze: skyDensity, opacity: groundOpacity, time,
+    });
   } else if (S.mission?.sky) {
     starDim = S.mission.sky.starDim;
   }
   stars.update(sys.t / YEAR, { dim: starDim, fov: camera.fov, twinkle, time });
-  milkyway.setBrightness((1 - starDim) * (1 - starDim) * stars.brightness / 1.3);
+  // 「天の川」のスイッチが切れている時は 0（setBrightness は、明るさから表示・非表示も決める。
+  // スイッチの側で表示だけを切っても、ここで毎コマ出し直されてしまう）
+  milkyway.setBrightness(settings.milkyway ? (1 - starDim) * (1 - starDim) * stars.brightness / 1.3 : 0);
   cometVis.update(sys, camera, {
     visible: settings.comets, time, pixelRatio: engine.renderer.getPixelRatio(), viewportHeight: engine.height, fov: camera.fov,
     real: settings.real,

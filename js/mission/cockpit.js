@@ -1003,6 +1003,8 @@ export function createCockpit() {
 
   let data = { met: NaN, phase: '', phaseId: '', altitude: 0, speed: 0, accelG: 0, earthDistance: 0, moonDistance: 0, pitch: 0, yaw: 0, roll: 0, thrust: 0 };
   let clock = 0, next = 0;
+  let cabinLight = 1, cabinLightTarget = 1;
+  const LED_ON = mats.led.color.clone();
   const DRAW = [drawFlight, drawMission, drawSystems];
   const redraw = (s, time) => { DRAW[s](screens[s].ctx, data, time); screens[s].tex.needsUpdate = true; };
   for (let s = 0; s < 3; s++) redraw(s, 0);
@@ -1049,10 +1051,19 @@ export function createCockpit() {
         for (const n of windowOut) through += Math.max(0, n.dot(_d) - 0.25);
       }
       bounce.intensity = 0.9 * Math.min(1.2, through) * inten;
-      const flick = 1 + 0.015 * Math.sin(time * 37.0);
+      // 機内灯の明るさ（setCabinLight）へ、なめらかに寄せる。消灯しても、表示装置とスイッチ盤の表示灯は光ったまま
+      cabinLight += (cabinLightTarget - cabinLight) * Math.min(1, dt * 4);
+      const flick = (1 + 0.015 * Math.sin(time * 37.0)) * cabinLight;
       lampA.intensity = lampB.intensity = (covered ? 0.4 : 0.25) * flick;
       lampC.intensity = (covered ? 0.5 : 0.36) * flick;
-      screenGlow.intensity = 0.1 + 0.01 * Math.sin(time * 2.3);
+      fill.intensity = 0.07 * (0.12 + 0.88 * cabinLight);      // 消灯の時も、目が慣れた暗がりのぶんだけ残す
+      mats.led.color.copy(LED_ON).multiplyScalar(0.02 + 0.98 * cabinLight);
+      screenGlow.intensity = (0.1 + 0.01 * Math.sin(time * 2.3)) * (1 + 0.6 * (1 - cabinLight));
     },
+    /**
+     * 機内灯の明るさ（1 = 点灯、0 = 消灯）。消灯すると、窓の外の星や月、表示装置の光が引き立つ
+     * （実際の飛行でも、観測の間は機内を暗くしている。docs/mission.md の写真 art002e014198・art002e016186）
+     */
+    setCabinLight(level) { cabinLightTarget = Math.max(0, Math.min(1, level)); },
   };
 }
