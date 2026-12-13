@@ -4,7 +4,13 @@
 //           太陽系重心 (SSB) 基準の状態ベクトル。座標系は黄道面・J2000.0。pos [AU], vel [AU/day]。
 //           取得の手順は README の「初期天体データの取得方法」。
 //  gm:      重力パラメータ GM [m^3/s^2]。質量 × G ではなく GM を直接持つ（観測から高精度に決まるのは GM）。
-//           惑星は「惑星系重心」の GM（本体＋衛星）。地球・月だけ本体の GM。出典 JPL DE440/DE441。
+//           惑星は「惑星系重心」の GM（本体＋衛星）。地球・月だけ本体の GM。冥王星も冥王星系。
+//           どれも JPL の暦 DE441 のヘッダーの定数（GMS・GM1〜GM9・GMB と EMRAT・MA0001 など。単位 AU³/日² を
+//           AU = 149597870.7 km で直した値。https://ssd.jpl.nasa.gov/ftp/eph/planets/ascii/de441/header.441、2026-12-14 に取得）。
+//           地球と月は GMB（地球＋月）を EMRAT（地球/月）で分けた値。
+//           注意: HORIZONS の天体の物理データの欄に出る GM は、木星などでは本体だけ（衛星を含まない）の値で、
+//           惑星系重心の位置と組み合わせると力が足りない（木星で 0.02%。2100 年に、地球が太陽から見て 約 440 km、
+//           木星が 約 2 万 km ずれていた。docs/implementation.md の「物理」）。
 //  radiusKm:   実際の（体積等価の）半径 [km]
 //  showRadius: 誇張表示の半径 [描画ユニット]（見やすさ優先。実スケール表示では radiusKm から計算する）
 //  flattening: 扁平率（赤道半径に対する極方向のつぶれ）。木星・土星で目に見える
@@ -19,7 +25,7 @@ export const BODIES = [
     texture: 'textures/2k_sun.jpg',
     pos: [-7.139867342351966e-3, -2.792293024590130e-3, 2.063456515496323e-4],
     vel: [5.374261984736907e-6, -7.410968933449048e-6, -9.423856739196387e-8] },
-  { id: 'mercury', name: '水星', en: 'Mercury', kind: 'planet', gm: 2.2031868551e13,
+  { id: 'mercury', name: '水星', en: 'Mercury', kind: 'planet', gm: 2.20318685514e13,
     radiusKm: 2439.7, showRadius: 2.2, color: 0xa9a9a9, flattening: 0,
     pole: { ra: 281.0103, dec: 61.4155, w0: 329.5988, wRate: 6.1385108 },
     texture: 'textures/2k_mercury.jpg',
@@ -40,25 +46,25 @@ export const BODIES = [
     pos: [-1.756645157282301e-1, 9.659910118824406e-1, 2.022251612712026e-4],
     vel: [-1.722857157049219e-2, -3.015071218794761e-3, -5.861283850800269e-8] },
   // 月: 地球の運動（本体と地球‐月重心の違い）を正しく扱うため、質点として積分する。
-  { id: 'moon', name: '月', en: 'Moon', kind: 'moon', parent: 'earth', gm: 4.9028000661637961e12,
+  { id: 'moon', name: '月', en: 'Moon', kind: 'moon', parent: 'earth', gm: 4.9028001184575496e12,
     radiusKm: 1737.4, showRadius: 1.4, color: 0xb0b0b0, flattening: 0,
     pole: { ra: 269.9949, dec: 66.5392, w0: 38.3213, wRate: 13.17635815 },
     texture: 'textures/2k_moon.jpg',
     pos: [-1.777878764405764e-1, 9.643741227174606e-1, 4.465857454550972e-4],
     vel: [-1.690468993845242e-2, -3.477070757639961e-3, -1.005406895923388e-6] },
-  { id: 'mars', name: '火星', en: 'Mars', kind: 'planet', gm: 4.282837362069909e13,
+  { id: 'mars', name: '火星', en: 'Mars', kind: 'planet', gm: 4.28283758157561e13,
     radiusKm: 3389.5, showRadius: 2.8, color: 0xc1440e, flattening: 0.00589,
     pole: { ra: 317.681, dec: 52.887, w0: 176.630, wRate: 350.89198226 },
     texture: 'textures/2k_mars.jpg', atmosphere: { color: [0.9, 0.55, 0.4], strength: 0.35, height: 0.02 },
     pos: [1.383221198696930e+0, -2.380201528263098e-2, -3.441166875780344e-2],
     vel: [7.533013826049672e-4, 1.517888771847333e-2, 2.996589800130572e-4] },
-  { id: 'jupiter', name: '木星', en: 'Jupiter', kind: 'planet', gm: 1.266865319003704e17,
+  { id: 'jupiter', name: '木星', en: 'Jupiter', kind: 'planet', gm: 1.267127641e17,
     radiusKm: 69911, showRadius: 9, color: 0xd2a679, flattening: 0.06487,
     pole: { ra: 268.056595, dec: 64.495303, w0: 284.95, wRate: 870.536 },
     texture: 'textures/2k_jupiter.jpg', atmosphere: { color: [0.9, 0.8, 0.65], strength: 0.25, height: 0.02 },
     pos: [3.996320240617948e+0, 2.932561322812968e+0, -1.016166899919226e-1],
     vel: [-4.558099055829463e-3, 6.439346910520061e-3, 7.536227172818839e-5] },
-  { id: 'saturn', name: '土星', en: 'Saturn', kind: 'planet', gm: 3.793120615901047e16,
+  { id: 'saturn', name: '土星', en: 'Saturn', kind: 'planet', gm: 3.79405848418e16,
     radiusKm: 58232, showRadius: 8, color: 0xe3d9a6, flattening: 0.09796,
     pole: { ra: 40.589, dec: 83.537, w0: 38.90, wRate: 810.7939024 },
     texture: 'textures/2k_saturn.jpg', atmosphere: { color: [0.95, 0.88, 0.7], strength: 0.25, height: 0.02 },
@@ -69,13 +75,13 @@ export const BODIES = [
     rings: { inner: 70439 / 60268, outer: 141009 / 60268, texture: 'textures/2k_saturn_ring_alpha.png' },
     pos: [6.401414860101278e+0, 6.565251849775630e+0, -3.689215367531211e-1],
     vel: [-4.285745446165197e-3, 3.884169714004272e-3, 1.027825501934837e-4] },
-  { id: 'uranus', name: '天王星', en: 'Uranus', kind: 'planet', gm: 5.793951256527211e15,
+  { id: 'uranus', name: '天王星', en: 'Uranus', kind: 'planet', gm: 5.7945564e15,
     radiusKm: 25362, showRadius: 5.5, color: 0x9fdce3, flattening: 0.02293,
     pole: { ra: 257.311, dec: -15.175, w0: 203.81, wRate: -501.1600928 },
     texture: 'textures/2k_uranus.jpg', atmosphere: { color: [0.6, 0.9, 0.95], strength: 0.3, height: 0.02 },
     pos: [1.442337762564843e+1, -1.373845004643807e+1, -2.379229549751449e-1],
     vel: [2.683754231364985e-3, 2.665031702164245e-3, -2.487086513248259e-5] },
-  { id: 'neptune', name: '海王星', en: 'Neptune', kind: 'planet', gm: 6.835103145462294e15,
+  { id: 'neptune', name: '海王星', en: 'Neptune', kind: 'planet', gm: 6.8365271005804e15,
     radiusKm: 24622, showRadius: 5.3, color: 0x3f66c9, flattening: 0.01708,
     pole: { ra: 299.36, dec: 43.46, w0: 249.978, wRate: 541.1397757 },
     texture: 'textures/2k_neptune.jpg', atmosphere: { color: [0.4, 0.55, 1.0], strength: 0.35, height: 0.02 },
@@ -85,20 +91,23 @@ export const BODIES = [
 
 // 重力源としてだけ参加する天体（冥王星と主な小惑星）。描画・直列の判定には出さない。
 // DE441 などの暦も小惑星を質点として含む。主な 4 個だけでは寄与はごく小さいが、より本物に近いモデルにする。
+// DE441 が含むほかの小天体（小惑星・カイパーベルトの天体、合わせて GM が太陽の 約 9e-8）は入れていない。そのうち
+// エリス（太陽から 約 96 AU、GM は太陽の 8.4e-9）のぶんだけ、太陽系重心の位置が DE441 と 約 120 km ずれる
+// （全天体が一緒にずれるだけなので、太陽・地球から見た位置には効かない。docs/implementation.md の「物理」）。
 export const PERTURBERS = [
-  { id: 'pluto', name: 'Pluto', gm: 9.755011621830380e11,
+  { id: 'pluto', name: 'Pluto', gm: 9.755e11,
     pos: [-9.884006460487134e+0, -2.796081998964971e+1, 5.851008355643481e+0],
     vel: [3.034076299948153e-3, -1.545343061016808e-3, -7.122656089324716e-4] },
-  { id: 'ceres', name: 'Ceres', gm: 6.26284e10,
+  { id: 'ceres', name: 'Ceres', gm: 6.262888864441e10,
     pos: [-2.384670160017479e+0, 7.979849433467894e-1, 4.630439590237156e-1],
     vel: [-3.600047968504067e-3, -1.058624433538979e-2, 3.378848061265286e-4] },
-  { id: 'vesta', name: 'Vesta', gm: 1.728828e10,
+  { id: 'vesta', name: 'Vesta', gm: 1.728823287917e10,
     pos: [-1.365527753318191e+0, -1.672221471290490e+0, 2.155802232419442e-1],
     vel: [9.610352589661171e-3, -7.434583262277168e-3, -9.426532268841708e-4] },
-  { id: 'pallas', name: 'Pallas', gm: 1.363e10,
+  { id: 'pallas', name: 'Pallas', gm: 1.366587814597e10,
     pos: [-8.424063924047979e-1, 1.653001909633650e+0, -1.075587845059179e+0],
     vel: [-1.174474843421834e-2, -4.104535510998074e-3, 3.801225226581635e-3] },
-  { id: 'hygiea', name: 'Hygiea', gm: 7.0e9,
+  { id: 'hygiea', name: 'Hygiea', gm: 5.625147645385e9,
     pos: [-2.384253191822651e+0, -1.461885924698006e+0, -1.780903340597545e-1],
     vel: [6.099000124059932e-3, -8.966636323506472e-3, 2.554707610148175e-4] },
 ];

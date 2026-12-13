@@ -1,5 +1,6 @@
-// 遠い過去・未来で、月の位置が HORIZONS（DE441）とどれだけ合うかを測る。物理（js/sim/nbody.js）を変えた時に、
-// 同じ測定を取り直して、docs/implementation.md の「物理」の表と見比べるための道具（テストではない。門は無い）。
+// 遠い過去・未来で、月（と惑星）の位置が HORIZONS（DE441）とどれだけ合うかを測る。物理（js/sim/nbody.js）や
+// 天体の定数（js/sim/bodies.js）を変えた時に、同じ測定を取り直して、docs/implementation.md の「物理」の表と見比べる
+// ための道具（テストではない。門は無い）。
 //
 // 出すもの: 元期から −10〜+5 世紀の 8 つの時刻で、
 //  - 地球から見た月の差を「月が軌道の上を進む向き・外向き・軌道面の法線」に分けた値（km）。進む向きの差は、
@@ -7,27 +8,33 @@
 //  - 地球の差（太陽系重心基準と、太陽から見た位置。座標の原点の差なら、後者で消える）
 //  - 進む向きの差を a T + b T²（T は元期からの世紀）に当てはめた a と b。a は月の公転の速さの違い、b は公転の加速の
 //    違い（潮汐の強さ TIDE_K2_DT は、b が 0 になるように決めた。docs/implementation.md の「物理」）
+//  - planets=1 の時は、惑星（水星〜海王星）の、太陽から見た位置の差も、同じ 3 成分と当てはめで出す。
+//    差の性質を見分ける目安: 時間に比例（a）は、公転の速さの違い（GM・半径方向の力の違い。元期の状態は同じなので）、
+//    時間の 2 乗（b）は、公転の加速の違い（時間で変わる力: 太陽の質量の減少、潮汐）
 //
-// 動かし方（リポジトリの直下で。scripts/test.sh と同じ形の、使い捨てのコンテナ。1 回 約 20 秒）:
+// 動かし方（リポジトリの直下で。scripts/test.sh と同じ形の、使い捨てのコンテナ。1 回 約 30 秒）:
 //   . scripts/_images.sh
 //   MSYS_NO_PATHCONV=1 docker run --rm --pull never --network none --label "$DOCKER_LABEL" \
 //     --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
-//     -v "$(pwd -W 2>/dev/null || pwd):/work:ro" -w /work "$NODE_IMAGE" node tools/measure_moon.mjs [名前=値 ...] [fast=1]
+//     -v "$(pwd -W 2>/dev/null || pwd):/work:ro" -w /work "$NODE_IMAGE" node tools/measure_moon.mjs [名前=値 ...] [fast=1] [planets=1]
 //
 // 引数:
-//   名前=値  NBody の実験用の値を上書きする（moonFigure=0 で月の形の引力を切る、tideK2Dt=0 で潮汐を切る、
-//            earthMoonPN=0 で地球と月の 3 体の相対論の項を切る）
-//   dt=日    積分の刻み（既定は PHYS_DT）。刻みを半分にして、打ち切りの誤差がどれだけ効いているかを見る
-//   fast=1   ±2 世紀までにする（約 7 秒）
+//   名前=値   NBody の実験用の値を上書きする（moonFigure=0 で月の形の引力を切る、tideK2Dt=0 で潮汐を切る、
+//             earthMoonPN=0 で地球と月の 3 体の相対論の項を切る、sunGMRate=0 で太陽の質量の減少を切る、
+//             sunJ2=0 で太陽の J2 を切る）
+//   gm.天体=値  天体の GM [m³/s²] を上書きする（例: gm.jupiter=1.266865319e17。GM の違いがどう効くかを見る）
+//   dt=日     積分の刻み（既定は PHYS_DT）。刻みを半分にして、打ち切りの誤差がどれだけ効いているかを見る
+//   fast=1    ±2 世紀までにする
+//   planets=1 惑星の差も出す
 //
 // 参照値: NASA/JPL HORIZONS（DE441）の状態ベクトルの位置。問い合わせの形は README の「取得方法」と同じで、
-// COMMAND='399'（地球）・'301'（月）・'10'（太陽）、CENTER='@0'（太陽系重心）、REF_PLANE='ECLIPTIC'（黄道 J2000）、
-// OUT_UNITS='KM-S'、TLIST に下の JD（TDB）を並べたもの。2026-12-14 に取得（2461136.5 の地球と月は tests/sim.test.mjs と同じ値）。
+// COMMAND='399'（地球）・'301'（月）・'10'（太陽）・'1'〜'8'（水星系〜海王星系の重心。地球の代わりの 3 は使わない）、
+// CENTER='@0'（太陽系重心）、REF_PLANE='ECLIPTIC'（黄道 J2000）、OUT_UNITS='KM-S'、TLIST に下の JD（TDB）を並べたもの。
+// 2026-12-14 に取得（2461136.5 の地球と月は tests/sim.test.mjs と同じ値）。
 
 import { DAY, EPOCH_JD } from '../js/sim/constants.js';
-import { PHYS_DT } from '../js/sim/nbody.js';
-import { SUN, EARTH, MOON } from '../js/sim/bodies.js';
-import { newSystem } from '../tests/helpers.mjs';
+import { NBody, PHYS_DT } from '../js/sim/nbody.js';
+import { ALL_BODIES, N_VISIBLE } from '../js/sim/bodies.js';
 
 // JD（TDB）→ [地球, 月, 太陽]（km）
 const REF = new Map([
@@ -65,53 +72,158 @@ const REF = new Map([
     [-4.990142336713310e5, -6.881383152245235e5, 2.068337930580520e4]]],
 ]);
 
+// JD（TDB）→ 惑星系の重心（PLANET_IDS の順。km、太陽系重心基準）
+const PLANET_IDS = ['mercury', 'venus', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune'];
+const PLANET_REF = new Map([
+  [2086294.5, [
+    [-2.722291638295076e7, -6.357382023734898e7, -2.622752241793368e6],
+    [1.079683219602588e8, 5.168425656615028e6, -6.272207870911533e6],
+    [-1.165651126281178e8, 2.161402764147142e8, 7.534699493919194e6],
+    [1.361922460321386e8, -7.652966810234666e8, -4.148452685582042e5],
+    [5.459439078237758e8, 1.233483631846591e9, -4.444704934288669e7],
+    [2.944526663625462e9, -5.699475752260419e8, -4.117798745564601e7],
+    [7.115887589864366e8, -4.464572185032873e9, 7.556735648558521e7]]],
+  [2305444.5, [
+    [3.429542330938932e7, -5.586374186335257e7, -7.610529708564129e6],
+    [-3.495431760818583e7, 1.007571106390641e8, 3.329723554636560e6],
+    [-1.223733480628817e8, 2.108635755049761e8, 7.504510567408681e6],
+    [-6.051681239924417e8, 5.205098498628242e8, 1.162756328166959e7],
+    [-1.294191847933077e9, -6.704664192076719e8, 6.304338098572937e7],
+    [2.410095925576998e9, 1.718143893775691e9, -2.493562180341637e7],
+    [-3.975554942553321e9, 2.122949386697711e9, 4.779079591314304e7]]],
+  [2378494.5, [
+    [-2.242331326847073e7, 4.102118571596906e7, 5.518729359334795e6],
+    [-8.814234661850628e7, 5.961203614952528e7, 5.914925934823915e6],
+    [-1.665949487854520e8, -1.642196634049080e8, 7.592560309813470e5],
+    [-1.607573785655856e6, 7.668084238381699e8, -3.021544290531754e6],
+    [-8.487106551979086e8, 1.063817104779090e9, 1.460984687778628e7],
+    [-2.732731847358286e9, 1.472154280518003e8, 3.619825724892397e7],
+    [-3.038536406893183e9, -3.365326125387556e9, 1.392555335537310e8]]],
+  [2415019.5, [
+    [-5.811676872650944e7, -1.963909101780925e7, 3.698422954219448e6],
+    [1.043426904790029e8, -3.091362831990092e7, -6.445872994793672e6],
+    [6.353087254263023e7, -2.021908159630625e8, -5.827160012778044e6],
+    [-4.516382592443043e8, -6.657033073500879e8, 1.283902537684426e7],
+    [-5.520904298226064e7, -1.503722114609916e9, 2.867586807407969e7],
+    [-9.693553585726515e8, -2.669656695792334e9, 2.650007995883703e6],
+    [2.275702511217176e8, 4.462767340809717e9, -9.713185998234177e7]]],
+  [2461136.5, [
+    [-1.049493928850224e7, -6.968422450421801e7, -4.680485946853019e6],
+    [3.981579050137044e7, 9.929272710992131e7, -9.249174858129844e5],
+    [1.971771612516767e8, -6.157067300989029e7, -6.099145199295726e6],
+    [-3.538453388857583e8, 6.998529959738199e8, 5.015882918946862e6],
+    [1.413134004292631e9, 1.167154971179219e8, -5.829447299419355e7],
+    [1.428757992321380e9, 2.537694085176957e9, -9.085052395977139e6],
+    [4.467062283777456e9, 1.216705614988515e8, -1.054536027621874e8]]],
+  [2488069.5, [
+    [3.697293422527403e7, -5.318589528190564e7, -7.671224971164655e6],
+    [1.041106917489137e8, 3.423719926041485e7, -5.490992343168572e6],
+    [9.246090416374534e7, 2.067119226494183e8, 2.074920510009408e6],
+    [-8.026454486439540e8, -1.357525261135384e8, 1.849540239208458e7],
+    [-1.368024378222203e9, -4.604564952105531e8, 6.252987264347483e7],
+    [2.823432169280482e9, 9.798574752398126e8, -3.289828663234186e7],
+    [-4.345941241694816e9, 1.232118674365153e9, 7.479003875781119e7]]],
+  [2524594.5, [
+    [4.702505551966120e7, 1.462754026700656e7, -3.196387632127791e6],
+    [-8.685652169178419e7, -6.574144325261636e7, 4.019664204322610e6],
+    [-1.317929515542460e8, 2.071659783296397e8, 7.531333282919332e6],
+    [7.032645668448766e8, -2.446438533916212e8, -1.461641566317271e7],
+    [1.264807150131682e9, -7.442903660360583e8, -3.794752817222238e7],
+    [2.532979116830871e8, 2.843271113609499e9, 7.237144103254676e6],
+    [4.153765850518774e9, 1.624746729203970e9, -1.292303228176442e8]]],
+  [2634169.5, [
+    [-1.861780003023895e7, -6.797814687256283e7, -3.880164848114878e6],
+    [-4.672093056310900e3, 1.069796628954045e8, 1.611828073057368e6],
+    [6.833587325882077e7, -2.020761127713931e8, -5.844827588783428e6],
+    [-6.015647774284679e7, 7.663457173467536e8, -2.068033548723400e6],
+    [1.134815388391726e9, 7.971741067833300e8, -5.911127648749754e7],
+    [1.499538066371091e9, -2.541643070462403e9, -2.841995135127437e7],
+    [3.232171590119667e9, -3.127304243522643e9, -1.012993516580272e7]]],
+]);
+
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const unit = a => { const n = Math.hypot(...a); return a.map(x => x / n); };
 const sub = (a, b) => a.map((x, k) => x - b[k]);
 
-const opts = {};
-let fast = false, stepDt = PHYS_DT;
+const FLAGS = ['moonFigure', 'tideK2Dt', 'earthMoonPN', 'sunGMRate', 'sunJ2'];
+const opts = {}, gmOver = {};
+let fast = false, planets = false, stepDt = PHYS_DT;
 for (const arg of process.argv.slice(2)) {
   const [k, v] = arg.split('=');
   if (k === 'fast') { fast = v === '1'; continue; }
+  if (k === 'planets') { planets = v === '1'; continue; }
   if (k === 'dt' && Number(v) > 0) { stepDt = Number(v) * DAY; continue; }
-  if (!['moonFigure', 'tideK2Dt', 'earthMoonPN'].includes(k) || !Number.isFinite(Number(v))) {
-    console.error(`読めない引数: ${arg}（名前=値。名前は moonFigure・tideK2Dt・earthMoonPN、dt、fast）`);
+  if (k.startsWith('gm.') && ALL_BODIES.some(b => b.id === k.slice(3)) && Number(v) > 0) { gmOver[k.slice(3)] = Number(v); continue; }
+  if (!FLAGS.includes(k) || !Number.isFinite(Number(v))) {
+    console.error(`読めない引数: ${arg}（名前=値。名前は ${FLAGS.join('・')}、gm.天体、dt、fast、planets）`);
     process.exit(2);
   }
   opts[k] = k === 'earthMoonPN' ? Number(v) !== 0 : Number(v);
 }
 
-const pts = [];
+// 系を作る（tests/helpers.mjs の newSystem と同じ天体。GM の上書きがあれば、天体の配列を写して書き換える）
+const bodies = ALL_BODIES.map(b => (gmOver[b.id] ? { ...b, gm: gmOver[b.id] } : b));
+const idx = id => bodies.findIndex(b => b.id === id);
+const SUN = idx('sun'), EARTH = idx('earth'), MOON = idx('moon');
+
+// 差 d を、位置 r・速度 v の天体の「進む向き・外向き・法線」に分ける
+function split(d, r, v) {
+  const R = unit(r), N = unit(cross(r, v)), T = cross(N, R);
+  return [dot(d, T), dot(d, R), dot(d, N)];
+}
+// 進む向きの差を a T + b T² に当てはめる（元期では差 0 なので、定数項は置かない。最小二乗）
+function fit(pts) {
+  let s11 = 0, s12 = 0, s22 = 0, y1 = 0, y2 = 0;
+  for (const [T, y] of pts) { s11 += T * T; s12 += T ** 3; s22 += T ** 4; y1 += T * y; y2 += T * T * y; }
+  const det = s11 * s22 - s12 * s12;
+  return [(y1 * s22 - y2 * s12) / det, (s11 * y2 - s12 * y1) / det];
+}
+
+const pts = [], planetPts = PLANET_IDS.map(() => []), planetLines = [];
 // 1 つの系を元期から一方向へ順に進める（過去の側と未来の側で 1 回ずつ）
 function run(jds) {
-  const sys = newSystem();
+  const sys = new NBody(bodies, []);
+  sys.particleSources = N_VISIBLE;
   Object.assign(sys, opts);
   for (const jd of jds) {
     sys.advanceTo((jd - EPOCH_JD) * DAY, stepDt);
     const P = i => [0, 1, 2].map(k => sys.p[i * 3 + k] / 1000), V = i => [0, 1, 2].map(k => sys.v[i * 3 + k] / 1000);
     const [e, m, s] = REF.get(jd);
     const r = sub(P(MOON), P(EARTH)), v = sub(V(MOON), V(EARTH));
-    const d = sub(r, sub(m, e));
-    const R = unit(r), N = unit(cross(r, v)), T = cross(N, R);
-    const along = dot(d, T), speed = dot(v, T);
+    const [along, out, normal] = split(sub(r, sub(m, e)), r, v);
+    const speed = Math.hypot(...v);
     const dE = Math.hypot(...sub(P(EARTH), e));
     const dH = Math.hypot(...sub(sub(P(EARTH), P(SUN)), sub(e, s)));
-    const cy = (jd - EPOCH_JD) / 36525;
+    const cy = (jd - EPOCH_JD) / 36525, label = `${cy >= 0 ? '+' : ''}${cy.toFixed(2)} 世紀`;
     pts.push([cy, along]);
-    console.log(`${cy >= 0 ? '+' : ''}${cy.toFixed(2)} 世紀: 月 進む向き ${along.toFixed(1)} km（時刻にして ${(along / speed).toFixed(0)} 秒）、`
-      + `外向き ${dot(d, R).toFixed(1)} km、法線 ${dot(d, N).toFixed(1)} km / 地球 重心基準 ${dE.toFixed(0)} km・太陽基準 ${dH.toFixed(0)} km`);
+    console.log(`${label}: 月 進む向き ${along.toFixed(1)} km（時刻にして ${(along / speed).toFixed(0)} 秒）、`
+      + `外向き ${out.toFixed(1)} km、法線 ${normal.toFixed(1)} km / 地球 重心基準 ${dE.toFixed(0)} km・太陽基準 ${dH.toFixed(0)} km`);
+    if (!planets) continue;
+    // 惑星: 太陽から見た位置の差を、その惑星の太陽に対する動きで分ける
+    const parts = PLANET_IDS.map((id, q) => {
+      const i = idx(id), rr = sub(P(i), P(SUN));
+      const c = split(sub(rr, sub(PLANET_REF.get(jd)[q], s)), rr, sub(V(i), V(SUN)));
+      planetPts[q].push([cy, c[0]]);
+      return `${id} ${c.map(x => x.toFixed(0)).join('/')}`;
+    });
+    planetLines.push([cy, `${label}: ${parts.join('  ')}`]);
   }
 }
 
 const t0 = performance.now();
 if (Object.keys(opts).length) console.log(`上書き: ${JSON.stringify(opts)}`);
+if (Object.keys(gmOver).length) console.log(`GM の上書き: ${JSON.stringify(gmOver)}`);
 console.log(`刻み ${(stepDt / DAY).toFixed(4)} 日`);
 run(fast ? [2415019.5, 2378494.5] : [2415019.5, 2378494.5, 2305444.5, 2086294.5]);
 run(fast ? [2461136.5, 2488069.5, 2524594.5] : [2461136.5, 2488069.5, 2524594.5, 2634169.5]);
-// 進む向きの差を a T + b T² に当てはめる（元期では差 0 なので、定数項は置かない。最小二乗）
-let s11 = 0, s12 = 0, s22 = 0, y1 = 0, y2 = 0;
-for (const [T, y] of pts) { s11 += T * T; s12 += T ** 3; s22 += T ** 4; y1 += T * y; y2 += T * T * y; }
-const det = s11 * s22 - s12 * s12, a = (y1 * s22 - y2 * s12) / det, b = (s11 * y2 - s12 * y1) / det;
+const [a, b] = fit(pts);
 console.log(`当てはめ: ${a.toFixed(2)} km/世紀 × T ＋ ${b.toFixed(3)} km/世紀² × T²（${((performance.now() - t0) / 1000).toFixed(0)} 秒）`);
+if (planets) {
+  console.log('惑星（太陽から見た位置の差 km。進む向き/外向き/法線）:');
+  for (const [, line] of planetLines.sort((x, y) => x[0] - y[0])) console.log(`  ${line}`);
+  PLANET_IDS.forEach((id, q) => {
+    const [pa, pb] = fit(planetPts[q]);
+    console.log(`  ${id}: 進む向きの当てはめ ${pa.toFixed(1)} km/世紀 × T ＋ ${pb.toFixed(2)} km/世紀² × T²`);
+  });
+}

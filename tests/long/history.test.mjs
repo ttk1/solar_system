@@ -16,7 +16,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DAY, EPOCH_JD, simToUnixMs, ttMinusUt } from '../../js/sim/constants.js';
 import { PHYS_DT } from '../../js/sim/nbody.js';
-import { EARTH, MOON } from '../../js/sim/bodies.js';
+import { SUN, EARTH, MOON } from '../../js/sim/bodies.js';
 import { runSync, searchSolarEclipse, searchLunarEclipse } from '../../js/sim/events.js';
 import { newSystem, iso, tt, shadowPoint } from '../helpers.mjs';
 
@@ -51,10 +51,12 @@ test('日食: 1054-05-10（ユリウス暦）の皆既日食。影の中心の�
 });
 
 test('月食: 1052-06-15（ユリウス暦）の皆既月食。最大の時刻と本影食分が NASA の一覧と合う', () => {
-  // 一覧: 最大 03:41:44 TD、皆既、本影食分 1.4587。測った差は +78 秒・+0.015（2026-12-14、積分を Blanes & Moan の 6 段・
-  // 刻み 0.2 日にした後）。このうち 約 +51 秒は、999 年末の月が軌道の上で 約 53 km 遅れていること（tools/measure_moon.mjs）で
-  // 説明がつく（刻みを半分にすると 65 km。刻み 0.2 日の打ち切りの誤差が 約 12 km 残っている）。残りの 約 27 秒の原因は
-  // 確かめていない（一覧は DE441 ではなく、太陽は VSOP87、月は ELP-2000/82 で計算されている。一覧のページの説明による）。月の形と潮汐を切ると、999 年末の月は軌道の上で
+  // 一覧: 最大 03:41:44 TD、皆既、本影食分 1.4587。測った差は +103 秒・+0.015（2026-12-14、惑星の GM を惑星系の値に直し、
+  // 太陽の質量の減少と J2 を入れた後。その前は +78 秒で、惑星の GM を直したことで 約 +14 秒動いた: 地球が太陽から見て
+  // 約 4000 km ずれていたのが 約 40 km になり、影の向きが変わった）。このうち 約 +57 秒は、999 年末の月が軌道の上で
+  // 約 58 km 遅れていること（tools/measure_moon.mjs）で説明がつく（刻み 0.2 日の打ち切りの誤差が 約 12 km 含まれる）。
+  // 残りの 約 45 秒の原因は確かめていない（一覧は DE441 ではなく、太陽は VSOP87、月は ELP-2000/82 で計算されている。
+  // 一覧のページの説明による。地球の位置を DE441 に近づけたら差が広がったので、一覧の側の差の見込みが強い）。月の形と潮汐を切ると、999 年末の月は軌道の上で
   // 約 3000 km（時刻にして 約 50 分）先へずれる（tools/measure_moon.mjs で測った値）
   const TD = '1052-06-21T03:41:44Z';
   sys.advanceTo(tt('1052-06-14T00:00:00Z'), PHYS_DT);
@@ -72,13 +74,17 @@ test('999-12-19（JD 2086294.5 TDB）の月の位置: HORIZONS と、地球か�
   const ref = {
     earth: [-4.215527183809268e7, 1.416432506324912e8, 3.296690740696490e5],
     moon: [-4.179853344978826e7, 1.417699097581456e8, 3.173411309195384e5],
+    sun: [-4.515226634130441e5, 6.324007530132105e5, 1.099755765682060e4],
   };
   sys.advanceTo((2086294.5 - EPOCH_JD) * DAY, PHYS_DT);
   const d = [0, 1, 2].map(k => (sys.p[MOON * 3 + k] - sys.p[EARTH * 3 + k]) / 1000 - (ref.moon[k] - ref.earth[k]));
   const rel = Math.hypot(...d);
-  const earth = Math.hypot(...[0, 1, 2].map(k => sys.p[EARTH * 3 + k] / 1000 - ref.earth[k]));
-  console.log(`  地球から見た月の差 ${rel.toFixed(1)} km、地球の差 ${earth.toFixed(0)} km`);
+  // 地球は太陽から見た位置で比べる（太陽系重心の位置は、DE441 にあってこのモデルに無いエリスなどのぶん、全天体が一緒に
+  // 約 120 km ずれている。js/sim/bodies.js の PERTURBERS の説明）
+  const earth = Math.hypot(...[0, 1, 2].map(k => (sys.p[EARTH * 3 + k] - sys.p[SUN * 3 + k]) / 1000 - (ref.earth[k] - ref.sun[k])));
+  console.log(`  地球から見た月の差 ${rel.toFixed(1)} km、太陽から見た地球の差 ${earth.toFixed(0)} km`);
   assert.ok(rel < 150, `地球から見た月の差 ${rel} km`);
-  // 地球の差（約 4400 km）は、月の形と潮汐を入れても変わらない。原因は確かめていない（docs/implementation.md の「物理」）
-  assert.ok(earth < 6000, `地球の差 ${earth} km`);
+  // 太陽から見た地球の差は 約 43 km（測った値）。惑星の GM が本体だけ（衛星を含まない）の値だった時は 約 4400 km、
+  // 太陽の質量の減少を入れる前は 約 60 km だった（docs/implementation.md の「物理」）
+  assert.ok(earth < 150, `太陽から見た地球の差 ${earth} km`);
 });

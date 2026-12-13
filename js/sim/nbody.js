@@ -4,10 +4,10 @@
 //  - 重力はニュートンの万有引力（瞬時作用）＋ 太陽による一般相対論 1PN（Schwarzschild）補正。
 //  - 積分は 4 次のシンプレクティックな分割（step は Blanes & Moan の 6 段で力を 7 回、stepLight は Yoshida で 3 回評価。
 //    係数と出典は下）。どちらも時間対称なので、負の dt（逆回し）でも順方向と同じ精度で進む。
-//  - 重力は質量 × G ではなく、各天体の GM を直接使う。
+//  - 重力は質量 × G ではなく、各天体の GM を直接使う。太陽の GM は、質量の減少のぶん時間とともに減らす（SUN_GM_RATE）。
 //  - 試験粒子（彗星など）: 全天体から重力を受けるが、天体側へは影響しない。
 
-import { AU, DAY, C_LIGHT } from './constants.js';
+import { AU, DAY, YEAR, DEG, C_LIGHT, OBLIQUITY_J2000 } from './constants.js';
 import { earthPole } from './orientation.js';
 
 // 地球の J2 と、その値の基準の半径（DE440 の値）
@@ -22,6 +22,15 @@ const MOON_FIGURE_RADIUS = 1738000;
 const EARTH_SPIN = 2 * Math.PI * 1.00273781191135448 / DAY;
 // 地球の潮汐の強さ: ラブ数 k2 × 遅れの時間 [s]（下の accel の「潮汐」）。測って決めた値で、決め方は docs/implementation.md の「物理」
 const TIDE_K2_DT = 184;
+// 太陽の GM の変化の割合 [1/年]（核融合と太陽風で質量が減る）。DE441 のヘッダーの定数 GMSDOT（出典は上の J2M と同じ）。
+// 基準の時刻は J2000.0 とした（元期との差の半日は、効かない大きさ）。太陽が軽くなると惑星の公転は遅くなるので、
+// 入れないと、惑星が元期から離れるほど（過去にも未来にも）軌道の上を先へ進みすぎる。時間の 2 乗で育ち、地球で
+// 1000 年に 約 85 km（測った数字は docs/implementation.md の「物理」）
+const SUN_GM_RATE = -9e-14;
+// 太陽の J2 と、その値の基準の半径（DE441 のヘッダーの J2SUN・ASUN。出典は上と同じ）。北極の向きは、太陽の天体データの
+// pole（IAU の値）を使う。効くのは水星（無いと 100 年に 約 12 km 遅れる）で、金星・地球は 100 年に 1〜3 km
+const SUN_J2 = 2.1961391516529825e-7;
+const SUN_J2_RADIUS = 696000e3;
 
 // 積分の 1 ステップ = 位置の更新（ドリフト）と速度の更新（キック）を交互に並べた、対称な合成（時間を逆にすると戻る）。
 //
@@ -87,6 +96,18 @@ export class NBody {
     this.moonFigure = 1;
     /** 地球の潮汐の強さ（k2 × 遅れの時間 [s]。0 で切る） */
     this.tideK2Dt = TIDE_K2_DT;
+    /** 太陽の GM の変化の割合 [1/年]（0 で切る。効き目を確かめるテスト用） */
+    this.sunGMRate = SUN_GM_RATE;
+    /** 太陽の J2 の倍率（0 で切る。効き目を確かめるテスト用） */
+    this.sunJ2 = 1;
+    // 太陽の北極の向き（黄道 J2000 の単位ベクトル）。IAU の赤経・赤緯（ICRF）を、x 軸まわりに −ε0 回して黄道へ
+    const sp = bodies[0].pole;
+    this.sunPole = new Float64Array(3);
+    if (sp) {
+      const cd = Math.cos(sp.dec * DEG), x = cd * Math.cos(sp.ra * DEG), y = cd * Math.sin(sp.ra * DEG), z = Math.sin(sp.dec * DEG);
+      const ce = Math.cos(OBLIQUITY_J2000), se = Math.sin(OBLIQUITY_J2000);
+      this.sunPole.set([x, ce * y + se * z, -se * y + ce * z]);
+    }
     this.reset();
   }
 
@@ -101,6 +122,7 @@ export class NBody {
         v[i * 3 + k] = b.vel[k] * AU / DAY;
       }
     }
+    this._setTime(0);
     // 入力はすでに重心基準だが、丸めで残るわずかなずれを取り除く（重みは GM）
     let tot = 0;
     const c = [0, 0, 0], cv = [0, 0, 0];
@@ -121,8 +143,16 @@ export class NBody {
       }
     }
     this.t = 0;
-    earthPole(0, this.earthPole);
     this.accel();
+  }
+
+  /**
+   * 時刻で変わる量（地球の北極の向き、太陽の GM）を、時刻 t の値にする。step では、ステップの中点の時刻の値を使う
+   * （前へ進めても後ろへ戻しても同じ値になり、時間対称が崩れない）
+   */
+  _setTime(t) {
+    earthPole(t, this.earthPole);
+    this.gm[0] = this.bodies[0].gm * (1 + this.sunGMRate * (t - 0.5 * DAY) / YEAR);
   }
 
   /** 天体だけ（試験粒子なし）の複製を作る。探索はこの複製の上で進め、本体の状態を汚さない */
@@ -134,9 +164,10 @@ export class NBody {
 
   /** other の天体の状態・時刻・倍率を写す（試験粒子は写さない） */
   copyFrom(other) {
-    this.p.set(other.p); this.v.set(other.v); this.a.set(other.a); this.earthPole.set(other.earthPole);
+    this.p.set(other.p); this.v.set(other.v); this.a.set(other.a); this.earthPole.set(other.earthPole); this.gm.set(other.gm);
     this.t = other.t; this.gMul = other.gMul; this.sunMul = other.sunMul;
     this.earthMoonPN = other.earthMoonPN; this.moonFigure = other.moonFigure; this.tideK2Dt = other.tideK2Dt;
+    this.sunGMRate = other.sunGMRate; this.sunJ2 = other.sunJ2;
     return this;
   }
 
@@ -161,6 +192,25 @@ export class NBody {
         const fi = gi * inv;             // j が i から受ける
         a[ix] += fj * dx; a[ix + 1] += fj * dy; a[ix + 2] += fj * dz;
         a[jx] -= fi * dx; a[jx + 1] -= fi * dy; a[jx + 2] -= fi * dz;
+      }
+    }
+    // 太陽の扁平（J2）が天体に及ぼす力と、その反作用（式は下の地球の J2 と同じ。試験粒子には効かせない）。
+    // 実験で太陽の質量か重力を 0 にした時は、力も 0 なので飛ばす（反作用の割り算で 0 で割らない）
+    const gs = gm[0] * sunMul * gMul;
+    if (this.sunJ2 !== 0 && gs > 0) {
+      const s = this.sunPole;
+      const c0 = 1.5 * this.sunJ2 * SUN_J2 * gs * SUN_J2_RADIUS * SUN_J2_RADIUS;
+      for (let i = 1; i < n; i++) {
+        const ix = i * 3;
+        const rx = p[ix] - p[0], ry = p[ix + 1] - p[1], rz = p[ix + 2] - p[2];
+        const r2 = rx * rx + ry * ry + rz * rz;
+        if (r2 === 0) continue;
+        const z = rx * s[0] + ry * s[1] + rz * s[2];
+        const k = c0 / (r2 * r2 * Math.sqrt(r2)), f = 5 * z * z / r2 - 1;
+        const ax = k * (f * rx - 2 * z * s[0]), ay = k * (f * ry - 2 * z * s[1]), az = k * (f * rz - 2 * z * s[2]);
+        const back = gm[i] * gMul / gs;
+        a[ix] += ax; a[ix + 1] += ay; a[ix + 2] += az;
+        a[0] -= ax * back; a[1] -= ay * back; a[2] -= az * back;
       }
     }
     // 地球の扁平（J2）が月に及ぼす力と、その反作用。月の近地点・昇交点の動きと平均運動にわずかに効き、
@@ -324,11 +374,11 @@ export class NBody {
   }
 
   /**
-   * 1 ステップ進める（dt は負でもよい）。Blanes & Moan の 6 段（上の RKN_K・RKN_D）。地球の北極の向きは、
-   * ステップの中点の時刻の値を使う（前へ進めても後ろへ戻しても同じ向きになり、時間対称が崩れない）
+   * 1 ステップ進める（dt は負でもよい）。Blanes & Moan の 6 段（上の RKN_K・RKN_D）。地球の北極の向きと太陽の GM は、
+   * ステップの中点の時刻の値を使う（_setTime）
    */
   step(dt) {
-    earthPole(this.t + 0.5 * dt, this.earthPole);
+    this._setTime(this.t + 0.5 * dt);
     for (let i = 0; i < 6; i++) {
       this.accel(); this._kick(RKN_K[i] * dt);
       this._drift(RKN_D[i] * dt);
@@ -343,7 +393,7 @@ export class NBody {
    * こちらは刻み 0.025 日、step は 0.25 日（js/sim/events.js の探索の刻みの説明も見る）
    */
   stepLight(dt) {
-    earthPole(this.t + 0.5 * dt, this.earthPole);
+    this._setTime(this.t + 0.5 * dt);
     this._drift(Y_C[0] * dt);
     this.accel(); this._kick(Y_D[0] * dt);
     this._drift(Y_C[1] * dt);

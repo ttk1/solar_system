@@ -84,6 +84,50 @@ test('HORIZONS との突き合わせ: 2026-04-06 の地球と月（太陽系重�
   assert.ok(off.rel > 70 && off.rel < 140, `相対論の項なしの時の月 ${off.rel} km`);
 });
 
+test('HORIZONS との突き合わせ: 2100-01-01 の惑星（太陽から見た位置）', () => {
+  // 2100-Jan-01 00:00 TDB（JD 2488069.5）。太陽系重心基準の km、黄道 J2000。惑星は惑星系の重心（COMMAND '1'〜'8'。
+  // 地球だけ '399'）、太陽は '10'。取得の形は tools/measure_moon.mjs の冒頭と同じ（2026-12-14 に取得）。
+  // 惑星の GM が本体だけ（衛星を含まない）の値だと、木星が 約 1.7 万 km、地球が 約 440 km ずれる（直す前の値）。
+  // 許す幅は、測った差（水星 4・金星 5・地球 4・火星 5・木星 50・土星 4・天王星 108・海王星 907 km）に余裕を持たせた。
+  // 海王星・天王星の差は、DE441 にあってこのモデルに無いカイパーベルトの天体（36 点の輪とエリスなど）のぶんと見ている（未確認）
+  const sun = [1.257698532529938e6, 1.543245776536539e5, -3.793697491997996e4];
+  const ref = {
+    mercury: [[3.697293422527403e7, -5.318589528190564e7, -7.671224971164655e6], 20],
+    venus: [[1.041106917489137e8, 3.423719926041485e7, -5.490992343168572e6], 20],
+    earth: [[-2.229007339552573e7, 1.453656482848806e8, -7.058197212546319e4], 20],
+    mars: [[9.246090416374534e7, 2.067119226494183e8, 2.074920510009408e6], 30],
+    jupiter: [[-8.026454486439540e8, -1.357525261135384e8, 1.849540239208458e7], 150],
+    saturn: [[-1.368024378222203e9, -4.604564952105531e8, 6.252987264347483e7], 150],
+    uranus: [[2.823432169280482e9, 9.798574752398126e8, -3.289828663234186e7], 400],
+    neptune: [[-4.345941241694816e9, 1.232118674365153e9, 7.479003875781119e7], 2500],
+  };
+  const T = (2488069.5 - EPOCH_JD) * DAY;
+  const at = opts => { const s = newSystem(); Object.assign(s, opts); s.advanceTo(T, PHYS_DT); return s; };
+  const helio = (s, id) => [0, 1, 2].map(k => (s.p[bodyIndex(id) * 3 + k] - s.p[SUN * 3 + k]) / 1000);
+  const sys = at({});
+  const out = [];
+  for (const [id, [r, limit]] of Object.entries(ref)) {
+    const d = Math.hypot(...helio(sys, id).map((x, k) => x - (r[k] - sun[k])));
+    out.push(`${id} ${d.toFixed(0)}`);
+    assert.ok(d < limit, `${id} ${d} km`);
+  }
+  console.log(`  太陽から見た差 km: ${out.join('、')}`);
+  // 効き目の確かめ（2 つの系の差なので、暦の参照値は要らない）。進む向きの差 = 切った系 − 入れた系
+  const along = (a, b, id) => {
+    const i = bodyIndex(id) * 3, r = helio(b, id), v = [0, 1, 2].map(k => b.v[i + k] - b.v[SUN * 3 + k]);
+    const d = helio(a, id).map((x, k) => x - r[k]);
+    return (d[0] * v[0] + d[1] * v[1] + d[2] * v[2]) / Math.hypot(...v);
+  };
+  // 太陽の質量の減少: 太陽が軽くなるほど公転が遅くなる（質量がゆっくり減る時は a ∝ 1/M、n ∝ M²）。切ると、地球は
+  // n·k·t²（k = −9e-14/年）だけ先へ進む: 2π × 9e-14 × 100² × 1 AU = 0.85 km
+  const noLoss = along(at({ sunGMRate: 0 }), sys, 'earth');
+  // 太陽の J2: 引力が強くなるぶん公転が速くなる。切ると、水星が遅れる（測った値 約 −12 km）
+  const noJ2 = along(at({ sunJ2: 0 }), sys, 'mercury');
+  console.log(`  太陽の質量の減少を切った時の地球 ${noLoss.toFixed(2)} km、太陽の J2 を切った時の水星 ${noJ2.toFixed(1)} km（進む向き）`);
+  assert.ok(Math.abs(noLoss - 0.85) < 0.1, `質量の減少の効き目 ${noLoss} km`);
+  assert.ok(noJ2 < -6 && noJ2 > -20, `太陽の J2 の効き目 ${noJ2} km`);
+});
+
 test('グリニッジ恒星時: J2000.0（2000-01-01 12:00 UT1）で 280.4606°', () => {
   // UT1 は UTC で代えている（うるう秒の表）。UT1 − UTC は、うるう秒の決まりで 0.9 秒以内（= 0.004°）
   const gmst = greenwichSiderealTime(utc('2000-01-01T12:00:00Z')) / DEG;
