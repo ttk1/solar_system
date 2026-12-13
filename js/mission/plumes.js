@@ -178,7 +178,7 @@ const PRESETS = {
       intensity: p => mix(0.16, 0.5, p), noise: 8, speed: 16, flicker: 0.015, fade: 0.05,
       a: [2.2, 2.9, 5.0], b: [0.7, 1.1, 3.0] },
     core: { radius: 0.75, length: p => mix(22, 17, p), spread: p => mix(0.7, 0.0, p), power: p => 3.5,
-      intensity: p => mix(0.9, 1.4, p), noise: 10, speed: 22, flicker: 0.01, fade: 0.05, diamonds: p => p,
+      intensity: p => mix(0.5, 1.3, p), noise: 10, speed: 22, flicker: 0.01, fade: 0.05, diamonds: p => p,
       a: [2.4, 2.9, 4.4], b: [0.7, 1.2, 3.2] },
     glow: { size: 6, color: [0.5, 0.75, 1.5] },
   },

@@ -1,0 +1,664 @@
+// アルテミス II の再現の「見せる側」: 機体と発射台の配置、カメラ（外から・パイロット・軌道全体）、計器、出来事への移動。
+// 軌道そのものは js/mission/artemis2.js が計算する（ここは、時刻 → 状態を引いて描くだけ）。
+//
+// 機体は「近景のシーン」（メートル単位、原点は機体。js/render/engine.js）に置く。近景のシーンの軸は宇宙のシーンと
+// 同じ向きなので、姿勢や太陽の向きは宇宙のシーンの座標のまま使える。
+
+import * as app from '../app.js';
+import { engine, sys, bodies, S, settings, sky, labels } from '../app.js';
+import * as Models from './models.js';
+import { buildMission, phaseAt, missionEvents, padState, R_EARTH, T0, EVENTS, PAD } from './artemis2.js';
+import { THREE } from '../render/engine.js';
+import { vecToScene, M2U, U2M } from '../render/coords.js';
+import { EARTH, MOON, SUN, BODIES } from '../sim/bodies.js';
+import { YEAR } from '../sim/constants.js';
+import { earthMatrix, earthPole, localFrame } from '../sim/orientation.js';
+import { $, toast, fmtDist } from '../ui/dom.js';
+
+const { camera, controls, localScene, localCamera } = engine;
+const MU_E = BODIES[EARTH].gm, MU_M = BODIES[MOON].gm;
+const R_MOON = BODIES[MOON].radiusKm * 1000;
+const SPEED_REAL = Math.log10(1 / YEAR);
+const speedOf = secondsPerSecond => Math.log10(secondsPerSecond / YEAR);
+
+// ---------------------------------------------------------------------------
+// 状態
+// ---------------------------------------------------------------------------
+let mission = null;          // 計算済みの軌道（Mission）
+let events = [];
+let building = null;         // 計算中のジェネレーター
+let active = false;
+let cam = 'chase';           // 'chase'（外から）| 'pilot'（機内）| 'orbit'（軌道全体）
+let look = 'auto';           // パイロット視点の窓の向き: 'auto' | 'forward' | 'earth' | 'moon'
+let saved = null;            // 始める前の設定（終える時に戻す）
+let urlOpts = null;          // 確認用の URL の指定（始めた時に 1 回だけ使う）
+
+// 機体・発射台・機内・光（始めた時に作る）
+let vehicle = null, site = null, cockpit = null, lighting = null, fallbackSun = null;
+let pathLine = null, doneLine = null, moonLine = null, marker = null, craftLabel = null;
+
+// このフレームの機体の状態
+const y = new Float64Array(6);                 // 地心の位置・速度 [m, m/s]（黄道 J2000）
+const craftS = new THREE.Vector3();            // 宇宙のシーンでの位置
+const noseS = new THREE.Vector3(0, 1, 0);      // 機首の向き（宇宙のシーンの軸）
+const upS = new THREE.Vector3(), eastS = new THREE.Vector3(), northS = new THREE.Vector3();
+const sunDirS = new THREE.Vector3(), earthDirS = new THREE.Vector3(), moonDirS = new THREE.Vector3();
+const attitude = new THREE.Quaternion();       // 機体の姿勢（今）
+const attitudeTarget = new THREE.Quaternion();
+let phase = null, altitude = 0, prevT = NaN, config = '', lastComputedT = NaN;
+let telemetryTimer = 0;
+
+// カメラの操作量
+const chase = { az: 0.6, el: 0.12, dist: 300, userDist: false };
+const head = { yaw: 0, pitch: 0, fov: 62 };
+const frameQ = new THREE.Quaternion();         // 外からのカメラの基準の向き（地球の近くは局所水平、遠くは黄道の系）
+const baseQ = new THREE.Quaternion();          // 機内の基準の向き（窓の正面）
+
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3();
+const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion();
+const _M = new Float64Array(9), _u = [0, 0, 0], _e = [0, 0, 0], _n = [0, 0, 0], _ps = new Float64Array(6);
+
+const CHASE_DIST = { stack: 300, core: 260, coreNoLas: 240, upper: 90, orion: 34, cm: 18 };
+
+// ---------------------------------------------------------------------------
+// 機体の状態（位置・姿勢・光の向き）を、いまの時刻で計算する
+// ---------------------------------------------------------------------------
+function compute(force = false) {
+  const t = sys.t;
+  if (!force && t === lastComputedT) return;
+  lastComputedT = t;
+  mission.stateAt(t, y);
+  const earthPos = bodies.position(EARTH);
+  vecToScene(y, _a, M2U);
+  craftS.copy(earthPos).add(_a);
+  const r = Math.hypot(y[0], y[1], y[2]);
+  altitude = r - R_EARTH;
+  phase = phaseAt(mission, t);
+
+  // その場の上（地心から外向き）・東・北
+  upS.set(y[0], y[2], -y[1]).normalize();
+  const pole = earthPole(t, _u);
+  _b.set(pole[0], pole[2], -pole[1]);
+  eastS.crossVectors(_b, upS);
+  if (eastS.lengthSq() < 1e-12) eastS.set(1, 0, 0);
+  eastS.normalize();
+  northS.crossVectors(upS, eastS);
+
+  sunDirS.subVectors(bodies.position(SUN), craftS).normalize();
+  earthDirS.subVectors(earthPos, craftS).normalize();
+  moonDirS.subVectors(bodies.position(MOON), craftS).normalize();
+
+  // ---- 機首の向き ----
+  const s = t - T0;
+  // 大気（地面）に対する速度と、慣性の速度
+  const w = 7.2921159e-5;
+  const vax = y[3] - w * (pole[1] * y[2] - pole[2] * y[1]), vay = y[4] - w * (pole[2] * y[0] - pole[0] * y[2]), vaz = y[5] - w * (pole[0] * y[1] - pole[1] * y[0]);
+  const vAir = _c.set(vax, vaz, -vay), vIn = _d.set(y[3], y[5], -y[4]);
+  const nose = _a;
+  if (phase.id === 'pad' || phase.id === 'ignition' || phase.id === 'splash') nose.copy(upS);
+  else if (phase.id === 'ascent') {
+    // 離床の直後は真上、速度が付いたら大気に対する速度の向き
+    const k = Math.min(1, Math.max(0, (s - 6) / 20));
+    nose.copy(upS).multiplyScalar(1 - k).addScaledVector(vAir.clone().normalize(), k).normalize();
+  } else if (phase.id === 'entry') {
+    // 再突入: 耐熱シールド（底）を進行方向へ。パラシュートが開いたら真上
+    const k = Math.min(1, Math.max(0, (vAir.length() - 120) / 300));
+    nose.copy(upS).multiplyScalar(1 - k).addScaledVector(vAir.clone().normalize(), -k).normalize();
+  } else if (phase.id === 'arb') {
+    // 遠地点上昇噴射: 進行方向から外向きに傾けて噴く（傾きは軌道計算が解いた値）
+    const v = vIn.clone().normalize();
+    const out = upS.clone().addScaledVector(v, -upS.dot(v)).normalize();
+    nose.copy(v).multiplyScalar(Math.cos(mission.log.arbPitch)).addScaledVector(out, Math.sin(mission.log.arbPitch));
+  } else {
+    // 軌道上: 進行方向。月の近くでは、月に対する速度の向き
+    nose.copy(vIn).normalize();
+  }
+  noseS.copy(nose);
+  // 横転の基準: 機体の +Z（窓のある側）を、その場の上へ向ける
+  const z = _b.copy(upS).addScaledVector(noseS, -upS.dot(noseS));
+  if (z.lengthSq() < 1e-6) z.copy(northS).multiplyScalar(-1).addScaledVector(noseS, northS.dot(noseS));   // 真上を向いている時は南を基準に
+  z.normalize();
+  const x = _c.crossVectors(noseS, z).normalize();
+  attitudeTarget.setFromRotationMatrix(_m4.makeBasis(x, noseS, z));
+}
+
+// ---------------------------------------------------------------------------
+// カメラ
+// ---------------------------------------------------------------------------
+function updateCamera(realDt) {
+  compute();
+  // 姿勢はなめらかに追う（時刻を飛ばした直後は、すぐ合わせる）
+  const jumped = !(Math.abs(sys.t - prevT) < 30);
+  if (jumped) attitude.copy(attitudeTarget); else attitude.slerp(attitudeTarget, Math.min(1, realDt * 3));
+  const focus = vehicle ? vehicle.focusY(phase.config) : 40;
+  noseS.set(0, 1, 0).applyQuaternion(attitude);
+
+  if (cam === 'chase') {
+    // 基準の向き: 地球の近くでは局所水平（上 = 地心の反対）、遠くでは黄道の系
+    const near = altitude < 3.0e6;
+    _q.setFromRotationMatrix(_m4.makeBasis(eastS, upS, _a.copy(northS).multiplyScalar(-1)));
+    if (!near) _q.identity();
+    if (jumped) frameQ.copy(_q); else frameQ.slerp(_q, Math.min(1, realDt * 0.8));
+    // 形態に合った距離へ（ユーザーが自分で変えていない間だけ）
+    const want = CHASE_DIST[phase.config] ?? 100;
+    if (!chase.userDist) chase.dist += (want - chase.dist) * Math.min(1, realDt * 1.5);
+    // 地面より下へカメラを潜らせない（発射台の近くで、見下ろす角度を保つ）
+    const ce = Math.cos(chase.el);
+    const off = _a.set(Math.sin(chase.az) * ce, Math.sin(chase.el), Math.cos(chase.az) * ce).multiplyScalar(chase.dist).applyQuaternion(frameQ);
+    if (near && altitude < 2000) {
+      const h = altitude + focus * noseS.dot(upS) + off.dot(upS);      // カメラの高さ [m]
+      if (h < -22) off.addScaledVector(upS, -22 - h);
+    }
+    // 近景のカメラ: 機体の原点から見た位置 [m]。宇宙のカメラは同じ場所
+    localCamera.position.copy(noseS).multiplyScalar(focus).add(off);
+    camera.position.copy(craftS).addScaledVector(localCamera.position, M2U);
+    camera.up.set(0, 1, 0).applyQuaternion(frameQ);
+    camera.lookAt(_b.copy(craftS).addScaledVector(noseS, focus * M2U));
+    setFov(50);
+  } else if (cam === 'pilot') {
+    // 窓の正面をどこへ向けるか
+    let mode = look;
+    if (mode === 'auto') {
+      const dMoon = bodies.position(MOON).distanceTo(craftS) * U2M;
+      mode = phase.id === 'outbound' || phase.id === 'flyby' ? 'moon' : phase.id === 'return' ? 'earth' : dMoon < 6e7 ? 'moon' : 'horizon';
+    }
+    const fwd = _a;
+    const nearEarth = altitude < 4.0e6;
+    if (mode === 'moon') fwd.copy(moonDirS);
+    else if (mode === 'earth') fwd.copy(earthDirS);
+    else if (mode === 'forward') fwd.copy(noseS);
+    else {
+      // 地平線を見下ろす向き: 進行方向から、地球の側へ 22° 下げる
+      const horiz = _b.copy(noseS).addScaledVector(upS, -noseS.dot(upS));
+      if (horiz.lengthSq() < 1e-6) horiz.copy(northS);
+      horiz.normalize();
+      fwd.copy(horiz).multiplyScalar(Math.cos(0.38)).addScaledVector(upS, -Math.sin(0.38));
+      if (phase.id === 'pad' || phase.id === 'ignition' || (phase.id === 'ascent' && sys.t - T0 < 60)) fwd.copy(noseS);
+    }
+    fwd.normalize();
+    const up = _b.copy(nearEarth ? upS : _c.set(0, 1, 0));
+    up.addScaledVector(fwd, -up.dot(fwd));
+    if (up.lengthSq() < 1e-6) up.copy(northS);
+    up.normalize();
+    const right = _c.crossVectors(fwd, up).normalize();
+    _q.setFromRotationMatrix(_m4.makeBasis(right, up, _d.copy(fwd).multiplyScalar(-1)));
+    if (jumped) baseQ.copy(_q); else baseQ.slerp(_q, Math.min(1, realDt * 1.2));
+    // 頭の向き（ドラッグで見回す）
+    camera.quaternion.copy(baseQ).multiply(_q.setFromEuler(new THREE.Euler(head.pitch, head.yaw, 0, 'YXZ')));
+    camera.position.copy(craftS).addScaledVector(noseS, focus * M2U);
+    localCamera.position.set(0, 0, 0);
+    setFov(head.fov);
+  }
+  if (camera.near !== 1e-9) { camera.near = 1e-9; camera.updateProjectionMatrix(); }
+}
+function setFov(f) {
+  if (camera.fov !== f) { camera.fov = f; camera.updateProjectionMatrix(); }
+}
+
+// ---------------------------------------------------------------------------
+// 毎フレーム: 機体・発射台・光・軌道の線・計器
+// ---------------------------------------------------------------------------
+function update(realDt, time) {
+  compute();
+  const t = sys.t, s = t - T0;
+  const dtSim = t - prevT;
+  const playing = Number.isFinite(dtSim) && dtSim !== 0;
+  const smooth = Number.isFinite(dtSim) && dtSim > 0 && dtSim < 30;
+
+  // 形態の切り替えと、切り離しの演出（ふつうに再生していて、その時刻をまたいだ時だけ）
+  if (smooth) {
+    const crossed = e => prevT < e && t >= e;
+    if (crossed(EVENTS.srbSep)) vehicle.jettison('srbs');
+    if (crossed(EVENTS.lasJettison)) { vehicle.jettison('las'); vehicle.jettison('fairings'); }
+    if (crossed(EVENTS.coreSep)) vehicle.jettison('core');
+    if (crossed(EVENTS.icpsSep)) vehicle.jettison('icps');
+    if (crossed(EVENTS.smSep)) vehicle.jettison('sm');
+  }
+  if (phase.config !== config) {
+    config = phase.config;
+    vehicle.setConfig(config);
+    if (!smooth) vehicle.resetEffects();
+  } else if (!smooth && Number.isFinite(dtSim) && dtSim !== 0) {
+    vehicle.resetEffects();
+  }
+  prevT = t;
+
+  // 大気の濃さ（噴射炎の広がり・空の色・光）
+  const pressure = altitude > 120e3 ? 0 : Math.exp(-Math.max(0, altitude) / 7100);
+  vehicle.setThrust(phase.thrust);
+  vehicle.update(playing ? realDt : 0, time, pressure);
+
+  const inside = cam === 'pilot', overview = cam === 'orbit';
+  engine.localActive = !overview;
+  vehicle.group.visible = !inside && !overview;
+  vehicle.group.quaternion.copy(attitude);
+  if (cockpit) {
+    cockpit.group.visible = inside;
+    cockpit.group.quaternion.copy(baseQ);
+    cockpit.setCovered(t < EVENTS.lasJettison);
+    cockpit.update?.(playing ? realDt : 0, time);
+  }
+  // 太陽電池パドルを太陽へ向ける（機首と太陽のなす角だけ回す）
+  vehicle.setArrayRoll?.(Math.acos(Math.max(-1, Math.min(1, noseS.dot(sunDirS)))));
+
+  // ---- 光: 太陽（地球の影に入ると消える）・地球照・空の光 ----
+  const along = earthDirS.dot(sunDirS) * (altitude + R_EARTH);     // 太陽の方向へ測った、地心までの距離
+  const miss = Math.sqrt(Math.max(0, (altitude + R_EARTH) ** 2 - along * along));
+  const shadow = along > 0 ? 1 - smoothstep(R_EARTH * 0.995, R_EARTH * 1.01, miss) : 0;
+  const daySide = Math.max(0, -earthDirS.dot(sunDirS));           // 真下の地球が、どれだけ昼か
+  let sunLight = 1 - shadow;
+  // 大気の中では、太陽が低いほど光が弱く赤い（空の色は SkyDome が持っている）
+  const sunAlt = sunDirS.dot(upS);
+  if (pressure > 0.01) sunLight *= 1 - pressure * (1 - smoothstep(-0.05, 0.25, sunAlt));
+  const earthLight = Math.min(1, 1.2 * R_EARTH * R_EARTH / ((altitude + R_EARTH) ** 2)) * (0.15 + 0.85 * daySide);
+  const ambient = pressure * smoothstep(-0.1, 0.2, sunAlt);
+  // 影を作る範囲 [m]。少しずつ変えると影がちらつくので、段階ごとの決まった値で切り替える
+  // （発射台では塔の影まで入る広さ、飛行中は機体だけ）
+  const radius = inside ? 3.4 : config === 'cm' ? 5 : config === 'orion' ? 12 : config === 'upper' ? 16 : altitude < 400 ? 230 : 72;
+  if (lighting) {
+    lighting.update({
+      sunDir: sunDirS, sunLight, earthDir: altitude < 5e7 ? earthDirS : null, earthLight, ambient,
+      center: _a.copy(noseS).multiplyScalar(inside ? 0 : vehicle.focusY(config)), radius,
+    });
+  } else if (fallbackSun) {
+    fallbackSun.position.copy(sunDirS);
+    fallbackSun.intensity = 3 * sunLight;
+  }
+
+  // ---- 発射台と空（大気の中だけ） ----
+  const lowAir = altitude < 130e3 && phase.id !== 'splash' && s < 1200;
+  const camAlt = Math.max(0, altitude + localCamera.position.dot(upS));
+  site.group.visible = lowAir && s < 600 && !overview;
+  const inAir = camAlt < 140e3 && !overview;
+  sky.mesh.visible = inAir;
+  if (inAir) {
+    sky.update({
+      cameraPos: camera.position, up: upS, sunDir: sunDirS, sunVisible: 1,
+      density: Math.exp(-camAlt / 9000), radius: bodies.radius[EARTH] * 12,
+      horizonDip: Math.acos(R_EARTH / (R_EARTH + Math.max(camAlt, 2))),
+    });
+    view.sky = { starDim: sky.starDim };
+  } else {
+    view.sky = null;
+  }
+  if (site.group.visible) {
+    // 発射台は地球と一緒に回る。機体から見た位置 [m] と、東・上・南の向き
+    padState(t, _ps);
+    site.group.position.set(_ps[0] - y[0], _ps[2] - y[2], -(_ps[1] - y[1]));
+    earthMatrix(t, _M);
+    localFrame(_M, PAD.lat, PAD.lon, _u, _e, _n);
+    const e = _a.set(_e[0], _e[2], -_e[1]), u = _b.set(_u[0], _u[2], -_u[1]), so = _c.set(-_n[0], -_n[2], _n[1]);
+    site.group.quaternion.setFromRotationMatrix(_m4.makeBasis(e, u, so));
+    site.setAltitude(camAlt);
+    site.setEnvironment({ horizonColor: sky.horizonColor, sunDir: sunDirS, daylight: smoothstep(-0.12, 0.15, sunDirS.dot(u)) });
+    site.setExhaust(s < -6.4 ? 0 : Math.min(1, (s + 6.4) / 34), time);
+  }
+  view.nearGround = altitude < 90e3;
+  view.hideLabels = !overview;
+
+  // ---- 軌道の線（地球に対する道筋）と、軌道全体の表示での機体の印 ----
+  const earthPos = bodies.position(EARTH);
+  for (const l of [pathLine, doneLine, moonLine]) { l.position.copy(earthPos); l.visible = !inside; }   // 機内からは線を見せない
+  doneLine.geometry.setDrawRange(0, Math.max(2, indexAt(t) + 1));
+  marker.position.copy(craftS);
+  marker.visible = overview;
+  const far = !overview && chase.dist > 3e5;
+  if (overview || far) labels.place(craftLabel, craftS, camera, engine.width, engine.height, 10, 1); else labels.hide(craftLabel);
+
+  // ---- 計器 ----
+  telemetryTimer -= realDt;
+  if (telemetryTimer <= 0) { telemetryTimer = 0.2; updateHud(); }
+}
+function smoothstep(a, b, x) {
+  const k = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return k * k * (3 - 2 * k);
+}
+/** 時刻 t までに通った記録の番号 */
+function indexAt(t) {
+  let lo = 0, hi = mission.n - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (mission.t[mid] <= t) lo = mid; else hi = mid; }
+  return lo;
+}
+
+// ---------------------------------------------------------------------------
+// 計器
+// ---------------------------------------------------------------------------
+const pad2 = n => String(Math.floor(n)).padStart(2, '0');
+function fmtMet(s) {
+  const sign = s < 0 ? 'T−' : 'T+';
+  const a = Math.abs(s), d = Math.floor(a / 86400);
+  const hms = `${pad2((a % 86400) / 3600)}:${pad2((a % 3600) / 60)}:${pad2(a % 60)}`;
+  return d > 0 ? `${sign}${d} 日 ${hms}` : `${sign}${hms}`;
+}
+/** 残り時間を短く（「1:57」「3 時間 12 分」「2 日 5 時間」） */
+function fmtRemain(s) {
+  if (s < 3600) return `${Math.floor(s / 60)}:${pad2(s % 60)}`;
+  if (s < 86400) return `${Math.floor(s / 3600)} 時間 ${Math.floor((s % 3600) / 60)} 分`;
+  return `${Math.floor(s / 86400)} 日 ${Math.floor((s % 86400) / 3600)} 時間`;
+}
+const NOTE = {
+  pad: '発射台 39B。打ち上げを待つ。',
+  ignition: 'コア段の RS-25 エンジン 4 基に点火。',
+  ascent: '2 本の固体ロケットブースターとコア段で上昇。機体は、質量 約 2,600 トン・推力 約 39 MN。',
+  leo: '近地点が低い楕円軌道。遠地点で近地点を上げ、次の近地点で高軌道へ上がる。',
+  prm: 'ICPS の噴射で、近地点を大気の外へ上げる。',
+  arb: 'ICPS を約 20 分噴射して、遠地点を 7 万 km まで上げる。',
+  heo: '地球を 23.5 時間で 1 周する高軌道。機器の点検と、ICPS のまわりでの操縦の試験を行う。',
+  prb: 'Orion の主エンジンで近地点を上げる。',
+  tli: 'Orion の主エンジンを約 6 分噴射して、月へ向かう軌道に乗る。',
+  outbound: '月へ向かう 4 日間。速さは地球の重力でしだいに落ちる。',
+  otc: '月への狙いを合わせる軌道修正（この計算で求めた量を噴射）。',
+  flyby: '月の裏側を回る。エンジンは使わず、月の重力で向きを変えて地球へ戻る（自由帰還軌道）。',
+  return: '地球へ戻る 4 日間。地球の重力で加速していく。',
+  rtc: '大気圏への入り方を合わせる軌道修正。',
+  entry: '秒速 11 km で大気圏へ。空気抵抗で減速し、パラシュートで降りる。',
+  splash: '太平洋に着水。',
+};
+function updateHud() {
+  const t = sys.t, s = t - T0;
+  $('missionPhase').textContent = phase.name;
+  $('missionMet').textContent = fmtMet(s);
+  const r = Math.hypot(y[0], y[1], y[2]);
+  const pole = earthPole(t, _u), w = 7.2921159e-5;
+  const vGround = Math.hypot(y[3] - w * (pole[1] * y[2] - pole[2] * y[1]), y[4] - w * (pole[2] * y[0] - pole[0] * y[2]), y[5] - w * (pole[0] * y[1] - pole[1] * y[0]));
+  const vIn = Math.hypot(y[3], y[4], y[5]);
+  const dMoon = bodies.position(MOON).distanceTo(craftS) * U2M;
+  // 体に感じる加速度: 速度の変化から重力（地球と月）を引いたもの
+  const ya = new Float64Array(6), yb = new Float64Array(6);
+  mission.stateAt(t - 0.5, ya); mission.stateAt(t + 0.5, yb);
+  const m = [0, 0, 0];
+  mission.eph.at(mission.eph.moon, t, m);
+  const dm = Math.hypot(y[0] - m[0], y[1] - m[1], y[2] - m[2]);
+  let g2 = 0;
+  for (let k = 0; k < 3; k++) {
+    const grav = -MU_E * y[k] / (r * r * r) - MU_M * (y[k] - m[k]) / (dm * dm * dm);
+    g2 += (yb[3 + k] - ya[3 + k] - grav) ** 2;
+  }
+  let accelG = Math.sqrt(g2) / 9.80665;
+  if (phase.id === 'pad' || phase.id === 'splash') accelG = 1;
+  const low = altitude < 2e6;
+  const rows = [];
+  const row = (k, v) => rows.push(`<dt>${k}</dt><dd>${v}</dd>`);
+  row('高度', low ? `${(altitude / 1000).toFixed(altitude < 1e5 ? 1 : 0)} km` : fmtDist(altitude));
+  row(low ? '対地速度' : '速さ', `${((low ? vGround : vIn) / 1000).toFixed(2)} km/s`);
+  row('加速度', accelG < 0.005 ? '無重量' : `${accelG.toFixed(2)} G`);
+  row('地球の中心から', fmtDist(r));
+  row(dMoon < 8e7 ? '月面から' : '月まで', fmtDist(dMoon < 8e7 ? dMoon - R_MOON : dMoon));
+  const next = events.find(e => e.t > t);
+  if (next) row(`次: ${next.label}`, `あと ${fmtRemain(next.t - t)}`);
+  $('missionTelemetry').innerHTML = rows.join('');
+  $('missionNote').textContent = NOTE[phase.id] ?? '';
+  // 出来事の一覧: いちばん最近に過ぎたものを選択表示
+  let current = -1;
+  events.forEach((e, i) => { if (e.t <= t) current = i; });
+  [...$('missionSteps').children].forEach((b, i) => b.classList.toggle('active', i === current));
+  // 機内の計器へも同じ値を渡す
+  cockpit?.setTelemetry?.({
+    met: s, phase: phase.name, altitude, speed: low ? vGround : vIn, accelG,
+    earthDistance: r, moonDistance: dMoon, pitch: Math.asin(Math.max(-1, Math.min(1, noseS.dot(upS)))), yaw: 0, roll: 0,
+    thrust: Math.max(phase.thrust.srb, phase.thrust.core, phase.thrust.icps, phase.thrust.esm),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 始める・終える・出来事へ移る
+// ---------------------------------------------------------------------------
+function build3d() {
+  vehicle = Models.createLaunchVehicle();
+  site = Models.createLaunchSite();
+  cockpit = Models.createCockpit();
+  cockpit.group.visible = false;
+  localScene.add(vehicle.group, site.group, cockpit.group);
+  if (Models.createLocalLighting) {
+    lighting = Models.createLocalLighting();
+    localScene.add(lighting.group);
+  } else {
+    fallbackSun = new THREE.DirectionalLight(0xfff4e6, 3);
+    localScene.add(fallbackSun, new THREE.HemisphereLight(0xbfd4ff, 0x40382c, 0.25));
+  }
+
+  // 軌道の線: 地球に対する道筋（描画ユニット）。全体は淡く、通った所は明るく
+  const pts = new Float32Array(mission.n * 3);
+  for (let i = 0; i < mission.n; i++) {
+    pts[i * 3] = mission.y[i * 6] * M2U; pts[i * 3 + 1] = mission.y[i * 6 + 2] * M2U; pts[i * 3 + 2] = -mission.y[i * 6 + 1] * M2U;
+  }
+  const mk = (arr, color, opacity) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+    const line = new THREE.Line(g, new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending }));
+    line.frustumCulled = false;
+    engine.scene.add(line);
+    return line;
+  };
+  pathLine = mk(pts, 0x5f7896, 0.5);
+  doneLine = mk(pts, 0xffc266, 0.95);
+  // 月の道筋（同じ期間）
+  const eph = mission.eph, mp = new Float32Array(eph.n * 3);
+  for (let i = 0; i < eph.n; i++) { mp[i * 3] = eph.moon[i * 6] * M2U; mp[i * 3 + 1] = eph.moon[i * 6 + 2] * M2U; mp[i * 3 + 2] = -eph.moon[i * 6 + 1] * M2U; }
+  moonLine = mk(mp, 0x8a8f99, 0.35);
+  // 軌道全体の表示での機体の印（画面上で一定の大きさの光点）
+  marker = new THREE.Points(
+    new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3)),
+    new THREE.PointsMaterial({ color: new THREE.Color(3, 2.2, 1.2), size: 7, sizeAttenuation: false, depthTest: false, transparent: true }));
+  marker.frustumCulled = false;
+  engine.scene.add(marker);
+  craftLabel = labels.add('オリオン', 'craft', () => setCam('chase'));
+}
+
+function setLinesVisible(on) {
+  for (const o of [pathLine, doneLine, moonLine, marker]) if (o) o.visible = on;
+}
+
+function setCam(name) {
+  cam = name;
+  for (const b of $('missionCams').querySelectorAll('button')) b.classList.toggle('active', b.dataset.cam === name);
+  $('missionLook').classList.toggle('hidden', name !== 'pilot');
+  if (!active) return;
+  view.controlsCamera = name !== 'orbit';
+  controls.enabled = name === 'orbit';
+  if (name === 'orbit') {
+    // 地球を中心に、月の軌道が収まる距離から見下ろす
+    camera.up.set(0, 1, 0);
+    setFov(50);
+    camera.near = 0.001; camera.updateProjectionMatrix();
+    bodies.place(sys);
+    const moonDist = bodies.position(MOON).distanceTo(bodies.position(EARTH));
+    app.setFocus('body', EARTH, { from: new THREE.Vector3(0.25, 0.9, 0.35), dist: moonDist * 2.7, quick: true });
+  } else {
+    S.focus = null;
+    app.hooks.onFocus();
+    chase.userDist = false;
+    head.yaw = head.pitch = 0;
+    prevT = NaN;       // 姿勢と基準の向きを、すぐ合わせる
+  }
+}
+function setLook(name) {
+  look = name;
+  for (const b of $('missionLook').querySelectorAll('button')) b.classList.toggle('active', b.dataset.look === name);
+  head.yaw = head.pitch = 0;
+}
+
+// 出来事ごとの、移る先（その何秒前へ）・速さ・視点
+const STEP = {
+  launch: { lead: 12, speed: SPEED_REAL, cam: 'chase', az: 0.9, el: 0.06 },
+  srbSep: { lead: 12, speed: SPEED_REAL, cam: 'chase', az: 2.4, el: 0.25 },
+  meco: { lead: 15, speed: SPEED_REAL, cam: 'chase', az: 2.2, el: 0.2 },
+  arb: { lead: 20, speed: speedOf(10), cam: 'chase', az: 2.6, el: 0.25 },
+  icpsSep: { lead: 15, speed: SPEED_REAL, cam: 'chase', az: 0.8, el: 0.3 },
+  tli: { lead: 20, speed: speedOf(10), cam: 'chase', az: 2.6, el: 0.2 },
+  flyby: { lead: 2400, speed: speedOf(60), cam: 'pilot', look: 'moon' },
+  entry: { lead: 90, speed: speedOf(4), cam: 'chase', az: 0.5, el: 0.2 },
+  splash: { lead: 150, speed: speedOf(4), cam: 'chase', az: 0.6, el: 0.15 },
+};
+function goEvent(id) {
+  const e = events.find(x => x.id === id), st = STEP[id];
+  if (!e || !st) return;
+  app.jumpTo(e.t - st.lead, { instant: true });
+  app.setSpeedLog(st.speed);
+  app.setRunning(true, 1);
+  if (st.az !== undefined) { chase.az = st.az; chase.el = st.el; }
+  setCam(st.cam);
+  setLook(st.look ?? 'auto');
+  prevT = NaN;
+}
+
+function activate(eventId) {
+  if (active) { goEvent(eventId); return; }
+  if (S.surface) app.setSurface(false);
+  saved = { real: settings.real, speedLog: S.speedLog, fov: camera.fov, trails: settings.trails };
+  if (!vehicle) build3d();
+  active = true;
+  S.mission = view;
+  S.focus = null; app.hooks.onFocus();
+  app.setSetting('real', true);
+  app.setSetting('trails', false);        // 太陽系の軌跡は、地球の近くでは長い筋になるだけなので切る
+  setLinesVisible(true);
+  $('mission').classList.remove('hidden');
+  goEvent(eventId);
+  if (urlOpts) {
+    const o = urlOpts;
+    urlOpts = null;
+    if (o.dt) { app.jumpTo(sys.t + o.dt, { instant: true }); prevT = NaN; }
+    if (o.cam) setCam(o.cam);
+    if (o.look) setLook(o.look);
+    if (o.pause) app.setRunning(false);
+  }
+}
+
+function close() {
+  if (!active) return;
+  active = false;
+  S.mission = null;
+  engine.localActive = false;
+  sky.mesh.visible = false;
+  setLinesVisible(false);
+  labels.hide(craftLabel);
+  $('mission').classList.add('hidden');
+  controls.enabled = true;
+  camera.up.set(0, 1, 0);
+  camera.fov = saved.fov; camera.near = 0.001; camera.updateProjectionMatrix();
+  S.focus = null; app.hooks.onFocus();
+  app.setSetting('real', saved.real);
+  app.setSetting('trails', saved.trails);
+  app.setSpeedLog(saved.speedLog);
+  app.resetView(true);
+}
+
+/** 軌道を計算してから（まだなら）、出来事 eventId の場面で始める */
+function start(eventId = 'launch') {
+  if (mission) { activate(eventId); return; }
+  if (building) return;
+  toast('アルテミス II の軌道を計算しています…', 8000);
+  $('missionStart').disabled = true;
+  // 次のフレームで始める（知らせを先に描くため）。計算は 1 秒ほどで、少しずつ進める
+  setTimeout(() => {
+    building = buildMission(sys);
+    const pump = () => {
+      const t0 = performance.now();
+      let r;
+      do { r = building.next(); } while (!r.done && performance.now() - t0 < 30);
+      if (!r.done) { requestAnimationFrame(pump); return; }
+      building = null;
+      mission = r.value;
+      events = missionEvents(mission);
+      $('missionStart').disabled = false;
+      renderSteps();
+      const L = mission.log;
+      toast(`軌道を計算しました（月面から ${Math.round(L.flyby.altitude / 1000).toLocaleString()} km を通過、軌道修正 ${L.otcDv.toFixed(1)} m/s と ${L.rtcDv.toFixed(1)} m/s）`, 6000);
+      activate(eventId);
+    };
+    pump();
+  }, 60);
+}
+
+function renderSteps() {
+  const box = $('missionSteps');
+  box.textContent = '';
+  for (const e of events) {
+    const b = document.createElement('button');
+    const sub = document.createElement('span');
+    sub.className = 'sub2'; sub.textContent = e.sub;
+    b.append(e.label, sub);
+    b.addEventListener('click', () => start(e.id));
+    box.appendChild(b);
+  }
+}
+
+/** アプリに渡す窓口（js/app.js のメインループが呼ぶ） */
+const view = {
+  controlsCamera: true, hideLabels: true, nearGround: false, sky: null,
+  beforeStep() {}, updateCamera, update, close,
+};
+
+// ---------------------------------------------------------------------------
+// 画面の部品とのつなぎ
+// ---------------------------------------------------------------------------
+export function initMission() {
+  $('missionStart').addEventListener('click', () => start('launch'));
+  $('missionClose').addEventListener('click', close);
+  for (const b of $('missionCams').querySelectorAll('button')) b.addEventListener('click', () => setCam(b.dataset.cam));
+  for (const b of $('missionLook').querySelectorAll('button')) b.addEventListener('click', () => setLook(look === b.dataset.look ? 'auto' : b.dataset.look));
+
+  // 視点の操作（外から: ドラッグで回す・ホイールで距離。機内: ドラッグで見回す・ホイールで画角）
+  const cv = engine.renderer.domElement;
+  const pointers = new Map();
+  let lastX = 0, lastY = 0, pinch = 0;
+  const using = () => active && cam !== 'orbit';
+  cv.addEventListener('pointerdown', e => {
+    if (!using()) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    cv.setPointerCapture(e.pointerId);
+    lastX = e.clientX; lastY = e.clientY;
+    if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); }
+  });
+  const zoom = f => {
+    if (cam === 'chase') { chase.dist = Math.max(6, Math.min(2e7, chase.dist * f)); chase.userDist = true; }
+    else head.fov = Math.max(25, Math.min(95, head.fov * f));
+  };
+  cv.addEventListener('pointermove', e => {
+    if (!using()) return;
+    const p = pointers.get(e.pointerId);
+    if (!p) return;
+    p.x = e.clientX; p.y = e.clientY;
+    if (pointers.size >= 2) {
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinch > 0 && d > 0) zoom(pinch / d);
+      pinch = d;
+      return;
+    }
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    if (cam === 'chase') {
+      chase.az -= dx * 0.006;
+      chase.el = Math.max(-1.45, Math.min(1.45, chase.el + dy * 0.006));
+    } else {
+      const k = (head.fov * Math.PI / 180) / engine.height;
+      head.yaw = Math.max(-1.9, Math.min(1.9, head.yaw + dx * k));
+      head.pitch = Math.max(-1.1, Math.min(1.1, head.pitch + dy * k));
+    }
+  });
+  const end = e => {
+    pointers.delete(e.pointerId);
+    if (pointers.size === 1) { const [p] = pointers.values(); lastX = p.x; lastY = p.y; }
+    pinch = 0;
+  };
+  cv.addEventListener('pointerup', end);
+  cv.addEventListener('pointercancel', end);
+  cv.addEventListener('wheel', e => {
+    if (!using()) return;
+    e.preventDefault();
+    zoom(Math.exp(Math.sign(e.deltaY) * 0.12));
+  }, { passive: false });
+
+  setCam('chase');
+  // 確認用: URL に mission=出来事の名前 があれば、その場面から始める。
+  // mdt=秒（その場面の始まりからさらに進める）、mcam=視点、mlook=窓の向き、mpause=1（止める）も指定できる
+  const qp = new URLSearchParams(location.search);
+  const m = qp.get('mission');
+  if (m) {
+    urlOpts = { dt: parseFloat(qp.get('mdt')) || 0, cam: qp.get('mcam'), look: qp.get('mlook'), pause: qp.get('mpause') === '1' };
+    start(STEP[m] ? m : 'launch');
+  }
+  return { start, close, setCam, setLook, get mission() { return mission; }, get active() { return active; } };
+}

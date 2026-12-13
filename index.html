@@ -6,8 +6,9 @@
 <!-- 実行時に外部へは一切つながない。スクリプトは同じ場所のファイルだけ（インラインも禁止） -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="description" content="NASA/JPL の実データを初期値に、太陽系を重力計算で動かすシミュレーター。日食・月食・彗星・アルテミス II の再現。">
+<meta name="theme-color" content="#000000">
 <title>太陽系シミュレーター</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🪐</text></svg>">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101114'/%3E%3Ccircle cx='16' cy='16' r='6.5' fill='%23e3b367'/%3E%3Cellipse cx='16' cy='16' rx='13' ry='4.2' fill='none' stroke='%23e8e9ec' stroke-width='1.6' transform='rotate(-20 16 16)'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -17,168 +18,233 @@
 <!-- 起動中の表示（モジュールが読めない時の案内もここに出す） -->
 <div id="boot">
   <div class="boot-box">
-    <div class="boot-title">🪐 太陽系シミュレーター</div>
+    <div class="boot-title">太陽系シミュレーター</div>
     <div id="bootMsg">読み込み中…</div>
   </div>
 </div>
 
-<!-- 左上: 日時と設定パネル -->
-<aside id="panel">
+<!-- 左上: 日時と操作パネル -->
+<aside id="panel" aria-label="操作パネル">
   <header id="panelHead">
-    <button id="clock" title="クリックで日時を指定して移動">
-      <span id="clockDate">----年--月--日</span>
-      <span id="clockTime">--:-- JST</span>
-    </button>
-    <button id="panelToggle" class="icon" title="メニューの表示切替（M）" aria-label="メニューの表示切替">☰</button>
+    <div class="head-row">
+      <button id="clock" title="日時を指定して移動" aria-expanded="false" aria-controls="gotoRow">
+        <span class="clock-main">
+          <span id="clockDate">----年--月--日</span>
+          <svg class="clock-edit" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></svg>
+        </span>
+        <span class="clock-sub">
+          <span id="clockTime">--:-- JST</span>
+          <span id="clockSub" class="caption"></span>
+        </span>
+      </button>
+      <button id="panelToggle" class="icon-btn" title="パネルの表示切替（M）" aria-label="パネルの表示切替" aria-expanded="true" aria-controls="panelBody"></button>
+    </div>
+    <div id="gotoRow" class="hidden">
+      <input type="datetime-local" id="gotoInput" aria-label="移動先の日時（日本時間）">
+      <button id="gotoBtn" class="btn">移動</button>
+    </div>
   </header>
+
   <div id="panelBody">
-    <div id="clockSub" class="dim small"></div>
-    <div id="gotoRow" class="row hidden">
-      <input type="datetime-local" id="gotoInput" title="日時（日本時間）">
-      <button id="gotoBtn">移動</button>
+    <div id="tabs" role="tablist" aria-label="パネルの内容">
+      <button role="tab" id="tabBtnBodies" data-tab="bodies" aria-controls="secBodies" aria-selected="true">天体</button>
+      <button role="tab" id="tabBtnView" data-tab="view" aria-controls="secView" aria-selected="false" tabindex="-1">表示</button>
+      <button role="tab" id="tabBtnEvents" data-tab="events" aria-controls="secEvents" aria-selected="false" tabindex="-1">現象</button>
+      <button role="tab" id="tabBtnSurface" data-tab="surface" aria-controls="secSurface" aria-selected="false" tabindex="-1">地表</button>
+      <button role="tab" id="tabBtnGalaxy" data-tab="galaxy" aria-controls="secGalaxy" aria-selected="false" tabindex="-1">銀河</button>
+      <button role="tab" id="tabBtnMission" data-tab="mission" aria-controls="secMission" aria-selected="false" tabindex="-1">ミッション</button>
+      <button role="tab" id="tabBtnLab" data-tab="lab" aria-controls="secLab" aria-selected="false" tabindex="-1">実験</button>
     </div>
 
-    <details class="sec" open>
-      <summary>表示</summary>
-      <div class="grid2">
-        <label class="tgl" title="軌道の軌跡（T）"><span>軌跡</span><input type="checkbox" id="optTrails" checked><i></i></label>
-        <label class="tgl" title="天体名のラベル（L）"><span>天体名</span><input type="checkbox" id="optLabels" checked><i></i></label>
-        <label class="tgl" title="天体を実際の半径比で描く（R）。ほぼ点になるので、天体をクリックして寄って見る"><span>実スケール</span><input type="checkbox" id="optReal"><i></i></label>
-        <label class="tgl" title="地球と月の画像を 8K に（初回は読み込みあり）"><span>高画質 8K</span><input type="checkbox" id="optHiRes"><i></i></label>
-        <label class="tgl" title="実在の恒星カタログによる星空"><span>星</span><input type="checkbox" id="optStars" checked><i></i></label>
-        <label class="tgl" title="天の川"><span>天の川</span><input type="checkbox" id="optMilkyWay" checked><i></i></label>
-        <label class="tgl" title="88 星座の線と名前"><span>星座線</span><input type="checkbox" id="optConst"><i></i></label>
-        <label class="tgl" title="北斗七星・夏の大三角などの星の並び"><span>星の並び</span><input type="checkbox" id="optAster"><i></i></label>
-        <label class="tgl" title="実在の彗星（ハレー・ヘール・ボップなど）"><span>彗星</span><input type="checkbox" id="optComets" checked><i></i></label>
-        <label class="tgl" title="太陽系が銀河を公転する動きを軌跡で見せる"><span>銀河公転</span><input type="checkbox" id="optGalaxy"><i></i></label>
-      </div>
-      <div id="hiResNote" class="note hidden"></div>
-      <details class="sub">
-        <summary>詳細</summary>
-        <label class="slider">星の明るさ <span id="starBrightVal" class="val"></span>
+    <div id="tabPanels">
+      <!-- 天体 -->
+      <section id="secBodies" class="tab-panel" role="tabpanel" aria-labelledby="tabBtnBodies">
+        <div id="bodyChips" class="body-grid"></div>
+        <h3 class="group">彗星</h3>
+        <div id="cometList" class="list"></div>
+      </section>
+
+      <!-- 表示 -->
+      <section id="secView" class="tab-panel hidden" role="tabpanel" aria-labelledby="tabBtnView">
+        <h3 class="group first">太陽系</h3>
+        <div class="grid2">
+          <label class="tgl" title="軌道の軌跡（T）"><span>軌跡</span><input type="checkbox" id="optTrails" checked><i></i></label>
+          <label class="tgl" title="天体名のラベル（L）"><span>天体名</span><input type="checkbox" id="optLabels" checked><i></i></label>
+          <label class="tgl" title="天体を実際の半径比で描く（R）。ほぼ点になるので、天体を選んで寄って見る"><span>実スケール</span><input type="checkbox" id="optReal"><i></i></label>
+          <label class="tgl" title="実在の彗星（ハレー・ヘール・ボップなど）"><span>彗星</span><input type="checkbox" id="optComets" checked><i></i></label>
+        </div>
+        <h3 class="group">星空</h3>
+        <div class="grid2">
+          <label class="tgl" title="実在の恒星カタログによる星空"><span>星</span><input type="checkbox" id="optStars" checked><i></i></label>
+          <label class="tgl" title="天の川"><span>天の川</span><input type="checkbox" id="optMilkyWay" checked><i></i></label>
+          <label class="tgl" title="88 星座の線と名前"><span>星座線</span><input type="checkbox" id="optConst"><i></i></label>
+          <label class="tgl" title="北斗七星・夏の大三角などの星の並び"><span>星の並び</span><input type="checkbox" id="optAster"><i></i></label>
+        </div>
+        <h3 class="group">画質</h3>
+        <label class="tgl" title="地球と月の画像を 8K にする（初回は読み込みに時間がかかる）"><span>高画質（8K）</span><input type="checkbox" id="optHiRes"><i></i></label>
+        <div id="hiResNote" class="caption hidden"></div>
+        <label class="field">星の明るさ <output id="starBrightVal"></output>
           <input type="range" id="starBright" min="0.3" max="4" step="0.05" value="1.3"></label>
-        <label class="slider">光のにじみ <span id="bloomVal" class="val"></span>
+        <label class="field">光のにじみ <output id="bloomVal"></output>
           <input type="range" id="bloom" min="0" max="2" step="0.05" value="0.9"></label>
-      </details>
-    </details>
+      </section>
 
-    <details class="sec" open>
-      <summary>天体 <span class="dim small">クリックで注目</span></summary>
-      <div id="bodyChips" class="chips"></div>
-    </details>
+      <!-- 現象 -->
+      <section id="secEvents" class="tab-panel hidden" role="tabpanel" aria-labelledby="tabBtnEvents">
+        <div class="ev-row">
+          <div class="ev-name">日食<span id="evSolarPlace" class="caption"></span></div>
+          <div class="seg">
+            <button id="evSolarPrev" title="観測地点から見える、前の日食へ">前</button>
+            <button id="evSolar" title="観測地点から見える、次の日食へ（地表から見る）">次</button>
+          </div>
+        </div>
+        <div class="ev-row">
+          <div class="ev-name">月食</div>
+          <div class="seg">
+            <button id="evLunarPrev" title="前の月食（部分・皆既）へ">前</button>
+            <button id="evLunar" title="次の月食（部分・皆既）へ">次</button>
+          </div>
+        </div>
+        <div class="ev-row">
+          <div class="ev-name">惑星直列</div>
+          <div class="seg">
+            <button id="evAlignPrev" title="全惑星が 90° 以内に集まる、前の時期へ">前</button>
+            <button id="evAlign" title="全惑星が 90° 以内に集まる、次の時期へ">次</button>
+          </div>
+        </div>
+        <p class="caption">日付の表を引かず、その場で計算して探します。</p>
+      </section>
 
-    <details class="sec" open>
-      <summary>見に行く <span class="dim small">計算して探す</span></summary>
-      <div class="btn-pair">
-        <button id="evSolar" title="観測地点から見える次の日食を探して、最大食の瞬間へ（地表モードに入る）">🌑 次の日食</button>
-        <button id="evSolarPrev" class="narrow" title="前の日食">◀</button>
-      </div>
-      <div class="btn-pair">
-        <button id="evLunar" title="次の月食（部分・皆既）を探して、食の最大の瞬間へ">🌕 次の月食</button>
-        <button id="evLunarPrev" class="narrow" title="前の月食">◀</button>
-      </div>
-      <div class="btn-pair">
-        <button id="evAlign" title="全惑星が太陽から見て 90° 以内に集まる、次の時期を探す">🪐 次の惑星直列</button>
-        <button id="evAlignPrev" class="narrow" title="前の惑星直列">◀</button>
-      </div>
-      <div id="evProgress" class="progress hidden"><i></i></div>
-      <div class="sub-title">実在の彗星</div>
-      <div id="cometList" class="list"></div>
-    </details>
+      <!-- 地表 -->
+      <section id="secSurface" class="tab-panel hidden" role="tabpanel" aria-labelledby="tabBtnSurface">
+        <label class="tgl" title="地球の地表から空を見上げる（G）"><span>地表から見る</span><input type="checkbox" id="optSurface"><i></i></label>
+        <label class="field">観測地点
+          <select id="obsCity"></select></label>
+        <label class="field">緯度 <output id="obsLatVal"></output>
+          <input type="range" id="obsLat" min="-90" max="90" step="0.1"></label>
+        <label class="field">経度 <output id="obsLonVal"></output>
+          <input type="range" id="obsLon" min="-180" max="180" step="0.1"></label>
+        <h3 class="group">向く</h3>
+        <div class="seg wide">
+          <button id="lookSun" title="太陽の方を向く">太陽</button>
+          <button id="lookMoon" title="月の方を向く">月</button>
+          <button id="lookNorth" title="北の空">北</button>
+          <button id="lookEast" title="東の空">東</button>
+          <button id="lookSouth" title="南の空">南</button>
+          <button id="lookWest" title="西の空">西</button>
+        </div>
+        <div id="surfaceInfo" class="caption"></div>
+      </section>
 
-    <details class="sec" id="secSurface">
-      <summary>🌍 地表モード <span class="dim small">空を見上げる</span></summary>
-      <label class="tgl wide" title="地球の地表から空を見上げる（G）"><span>地表から見る</span><input type="checkbox" id="optSurface"><i></i></label>
-      <label class="slider">観測地点
-        <select id="obsCity"></select></label>
-      <label class="slider">緯度 <span id="obsLatVal" class="val"></span>
-        <input type="range" id="obsLat" min="-90" max="90" step="0.1"></label>
-      <label class="slider">経度 <span id="obsLonVal" class="val"></span>
-        <input type="range" id="obsLon" min="-180" max="180" step="0.1"></label>
-      <div class="btn-row">
-        <button id="lookSun" title="太陽の方を向く">☀ 太陽</button>
-        <button id="lookMoon" title="月の方を向く">🌙 月</button>
-        <button id="lookNorth" title="北の空">北</button>
-        <button id="lookSouth" title="南の空">南</button>
-      </div>
-      <div id="surfaceInfo" class="note"></div>
-    </details>
+      <!-- 銀河（銀河スケールの表示の操作は、js/render/galaxyView.js の側が #galaxyBody に足す） -->
+      <section id="secGalaxy" class="tab-panel hidden" role="tabpanel" aria-labelledby="tabBtnGalaxy">
+        <label class="tgl" title="太陽系が銀河を公転する動きを、軌跡で見せる"><span>銀河公転の軌跡</span><input type="checkbox" id="optGalaxy"><i></i></label>
+        <div id="galaxyBody"></div>
+      </section>
 
-    <details class="sec" id="secMission">
-      <summary>🚀 アルテミス II <span class="dim small">2026 年 4 月</span></summary>
-      <div class="note">2026 年 4 月 1 日の打ち上げから、月の裏側を回って太平洋へ帰るまでの 10 日間を、ロケットの推力と重力の計算で再現します。</div>
-      <button id="missionStart" class="primary">🚀 打ち上げを見る</button>
-      <div id="missionSteps" class="list"></div>
-    </details>
+      <!-- ミッション -->
+      <section id="secMission" class="tab-panel hidden" role="tabpanel" aria-labelledby="tabBtnMission">
+        <h3 class="group first">アルテミス II</h3>
+        <p class="caption">2026 年 4 月の有人月周回飛行。打ち上げから着水までの 10 日間を、推力と重力の計算で再現します。</p>
+        <button id="missionStart" class="btn primary">打ち上げを見る</button>
+        <div id="missionSteps" class="list"></div>
+      </section>
 
-    <details class="sec">
-      <summary>🧪 実験 <span class="dim small">物理をいじる</span></summary>
-      <label class="slider">太陽の質量 <span id="sunMassVal" class="val"></span>
-        <input type="range" id="sunMass" min="0" max="10" step="0.1" value="1"></label>
-      <label class="slider">重力の強さ <span id="gMulVal" class="val"></span>
-        <input type="range" id="gMul" min="0" max="10" step="0.1" value="1"></label>
-      <button id="physReset">元に戻す</button>
-    </details>
-
-    <div class="sec foot">
-      <button id="shareBtn" title="いまの日時と設定を URL にしてコピー">🔗 共有リンク</button>
-      <button id="shotBtn" title="いまの画面を PNG で保存（P）">📷 画像を保存</button>
-      <button id="helpBtn" title="操作の一覧（?）">⌨ 操作</button>
+      <!-- 実験 -->
+      <section id="secLab" class="tab-panel hidden" role="tabpanel" aria-labelledby="tabBtnLab">
+        <label class="field">太陽の質量 <output id="sunMassVal"></output>
+          <input type="range" id="sunMass" min="0" max="10" step="0.1" value="1"></label>
+        <label class="field">重力の強さ <output id="gMulVal"></output>
+          <input type="range" id="gMul" min="0" max="10" step="0.1" value="1"></label>
+        <button id="physReset" class="btn">元に戻す</button>
+      </section>
     </div>
+
+    <footer id="panelFoot">
+      <button id="shareBtn" class="btn ghost" title="いまの日時と設定を URL にしてコピー">共有リンク</button>
+      <button id="shotBtn" class="btn ghost" title="いまの画面を PNG で保存（P）">画像を保存</button>
+      <button id="helpBtn" class="btn ghost" title="操作の一覧（?）">操作の一覧</button>
+    </footer>
   </div>
 </aside>
 
 <!-- 右上: 注目している天体の情報 -->
-<aside id="info" class="hidden">
+<aside id="info" class="card hidden" aria-label="注目している天体">
   <header>
-    <span id="infoName"></span>
-    <button id="infoClose" class="icon" title="注目をやめる（Esc）" aria-label="注目をやめる">×</button>
+    <div>
+      <div id="infoName" class="card-title"></div>
+      <div id="infoSub" class="caption"></div>
+    </div>
+    <button id="infoClose" class="icon-btn" title="注目をやめる（Esc）" aria-label="注目をやめる">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
   </header>
-  <div id="infoSub" class="dim small"></div>
   <dl id="infoList"></dl>
 </aside>
 
 <!-- ミッションの計器（アルテミス II の再現中だけ） -->
-<aside id="mission" class="hidden">
+<aside id="mission" class="card hidden" aria-label="ミッションの計器">
   <header>
-    <span id="missionPhase"></span>
-    <button id="missionClose" class="icon" title="ミッションの表示を終える" aria-label="ミッションの表示を終える">×</button>
+    <div>
+      <div id="missionPhase" class="card-kicker"></div>
+      <div id="missionMet" class="card-figure"></div>
+    </div>
+    <button id="missionClose" class="icon-btn" title="ミッションの表示を終える（Esc）" aria-label="ミッションの表示を終える">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
   </header>
-  <div id="missionMet" class="big"></div>
   <dl id="missionTelemetry"></dl>
-  <div class="btn-row" id="missionCams">
-    <button data-cam="chase" title="機体を追う（外から）">外から</button>
+  <div class="seg wide" id="missionCams" role="group" aria-label="視点">
+    <button data-cam="chase" title="機体を外から追う">外から</button>
     <button data-cam="pilot" title="オリオンの窓から外を見る">パイロット</button>
     <button data-cam="orbit" title="地球と月を見渡して、軌道の全体を見る">軌道全体</button>
   </div>
-  <div class="btn-row" id="missionLook">
-    <span class="dim small">窓の向き</span>
-    <button data-look="forward">進行方向</button>
-    <button data-look="earth">地球</button>
-    <button data-look="moon">月</button>
+  <div class="look-row hidden" id="missionLook" role="group" aria-label="窓の向き">
+    <span class="caption">窓の向き</span>
+    <div class="seg">
+      <button data-look="forward">進行方向</button>
+      <button data-look="earth">地球</button>
+      <button data-look="moon">月</button>
+    </div>
   </div>
-  <div id="missionNote" class="note"></div>
+  <div id="missionNote" class="caption"></div>
 </aside>
 
 <!-- 下: 再生の操作 -->
-<nav id="transport">
-  <button id="btnRev" class="icon" title="逆再生（時間を巻き戻す）">◀</button>
-  <button id="btnPlay" class="icon main" title="再生・一時停止（Space）">⏸</button>
+<nav id="transport" aria-label="再生の操作">
+  <div id="busyBar" class="hidden" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i id="busyFill"></i></div>
+  <button id="btnRev" class="round-btn" title="逆再生（時間を巻き戻す）" aria-label="逆再生" aria-pressed="false">
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M16 5.5v13L5 12z"/></svg>
+  </button>
+  <button id="btnPlay" class="round-btn main" title="再生・一時停止（Space）" aria-label="一時停止"></button>
   <div id="speedBox">
-    <div id="speedVal"></div>
-    <input type="range" id="speed" min="-7.5" max="2" step="0.01" value="0" title="1 秒あたりに進む時間（, と . でも変えられる）">
-    <div id="speedPresets" class="presets"></div>
+    <div id="speedVal" aria-live="polite"></div>
+    <input type="range" id="speed" min="-7.5" max="2" step="0.01" value="0" aria-label="1 秒あたりに進む時間" title="1 秒あたりに進む時間（, と . でも変えられる）">
+    <div id="speedPresets" class="presets" role="group" aria-label="速さのプリセット"></div>
   </div>
-  <button id="btnNow" title="現在の日時へ早送りして、実時間で進める（N）">現在</button>
-  <button id="btnReset" class="icon" title="2000 年 1 月 1 日の初期状態へ戻す">↺</button>
+  <button id="btnNow" class="btn" title="現在の日時へ早送りして、実時間で進める（N）">現在へ</button>
+  <button id="btnReset" class="round-btn" title="2000 年 1 月 1 日の初期状態へ戻す" aria-label="初期状態へ戻す">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"/><path d="M4.5 4.5v4h4"/></svg>
+  </button>
+  <button id="uiHide" class="round-btn" title="操作を隠して、絵だけにする（H）" aria-label="操作を隠す">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 9.5v-5h5M19.5 9.5v-5h-5M4.5 14.5v5h5M19.5 14.5v5h-5"/></svg>
+  </button>
 </nav>
+
+<!-- 操作を隠している間だけ出る、戻すためのボタン -->
+<button id="uiShow" class="btn hidden" title="操作を表示（H）">操作を表示</button>
 
 <div id="hint"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 
-<div id="help" class="hidden">
+<div id="help" class="hidden" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
   <div class="help-box">
-    <header><span>操作の一覧</span><button id="helpClose" class="icon" aria-label="閉じる">×</button></header>
+    <header>
+      <div id="helpTitle" class="card-title">操作の一覧</div>
+      <button id="helpClose" class="icon-btn" title="閉じる（Esc）" aria-label="閉じる">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
     <div id="helpBody"></div>
   </div>
 </div>

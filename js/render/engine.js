@@ -93,6 +93,10 @@ export class Engine {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.autoClear = false;
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;   // 色空間の変換は合成のシェーダーで自分で行う
+    // 影（シャドウマップ）。影を落とす光は近景のシーン（機体・機内）にだけ置く（js/mission/lighting.js）。
+    // 宇宙のシーンには影を落とす光が無いので、そちらの描画には影響しない
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
 
     this.scene = new THREE.Scene();

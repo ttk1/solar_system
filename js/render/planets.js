@@ -138,7 +138,7 @@ const BODY_FRAG = /* glsl */`
       // 海: 青が勝っていて暗い所。太陽の照り返し（鏡面反射）は海にだけ出る
       float ocean = smoothstep(0.0, 0.07, albedo.b - max(albedo.r, albedo.g)) * (1.0 - cloud);
       vec3 H = normalize(L + V);
-      float spec = pow(max(dot(N, H), 0.0), 90.0) * 1.6 + pow(max(dot(N, H), 0.0), 12.0) * 0.08;
+      float spec = pow(max(dot(N, H), 0.0), 220.0) * 1.3 + pow(max(dot(N, H), 0.0), 28.0) * 0.07;
       vec3 surface = albedo * (1.0 - 0.45 * shadow * (1.0 - cloud));
       surface = mix(surface, vec3(0.96), cloud * 0.92);
       col = surface * diff * vis + vec3(1.0, 0.95, 0.85) * spec * ocean * step(0.0, ndl) * vis;
@@ -154,7 +154,7 @@ const BODY_FRAG = /* glsl */`
       col = albedo * diff * vis + albedo * uAmbient;
       #ifdef MOON
         // 月食: 地球の大気で曲げられた赤い光が、本影の中の月を銅色に染める
-        col += albedo * vec3(0.42, 0.10, 0.035) * (1.0 - vis) * max(ndl, 0.0) * 0.07;
+        col += albedo * vec3(0.55, 0.13, 0.04) * (1.0 - vis) * max(ndl, 0.0) * 0.42;
       #endif
       // 大気のある惑星: 昼の側の縁を、大気の色でほんのり霞ませる
       float rim = pow(1.0 - ndv, 3.0);
@@ -532,6 +532,13 @@ export class Bodies {
       u.uCamPos.value.subVectors(camera.position, groups[i].position).applyQuaternion(qi).divideScalar(R);
       if (i === SUN) {
         u.uTime.value = opts.time;
+        // 露出の自動調整: 遠くの太陽は強く輝かせ、画面いっぱいに寄った時は絞って表面の模様（粒状斑・黒点）を見せる
+        const dist = u.uCamPos.value.length();                                  // 太陽の半径の単位
+        const frac = Math.asin(Math.min(1, 1 / Math.max(dist, 1))) / (camera.fov * Math.PI / 360);   // 画面の高さの半分に対する見かけの半径
+        const k = Math.min(1, Math.max(0, (frac - 0.04) / 0.5));
+        const far = real ? 12 : 2.6;
+        u.uGain.value = far + (1.25 - far) * k * k * (3 - 2 * k);
+        this._corona.material.uniforms.uGain.value = (real ? 1 : 0.3) * (1 - 0.6 * k);
         continue;
       }
       // 太陽（位置は実際の幾何で。誇張表示で動かした月も、照らされる向きは実際の位置から計算する）

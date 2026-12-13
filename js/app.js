@@ -338,7 +338,7 @@ export function setSurface(on) {
     setSetting('real', true);
     if (S.speedLog > SURFACE_MAX_SPEED_LOG) {
       setSpeedLog(SURFACE_MAX_SPEED_LOG);
-      toast('⏱ 空が回りすぎないよう、速さを 1 時間/秒 に下げました');
+      toast('空が回りすぎないよう、速さを 1 秒 = 1 時間 に下げました');
     }
     sky.mesh.visible = true;
   } else {
@@ -407,24 +407,24 @@ function tickSearch() {
 /** 次（dir = -1 なら前）の、観測地点から見える日食へ */
 export function goSolarEclipse(dir = 1) {
   startSearch('solar', searchSolarEclipse(sys, S.lat, S.lon, { dir }), r => {
-    if (!r) { toast(`🌑 ${dir > 0 ? '今後' : '過去'} 20 年では、この地点から見える日食が見つかりません`, 5000); return; }
+    if (!r) { toast(`${dir > 0 ? '今後' : '過去'} 20 年では、この地点から見える日食が見つかりません`, 5000); return; }
     setSurface(true);
     jumpTo(r.t, { onArrive: () => {
       setRunning(false);
       lookAtBody(SUN, 5);
       const d = fmtDateJST(r.t);
-      toast(`🌑 ${KIND_JA[r.kind]}日食 — ${d.short} JST（最大食・食分 ${r.magnitude.toFixed(2)}）`, 9000);
+      toast(`${KIND_JA[r.kind]}日食　${d.short} JST（最大食・食分 ${r.magnitude.toFixed(2)}）`, 9000);
     } });
   });
 }
 /** 次（前）の月食へ */
 export function goLunarEclipse(dir = 1) {
   startSearch('lunar', searchLunarEclipse(sys, { dir }), r => {
-    if (!r) { toast('🌕 10 年以内に月食が見つかりません', 5000); return; }
+    if (!r) { toast('10 年以内に月食が見つかりません', 5000); return; }
     jumpTo(r.t, { onArrive: () => {
       setRunning(false);
       const d = fmtDateJST(r.t);
-      const msg = `🌕 ${KIND_JA[r.kind]}月食 — ${d.short} JST（食の最大・食分 ${r.magnitude.toFixed(2)}）`;
+      const msg = `${KIND_JA[r.kind]}月食　${d.short} JST（食の最大・食分 ${r.magnitude.toFixed(2)}）`;
       if (S.surface && lookAtBody(MOON, 3)) { toast(msg, 9000); return; }
       // 宇宙から: 月に寄り、地球の側（影の来る側）から見る
       if (S.surface) setSurface(false);
@@ -439,13 +439,13 @@ export function goLunarEclipse(dir = 1) {
 /** 次（前）の惑星直列へ */
 export function goAlignment(dir = 1) {
   startSearch('align', searchAlignment(sys, { dir }), r => {
-    if (!r) { toast('🪐 300 年以内に直列が見つかりません', 5000); return; }
+    if (!r) { toast('300 年以内に惑星直列が見つかりません', 5000); return; }
     if (S.surface) setSurface(false);
     S.focus = null; hooks.onFocus();
     resetView();
     jumpTo(r.t, { onArrive: () => {
       setRunning(false);
-      toast(`🪐 惑星直列 — ${fmtDateJST(r.t).date}（全惑星が ${Math.round(r.spread / DEG)}° の弧に集合）`, 9000);
+      toast(`惑星直列　${fmtDateJST(r.t).date}（全惑星が ${Math.round(r.spread / DEG)}° の弧に集合）`, 9000);
     } });
   });
 }
@@ -458,7 +458,7 @@ export function goComet(q) {
     setRunning(true, 1);
     if (S.speedLog > Math.log10(3 / 365.25)) setSpeedLog(Math.log10(1 / 365.25));
     setFocus('comet', q);
-    toast(`☄ ${c.name}（${c.en}）— ${c.note}`, 8000);
+    toast(`${c.name}（${c.en}）　${c.note}`, 8000);
   } });
 }
 

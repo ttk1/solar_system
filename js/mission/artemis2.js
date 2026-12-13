@@ -41,8 +41,12 @@ export const SPLASH = { t: utc(2026, 4, 11, 0, 7, 27), lat: 32.3, lon: -117.8 };
 const ANCHOR = {
   // ICPS 分離（01:59:30 UTC）の直後。ここから前（打ち上げ側）は逆算、後ろは順に積分する
   heo: { t: tdb(2026, 4, 2, 2, 4), r: km([-2.502469682512387e4, -1.557900008669063e4, -1.393236348727775e3]), v: km([-1.715108401513215, -3.793982803619144, -3.299349146720876e-1]) },
-  // 月遷移噴射（TLI）の直前
-  preTli: { t: tdb(2026, 4, 2, 23, 45), r: km([4.951077497873427e3, 4.990476073608423e3, 4.534170625325476e2]), v: km([-8.788532666208619, 5.103998988130912, 3.870900277958560e-1]) },
+  // 高軌道の途中（ICPS からの離脱噴射 03:25 UTC の後、Orion の近地点上昇噴射 11:30 UTC の前）
+  heoMid: { t: tdb(2026, 4, 2, 7, 0), r: km([-2.983383028004553e4, -5.889142876699773e4, -5.132244771161866e3]), v: km([4.076343835129642e-1, -1.501705501712076, -1.286308578258863e-1]) },
+  // Orion の近地点上昇噴射（11:30 UTC）の後、遠地点の近く。ここから月遷移噴射（TLI）まで積分する。
+  // TLI の直前（近地点の近く）の状態を起点にすると、遡る時に誤差が大きく育つ（近地点では速度の 10 m/s の差が、
+  // 半周前の位置の 1,000 km 以上の差になる）ので、遠地点の近くを起点にする
+  preTli: { t: tdb(2026, 4, 2, 13, 0), r: km([-1.442438819839915e4, -7.459725731991994e4, -6.441840478269645e3]), v: km([9.276688528748357e-1, 6.845513875908748e-4, 5.206501594919518e-3]) },
   // TLI の直後
   postTli: { t: tdb(2026, 4, 3, 0, 0), r: km([-4.167610090861469e3, 6.427774643992089e3, 4.774057898683686e2]), v: km([-9.926859512834213, -1.868923074835082, -3.356176930872550e-1]) },
 };
@@ -60,6 +64,7 @@ const EV = {
   prm: T0 + 2990,                       // ICPS 近地点上昇噴射（MET 0:49:50）
   arb: T0 + 6477,                       // ICPS 遠地点上昇噴射の開始（MET 1:47:57）
   icpsSep: T0 + 12258,                  // Orion と ICPS の分離（MET 3:24:18）
+  uss: utc(2026, 4, 2, 3, 25),          // ICPS からの離脱噴射（近傍運用のあと）
   prb: utc(2026, 4, 2, 11, 30),         // Orion の近地点上昇噴射（主エンジン 43 秒）
   tliStart: utc(2026, 4, 2, 23, 49), tliEnd: utc(2026, 4, 2, 23, 54, 55),
   otc: utc(2026, 4, 6, 3, 3, 17),       // 行きの軌道修正（OTC-3）
@@ -98,9 +103,12 @@ export function orbitOf(r, v) {
 }
 
 /** 高度 [m] → 大気の密度 [kg/m³]（指数関数の当てはめ。上昇の抗力と再突入の減速に使う） */
+// 標準大気（US Standard Atmosphere 1976）の 10 km ごとの密度 [kg/m³]。間は対数で補間する
+const RHO_TABLE = [1.225, 0.4135, 0.08891, 0.01841, 0.003996, 0.001027, 3.097e-4, 8.283e-5, 1.846e-5, 3.416e-6, 5.604e-7, 9.708e-8, 2.222e-8, 8.152e-9, 3.831e-9, 2.076e-9];
 export function airDensity(h) {
-  if (h > 150000) return 0;
-  return h < 25000 ? 1.225 * Math.exp(-h / 7250) : 0.0395 * Math.exp(-(h - 25000) / 6700);
+  if (h >= 150000) return 0;
+  const x = Math.max(0, h) / 10000, i = Math.min(14, Math.floor(x)), f = x - i;
+  return RHO_TABLE[i] * Math.pow(RHO_TABLE[i + 1] / RHO_TABLE[i], f);
 }
 export function airPressureRatio(h) {
   return h > 120000 ? 0 : Math.exp(-h / 7100);
@@ -223,8 +231,12 @@ export function propagate(eph, t0, y0, t1, o = {}) {
 const _M = new Float64Array(9);
 /** 発射台の地心の位置と、地球の自転による速度（時刻 t） */
 export function padState(t, out = new Float64Array(6)) {
+  return groundState(t, PAD.lat, PAD.lon, out);
+}
+/** 地表の地点（緯度・経度 [度]）の地心の位置と、地球の自転による速度（時刻 t） */
+export function groundState(t, lat, lon, out = new Float64Array(6)) {
   earthMatrix(t, _M);
-  const d = surfaceDirection(_M, PAD.lat, PAD.lon, [0, 0, 0]);
+  const d = surfaceDirection(_M, lat, lon, [0, 0, 0]);
   const pole = earthPole(t, [0, 0, 0]);
   const w = 7.2921159e-5;
   for (let k = 0; k < 3; k++) out[k] = d[k] * R_EARTH;
@@ -288,11 +300,16 @@ export function flyAscent(eph, p, plane, record) {
       unit(dirT, dirT);
     } else {
       const th = Math.atan(p.A + p.B * (s - tGuide));
-      // 軌道面からのずれ（位置と速度）を横向きの成分で戻す
+      const ct = Math.cos(th), st = Math.sin(th);
+      for (let k = 0; k < 3; k++) dirT[k] = tang[k] * ct + up[k] * st;
+    }
+    // 軌道面からのずれ（発射台は、打ち上げの瞬間に目標の軌道面の真上にあるとは限らない）を、横向きの推力成分で
+    // 少しずつ戻す。ずれと、その変化の速さに比例させる（臨界減衰。MECO までに数十 m まで収まる強さ）
+    if (s >= tGuide) {
       const off = dot(yy, plane), offV = yy[3] * plane[0] + yy[4] * plane[1] + yy[5] * plane[2];
-      const yaw = Math.max(-0.35, Math.min(0.35, -(off * 2.5e-6 + offV * 4e-4)));
-      const ct = Math.cos(th), st = Math.sin(th), cy = Math.cos(yaw), sy = Math.sin(yaw);
-      for (let k = 0; k < 3; k++) dirT[k] = (tang[k] * ct + up[k] * st) * cy + plane[k] * sy;
+      const yaw = Math.max(-0.25, Math.min(0.25, -(1.2e-3 * off + 0.07 * offV) / Math.max(side[0], 5)));
+      const cy = Math.cos(yaw), sy = Math.sin(yaw);
+      for (let k = 0; k < 3; k++) dirT[k] = dirT[k] * cy + plane[k] * sy;
     }
     const v = slsAt(s);
     const pr = airPressureRatio(h);
@@ -317,6 +334,134 @@ export function flyAscent(eph, p, plane, record) {
 
 /** 上昇中・軌道上の推力と質量（計器の表示と噴射炎に使う）。s は T0 からの秒 */
 export function ascentVehicle(s) { return slsAt(s); }
+
+// ---------------------------------------------------------------------------
+// 再突入〜着水
+// ---------------------------------------------------------------------------
+/**
+ * 高度 122 km から着水まで。カプセル（弾道係数 約 370 kg/m²、揚抗比 0.27）が、空気抵抗と揚力で減速し、
+ * 高度 7.6 km で減速用、2.9 km で主パラシュートを開く。
+ *
+ * 誘導: 揚力の向き（上か下か）を操る。突入してから guide.until 秒までは、高度の変化を ENTRY_CLIMB に保つ
+ * （最初の減速のあと、高い所を浅く上りながら距離を稼ぐ。実機の「スキップ」に当たる）。そのあとは、減速を
+ * guide.g [G] に保って降りる。揚力を上向きのままにすると大気の上へ跳ね返ったまま戻らず、下向きのままだと
+ * 減速がきつすぎる。until と g の 2 つを、着水までの距離と時刻が実績に合うよう解く。
+ * @returns {{t:number, lat:number, lon:number, peakG:number}}
+ */
+const ENTRY_CLIMB = 40;     // 前半に保つ高度の変化 [m/s]（浅く上る）
+export function flyEntry(eph, t0, y0, record, guide = { until: 135, g: 4 }) {
+  const y = Float64Array.from(y0);
+  const pole = earthPole(t0, [0, 0, 0]), w = 7.2921159e-5;
+  const vRel = [0, 0, 0], up = [0, 0, 0], lift = [0, 0, 0];
+  let peakG = 0;
+  const lerp = (a, b, x) => a + (b - a) * Math.max(0, Math.min(1, x));
+  const extra = (tt, yy, acc) => {
+    const h = norm(yy) - R_EARTH;
+    vRel[0] = yy[3] - w * (pole[1] * yy[2] - pole[2] * yy[1]);
+    vRel[1] = yy[4] - w * (pole[2] * yy[0] - pole[0] * yy[2]);
+    vRel[2] = yy[5] - w * (pole[0] * yy[1] - pole[1] * yy[0]);
+    const v = norm(vRel) || 1;
+    // 弾道係数 [kg/m²]: カプセル → 減速用パラシュート → 主パラシュート（終端速度 約 8 m/s）。開く間はなめらかに変える
+    // 減速用（時速 約 160 km まで）は高度 7.6 km から、主パラシュートは 2.9 km から段階的に開き、1.3 km で開ききる
+    const beta = h > 7600 ? 370 : h > 6000 ? lerp(75, 370, (h - 6000) / 1600) : h > 2900 ? 75 : lerp(4.6, 75, (h - 1300) / 1600);
+    const q = 0.5 * airDensity(Math.max(h, 0)) * v * v;
+    const drag = q / beta;
+    // 揚力: 速度に直交する、上向きの向き
+    unit(yy, up);
+    const d = dot(up, vRel) / v;
+    for (let k = 0; k < 3; k++) lift[k] = up[k] - d * vRel[k] / v;
+    unit(lift, lift);
+    // 保ちたい減速 [m/s²]。減速が足りなければ揚力を下へ（濃い大気へ潜る）、強すぎれば上へ。
+    // 第 2 項は揺れ止め: 減速を一定に保つのに要る降下率（速度が落ちるぶん、少しずつ潜る）からのずれを戻す
+    const want = guide.g * G0;
+    const sinkEq = -2 * 7000 * want / v;
+    const hold = (sinkEq - d * v) / 150;
+    let ld = 0;
+    if (h > 7600 && v > 600) {
+      // 前半（guide.until 秒まで）: 高度の変化を ENTRY_CLIMB に保つ（引き起こして、浅く上る）
+      // 後半: 減速を guide.g に保つ
+      ld = tt - t0 < guide.until ? ((guide.climb ?? ENTRY_CLIMB) - d * v) / 150 : 1.5 * (drag / want - 1) + hold;
+      ld = Math.max(-0.27, Math.min(0.27, ld));
+    }
+    for (let k = 0; k < 3; k++) acc[k] = -drag * vRel[k] / v + drag * ld * lift[k];
+    const g = drag * Math.hypot(1, ld) / G0;
+    if (g > peakG) peakG = g;
+  };
+  let t = t0;
+  if (record) record.push([t, y[0], y[1], y[2], y[3], y[4], y[5]]);
+  while (norm(y) > R_EARTH && t < t0 + 3600) {
+    const h = norm(y) - R_EARTH;
+    const dt = h > 60000 ? 1 : h > 3000 ? 0.5 : 0.25;
+    rk4(eph, t, y, dt, extra);
+    t += dt;
+    if (record) record.push([t, y[0], y[1], y[2], y[3], y[4], y[5]]);
+  }
+  // 着水した地点（以後は地球と一緒に回る。Mission.stateAt が扱う）
+  const M = earthMatrix(t, new Float64Array(9));
+  const b = mulMTV(M, y, [0, 0, 0]), rr = Math.hypot(b[0], b[1], b[2]);
+  return { t, lat: Math.asin(b[2] / rr) / DEG, lon: Math.atan2(b[1], b[0]) / DEG, peakG };
+}
+
+/** 地表の 2 点（緯度・経度 [度]）の間の、大円に沿った距離 [m] */
+export function groundDistance(lat1, lon1, lat2, lon2) {
+  const a = lat1 * DEG, b = lat2 * DEG, dl = (lon2 - lon1) * DEG;
+  const c = Math.sin(a) * Math.sin(b) + Math.cos(a) * Math.cos(b) * Math.cos(dl);
+  return Math.acos(Math.max(-1, Math.min(1, c))) * R_EARTH;
+}
+
+// ---------------------------------------------------------------------------
+// 段階（計器と機体の見た目に使う）
+// ---------------------------------------------------------------------------
+/**
+ * 時刻 t の段階。
+ * @returns {{id:string, name:string, config:string, thrust:{srb:number, core:number, icps:number, esm:number}}}
+ *   config は機体の形態（js/mission/models.js の setConfig の名前）
+ */
+export function phaseAt(mission, t) {
+  const L = mission.log, s = t - T0;
+  const thrust = { srb: 0, core: 0, icps: 0, esm: 0 };
+  const within = (a, b) => t >= a && t < b;
+  let id, name;
+  const config = t < EV.srbSep ? 'stack' : t < EV.lasJettison ? 'core' : t < EV.coreSep ? 'coreNoLas'
+    : t < EV.icpsSep ? 'upper' : t < EV.smSep ? 'orion' : 'cm';
+  if (s < -6.4) { id = 'pad'; name = '発射台'; }
+  else if (s < 0) { id = 'ignition'; name = 'エンジン点火'; thrust.core = Math.min(1, (s + 6.4) / 4); }
+  else if (t < EV.meco) {
+    id = 'ascent'; name = s < 129 ? '上昇（固体ロケットブースター）' : '上昇（コア段）';
+    thrust.core = 1;
+    thrust.srb = s < 110 ? 1 : Math.max(0, (126 - s) / 16);
+  }
+  else if (within(EV.prm, EV.prm + 22)) { id = 'prm'; name = '近地点上昇噴射（ICPS）'; thrust.icps = 1; }
+  else if (within(EV.arb, EV.arb + L.arbDuration)) { id = 'arb'; name = '遠地点上昇噴射（ICPS）'; thrust.icps = 1; }
+  else if (t < EV.arb) { id = 'leo'; name = '地球周回軌道'; }
+  else if (within(EV.prb, EV.prb + 43)) { id = 'prb'; name = '近地点上昇噴射（Orion）'; thrust.esm = 1; }
+  else if (within(EV.tliStart, EV.tliEnd)) { id = 'tli'; name = '月遷移噴射（TLI）'; thrust.esm = 1; }
+  else if (t < EV.tliStart) { id = 'heo'; name = '高軌道（地球を 1 周）'; }
+  else if (within(EV.otc, EV.otc + 18)) { id = 'otc'; name = '軌道修正'; thrust.esm = 1; }
+  else if (within(EV.rtc, EV.rtc + 15)) { id = 'rtc'; name = '軌道修正'; thrust.esm = 1; }
+  else if (t < L.flyby.t - 12 * 3600) { id = 'outbound'; name = '月へ'; }
+  else if (t < L.flyby.t + 12 * 3600) { id = 'flyby'; name = '月フライバイ'; }
+  else if (t < L.entry.t) { id = 'return'; name = '地球へ'; }
+  else if (t < L.splash.t) { id = 'entry'; name = t < L.entry.t + 400 ? '大気圏再突入' : 'パラシュート降下'; }
+  else { id = 'splash'; name = '着水'; }
+  return { id, name, config, thrust };
+}
+
+/** 画面に並べる出来事の一覧（時刻の順） */
+export function missionEvents(mission) {
+  const L = mission.log;
+  return [
+    { id: 'launch', t: T0, label: '打ち上げ', sub: '2026-04-01 22:35:12 UTC、ケネディ宇宙センター 39B 発射台' },
+    { id: 'srbSep', t: EV.srbSep, label: 'ブースター分離', sub: 'T+2:09、高度 約 50 km' },
+    { id: 'meco', t: EV.meco, label: 'コア段の燃焼終了・分離', sub: 'T+8:02、高度 約 160 km で軌道に入る' },
+    { id: 'arb', t: EV.arb, label: '遠地点上昇噴射', sub: `ICPS を約 ${Math.round(L.arbDuration / 60)} 分噴射、地球を 23.5 時間で回る高軌道へ` },
+    { id: 'icpsSep', t: EV.icpsSep, label: 'ICPS 分離', sub: 'Orion が単独飛行に。太陽電池パドルを展開' },
+    { id: 'tli', t: EV.tliStart, label: '月遷移噴射（TLI）', sub: 'Orion の主エンジンを約 6 分噴射して月へ向かう' },
+    { id: 'flyby', t: L.flyby.t, label: '月フライバイ', sub: `月の裏側を回る。月面から 約 ${Math.round(L.flyby.altitude / 1000).toLocaleString()} km` },
+    { id: 'entry', t: L.entry.t, label: '大気圏再突入', sub: `秒速 約 ${(L.entry.speed / 1000).toFixed(1)} km で突入` },
+    { id: 'splash', t: L.splash.t, label: '着水', sub: '太平洋、カリフォルニア沖' },
+  ];
+}
 
 // ---------------------------------------------------------------------------
 // 連立方程式を解く小さな道具（ニュートン法。ヤコビアンは差分で作る）
@@ -373,6 +518,21 @@ export function newton(f, x0, step, tol, maxIter = 12, maxMove = null) {
 // ミッション全体を組み立てる
 // ---------------------------------------------------------------------------
 const stateOf = a => Float64Array.from([...a.r, ...a.v]);
+
+/**
+ * 記録 rec（[t, x, y, z, vx, vy, vz] の列）の終わりの位置が target（位置 3 つ）になるよう、区間の間に少しずつ寄せる。
+ * 区間のつなぎ目で位置が飛ばないようにするため（速度には、寄せる速さのぶんを足しておく。補間が波打たないように）。
+ */
+function easeInto(rec, target) {
+  const n = rec.length;
+  if (n < 2) return;
+  const t0 = rec[0][0], span = rec[n - 1][0] - t0;
+  const gap = [0, 1, 2].map(k => target[k] - rec[n - 1][1 + k]);
+  for (const row of rec) {
+    const f = (row[0] - t0) / span;
+    for (let k = 0; k < 3; k++) { row[1 + k] += gap[k] * f; row[4 + k] += gap[k] / span; }
+  }
+}
 
 /**
  * ミッションの軌道を計算する。重い（数百 ms〜1 秒）ので、ジェネレーターで少しずつ進める。
@@ -449,7 +609,14 @@ export function* buildMission(sys) {
   const recAscent = [];
   const ascent = flyAscent(eph, { kick: lx[4], A: lx[5], B: lx[6], thrustScale: THRUST_CAL }, plane, recAscent);
   // 上昇の終わりと、遡った MECO の状態のわずかな差（許容の範囲）は、つなぎ目で遡った側へそろえる
-  { const last = recAscent[recAscent.length - 1]; for (let j = 0; j < 6; j++) last[1 + j] = yMeco[j]; }
+  log.mecoOffPlane = Math.abs(dot(ascent.y, plane));
+  log.padOffPlane = Math.abs(dot(padState(T0), plane));
+  {
+    const tail = recAscent.slice(-60);      // 最後の 30 秒で寄せる
+    easeInto(tail, yMeco);
+    const last = recAscent[recAscent.length - 1];
+    for (let j = 3; j < 6; j++) last[1 + j] = yMeco[j];
+  }
   log.launch = { ok: launch.ok, iterations: launch.iterations, x: lx, residual: launch.residual };
   log.arbDuration = lx[0]; log.arbPitch = lx[1]; log.arbPitchRate = lx[2]; log.prmDv = lx[3];
   log.preArb = orbitOf(chain.yArb, chain.yArb.subarray(3));
@@ -459,8 +626,15 @@ export function* buildMission(sys) {
   yield 0.55;
 
   // ---- 高軌道: 実データの起点から TLI まで ----
+  // 途中に、実データに入っている小さな噴射が 2 つある（ICPS からの離脱 03:25 UTC、Orion の近地点上昇 11:30 UTC）。
+  // 噴射そのものは計算せず、噴射の後の実データを起点にした区間へ乗り換える
   const recHeoA = [];
-  propagate(eph, ANCHOR.heo.t, heo, EV.prb, { record: recHeoA });
+  propagate(eph, ANCHOR.heo.t, heo, EV.uss, { record: recHeoA });
+  const heoMid = stateOf(ANCHOR.heoMid);
+  const recHeoM0 = [], recHeoM1 = [];
+  propagate(eph, ANCHOR.heoMid.t, heoMid, EV.uss, { record: recHeoM0 });         // 遡る
+  propagate(eph, ANCHOR.heoMid.t, heoMid, EV.prb, { record: recHeoM1 });
+  const recHeoM = recHeoM0.slice().reverse().concat(recHeoM1.slice(1));
   const preTli = stateOf(ANCHOR.preTli);
   const recHeoB = [];
   propagate(eph, ANCHOR.preTli.t, preTli, EV.prb, { record: recHeoB });          // 遡る
@@ -476,6 +650,13 @@ export function* buildMission(sys) {
   const recTli = [];
   const yTliSim = tliBurn(tliSol.x, recTli);
   log.tli = { dv: norm(tliSol.x) * tliDur, positionGap: Math.hypot(yTliSim[0] - yTliEnd[0], yTliSim[1] - yTliEnd[1], yTliSim[2] - yTliEnd[2]) };
+  // 噴射の終わりで、位置を実データの側へそろえる（噴射の間に少しずつ寄せる。向きを一定と置いた近似のぶんの差）
+  easeInto(recTli, yTliEnd);
+  // 高軌道の区間のつなぎ目（噴射の時刻）でも、前の区間の終わりを次の区間の始まりへそろえる
+  const gapTo = (a, b) => Math.hypot(...[1, 2, 3].map(j => a[a.length - 1][j] - b[j]));
+  log.heoGap = Math.max(gapTo(recHeoA, recHeoM[0]), gapTo(recHeoM, recHeoB[recHeoB.length - 1]));
+  easeInto(recHeoA, recHeoM[0].slice(1));
+  easeInto(recHeoM, recHeoB[recHeoB.length - 1].slice(1));
   yield 0.65;
 
   // ---- 月へ: 行きの軌道修正（OTC）で、月最接近の位置を実際に合わせる ----
@@ -516,6 +697,38 @@ export function* buildMission(sys) {
   }
   log.entry = { t: tEntry, speed: norm(yEntry.subarray(3)), alt: norm(yEntry) - R_EARTH };
 
+  // ---- 再突入〜着水: 空気抵抗と揚力で減速し、パラシュートで降りる ----
+  //      降下率の 2 つの値を、着水までの距離（突入点の直下から実際の着水地点まで）と時刻が実績に合うよう解く。
+  //      横方向（進路の左右）は操らないので、着水地点は進路に沿って合うだけ（左右のずれは結果として残る）
+  const entryPoint = (() => {
+    const M = earthMatrix(tEntry, new Float64Array(9)), b = mulMTV(M, yEntry, [0, 0, 0]), rr = norm(b);
+    return { lat: Math.asin(b[2] / rr) / DEG, lon: Math.atan2(b[1], b[0]) / DEG };
+  })();
+  const realRange = groundDistance(entryPoint.lat, entryPoint.lon, SPLASH.lat, SPLASH.lon);
+  const guideSol = newton(g => {
+    const s = flyEntry(eph, tEntry, yEntry, null, { until: g[0], g: g[1] });
+    return [groundDistance(entryPoint.lat, entryPoint.lon, s.lat, s.lon) - realRange, s.t - SPLASH.t];
+  }, [135, 4], [3, 0.05], [5000, 5], 30, [25, 0.5]);
+  const recEntry = [];
+  log.splash = flyEntry(eph, tEntry, yEntry, recEntry, { until: guideSol.x[0], g: guideSol.x[1] });
+  log.splash.guide = guideSol.x; log.splash.ok = guideSol.ok;
+  log.splash.range = realRange;
+  log.splash.miss = groundDistance(log.splash.lat, log.splash.lon, SPLASH.lat, SPLASH.lon);
+
+  // ---- 見どころの値: 月最接近と、地球からの最大距離（記録の中から探す） ----
+  {
+    let best = Infinity, bestT = 0, far = 0, farT = 0;
+    const m = [0, 0, 0];
+    for (const row of recOut2.concat(recBack)) {
+      eph.at(eph.moon, row[0], m);
+      const d = Math.hypot(row[1] - m[0], row[2] - m[1], row[3] - m[2]), r = Math.hypot(row[1], row[2], row[3]);
+      if (d < best) { best = d; bestT = row[0]; }
+      if (r > far) { far = r; farT = row[0]; }
+    }
+    log.flyby = { t: bestT, altitude: best - R_MOON, distance: best };
+    log.farthest = { t: farT, distance: far };
+  }
+
   // ---- 区間をつなぐ ----
   const rev = a => a.slice().reverse();
   segs.push({ name: 'ascent', rec: recAscent });
@@ -523,12 +736,15 @@ export function* buildMission(sys) {
   segs.push({ name: 'leo2', rec: rev(recLeo2) });                 // PRM → ARB（185 × 2,223 km）
   segs.push({ name: 'arb', rec: rev(recArbBurn) });               // 遠地点上昇噴射
   segs.push({ name: 'heo0', rec: rev(recArbCoast) });             // ARB の終わり → 実データの起点
-  segs.push({ name: 'heoA', rec: recHeoA });                      // → Orion の近地点上昇噴射
+  segs.push({ name: 'heoA', rec: recHeoA });                      // → ICPS からの離脱噴射
+  segs.push({ name: 'heoM', rec: recHeoM });                      // → Orion の近地点上昇噴射
   segs.push({ name: 'heoB', rec: rev(recHeoB).concat(recToTli.slice(1)) });   // → TLI
   segs.push({ name: 'tli', rec: recTli });
   segs.push({ name: 'out1', rec: recOut1 });
   segs.push({ name: 'out2', rec: recOut2 });
   segs.push({ name: 'back', rec: recBack });
+  segs.push({ name: 'entry', rec: recEntry });
+  log.tliEnd = EV.tliEnd;
   const mission = new Mission(eph, segs, log);
   yield 1;
   return mission;
@@ -571,7 +787,8 @@ export class Mission {
    */
   stateAt(t, out) {
     if (t <= this.tStart) return padState(t, out);
-    if (t >= this.tEnd) { for (let j = 0; j < 6; j++) out[j] = this.y[(this.n - 1) * 6 + j]; return out; }
+    // 着水の後は、海面の同じ場所に浮かんで、地球と一緒に回る
+    if (t >= this.tEnd) return groundState(t, this.log.splash.lat, this.log.splash.lon, out);
     // 前回の位置の近くから探す（再生中はほぼ隣）
     let i = this._i;
     if (!(this.t[i] <= t && t < this.t[i + 1])) {

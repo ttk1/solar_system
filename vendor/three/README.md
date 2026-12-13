@@ -22,4 +22,4 @@
 
 ## 更新のしかた
 
-手で差し替えない。`bash scripts/vendor-three.sh <版>` が、公開日（7 日より前か）とレジストリの integrity を確かめたうえで、取り出し・書き換え・`SHA256SUMS` の更新までを行う。手順と、上げた後の確かめ方は `.claude/skills/update-dependencies/SKILL.md`。
+手で差し替えない。`bash scripts/vendor-three.sh <版>` が、公開日（7 日より前か）とレジストリの integrity を確かめたうえで、取り出し・書き換え・`SHA256SUMS` とこのファイルの更新までを行う。手順と、上げた後の確かめ方は `.claude/skills/update-dependencies/SKILL.md`。

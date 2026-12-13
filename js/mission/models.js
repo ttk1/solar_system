@@ -11,6 +11,9 @@ import {
   LOGDEPTH_VERT_PARS, LOGDEPTH_VERT, LOGDEPTH_FRAG_PARS, LOGDEPTH_FRAG, NOISE_GLSL,
 } from '../render/engine.js';
 import { Plume, createGlowTexture } from './plumes.js';
+import {
+  rng, canvasTexture, mottle, Builder, TRS, strut, revolve, domeProfile, ogiveProfile, windowShape,
+} from './kit.js';
 
 // ---------------------------------------------------------------------------
 // 寸法 [m]
@@ -32,178 +35,6 @@ const SRB_R = 1.855;              // SRB の半径（直径 3.71 m）
 const SRB_X = 6.35;               // SRB の軸の位置
 const FAIRING_R = 2.53;
 
-// ---------------------------------------------------------------------------
-// 小道具
-// ---------------------------------------------------------------------------
-/** 種から決まる乱数（絵が毎回同じになるように） */
-function rng(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6D2B79F5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function canvasTexture(w, h, draw, { srgb = true, repeat = true } = {}) {
-  const cv = document.createElement('canvas');
-  cv.width = w; cv.height = h;
-  draw(cv.getContext('2d'), w, h);
-  const t = new THREE.CanvasTexture(cv);
-  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
-}
-
-/** ぼんやりした斑点をたくさん重ねて、むらを作る */
-function mottle(ctx, w, h, rand, count, color, alphaMax, sizeMin, sizeMax) {
-  for (let i = 0; i < count; i++) {
-    const x = rand() * w, y = rand() * h, s = sizeMin + rand() * (sizeMax - sizeMin);
-    const [r, g, b] = color(rand);
-    const grad = ctx.createRadialGradient(x, y, 0, x, y, s);
-    grad.addColorStop(0, `rgba(${r | 0},${g | 0},${b | 0},${(alphaMax * rand()).toFixed(3)})`);
-    grad.addColorStop(1, `rgba(${r | 0},${g | 0},${b | 0},0)`);
-    ctx.fillStyle = grad;
-    // 継ぎ目が出ないよう、端をまたぐ斑点は反対側にも描く
-    for (const dx of [0, -w, w]) for (const dy of [0, -h, h]) {
-      if (x + dx + s < 0 || x + dx - s > w || y + dy + s < 0 || y + dy - s > h) continue;
-      ctx.save(); ctx.translate(dx, dy); ctx.fillRect(x - s, y - s, s * 2, s * 2); ctx.restore();
-    }
-  }
-}
-
-/** 形状をまとめて 1 つのジオメトリにする（同じ材質のものを 1 回の描画で済ませる） */
-class Builder {
-  constructor() { this.p = []; this.n = []; this.u = []; this.i = []; }
-  add(geo, matrix = null) {
-    const base = this.p.length / 3;
-    const pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
-    const nm = matrix ? new THREE.Matrix3().getNormalMatrix(matrix) : null;
-    const v = new THREE.Vector3();
-    for (let k = 0; k < pos.count; k++) {
-      v.fromBufferAttribute(pos, k);
-      if (matrix) v.applyMatrix4(matrix);
-      this.p.push(v.x, v.y, v.z);
-      v.fromBufferAttribute(nor, k);
-      if (nm) v.applyMatrix3(nm).normalize();
-      this.n.push(v.x, v.y, v.z);
-      this.u.push(uv ? uv.getX(k) : 0, uv ? uv.getY(k) : 0);
-    }
-    if (geo.index) for (let k = 0; k < geo.index.count; k++) this.i.push(base + geo.index.getX(k));
-    else for (let k = 0; k < pos.count; k++) this.i.push(base + k);
-    geo.dispose();
-    return this;
-  }
-  build() {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2));
-    g.setIndex(this.i);
-    return g;
-  }
-  mesh(material) { return new THREE.Mesh(this.build(), material); }
-}
-
-const _q = new THREE.Quaternion(), _e = new THREE.Euler(), _s = new THREE.Vector3(), _t = new THREE.Vector3();
-/** 平行移動・回転（オイラー角 XYZ）・拡大の行列 */
-function TRS(x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
-  return new THREE.Matrix4().compose(_t.set(x, y, z), _q.setFromEuler(_e.set(rx, ry, rz)), _s.set(sx, sy, sz));
-}
-/** 2 点 a → b を結ぶ、半径 r の棒 */
-function strut(a, b, r, radial = 8) {
-  const d = new THREE.Vector3().subVectors(b, a), len = d.length();
-  const g = new THREE.CylinderGeometry(r, r, len, radial, 1, false);
-  const m = new THREE.Matrix4().compose(
-    new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5),
-    new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()),
-    new THREE.Vector3(1, 1, 1));
-  return [g, m];
-}
-
-/**
- * 回転体を作る。profile は [半径, 高さ] の並びで、**下から上へ**並べると外向きの面になる
- * （平らなふたは、下向きなら中心 → 縁、上向きなら縁 → 中心の順）。
- *   smooth: 断面の折れ目をなめらかにつなぐ（ドームやオジーブ）。false なら折れ目ごとに角が立つ
- *   tile:   模様 1 枚ぶんの大きさ [m]（周方向は整数回になるよう丸める）
- *   vMap:   [y0, y1] を与えると、模様の縦を高さで決める（y0 → 0、y1 → 1）。周方向は 1 回
- *   arc:    [開始角, 終了角]（一部だけ作る時）
- *   flip:   内向きの面にする
- */
-function revolve(profile, { seg = 48, smooth = false, tile = 4, vMap = null, arc = null, flip = false } = {}) {
-  const n = profile.length;
-  const len = [0];
-  for (let i = 1; i < n; i++) len.push(len[i - 1] + Math.hypot(profile[i][0] - profile[i - 1][0], profile[i][1] - profile[i - 1][1]));
-  const segN = [];
-  for (let i = 0; i < n - 1; i++) {
-    const dr = profile[i + 1][0] - profile[i][0], dy = profile[i + 1][1] - profile[i][1], l = Math.hypot(dr, dy) || 1;
-    segN.push([dy / l, -dr / l]);
-  }
-  const rMax = Math.max(...profile.map(p => p[0]));
-  const a0 = arc ? arc[0] : 0, da = arc ? arc[1] - arc[0] : Math.PI * 2;
-  const uRep = vMap ? 1 : Math.max(1, Math.round(rMax * da / tile));
-  const sign = flip ? -1 : 1;
-  const pos = [], nor = [], uv = [], idx = [];
-  const ring = (r, y, nr, ny, v) => {
-    for (let j = 0; j <= seg; j++) {
-      const th = a0 + da * j / seg, c = Math.cos(th), s = Math.sin(th);
-      pos.push(r * c, y, r * s);
-      nor.push(sign * nr * c, sign * ny, sign * nr * s);
-      uv.push(j / seg * uRep, v);
-    }
-  };
-  const vOf = i => (vMap ? (profile[i][1] - vMap[0]) / (vMap[1] - vMap[0]) : len[i] / tile);
-  const quads = (r0, r1) => {
-    for (let j = 0; j < seg; j++) {
-      const a = r0 + j, b = a + 1, c = r1 + j, d = c + 1;
-      if (flip) idx.push(a, b, c, b, d, c); else idx.push(a, c, b, b, c, d);
-    }
-  };
-  const w = seg + 1;
-  if (smooth) {
-    for (let i = 0; i < n; i++) {
-      const p = segN[Math.max(0, i - 1)], q = segN[Math.min(n - 2, i)];
-      let nr = p[0] + q[0], ny = p[1] + q[1];
-      const l = Math.hypot(nr, ny) || 1;
-      ring(profile[i][0], profile[i][1], nr / l, ny / l, vOf(i));
-    }
-    for (let i = 0; i < n - 1; i++) quads(i * w, (i + 1) * w);
-  } else {
-    for (let i = 0; i < n - 1; i++) {
-      ring(profile[i][0], profile[i][1], segN[i][0], segN[i][1], vOf(i));
-      ring(profile[i + 1][0], profile[i + 1][1], segN[i][0], segN[i][1], vOf(i + 1));
-      quads(i * 2 * w, (i * 2 + 1) * w);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx);
-  return g;
-}
-
-/** 楕円のドームの断面。from・to は角度 [度]（−90 = 下の頂点、0 = 赤道、90 = 上の頂点） */
-function domeProfile(R, yCenter, h, from, to, n = 12) {
-  const out = [];
-  for (let i = 0; i <= n; i++) {
-    const a = (from + (to - from) * i / n) * Math.PI / 180;
-    out.push([Math.max(0, R * Math.cos(a)), yCenter + h * Math.sin(a)]);
-  }
-  return out;
-}
-/** オジーブ（接線オジーブ）の断面: (r0, y0) から (r1, y1) へ、根元で円筒になめらかにつながる */
-function ogiveProfile(r0, y0, r1, y1, n = 18) {
-  const R = r0 - r1, L = y1 - y0, rho = (R * R + L * L) / (2 * R);
-  const out = [];
-  for (let i = 0; i <= n; i++) {
-    const t = i / n;
-    out.push([r1 + Math.sqrt(Math.max(0, rho * rho - (L * t) * (L * t))) + R - rho, y0 + L * t]);
-  }
-  return out;
-}
 
 // ---------------------------------------------------------------------------
 // 模様（canvas に描く）と材質
@@ -356,6 +187,39 @@ function materials() {
     }
   });
 
+  // ESM の放熱板: 白い板が縦に並び、細い横の溝（ルーバー）と留め具がある
+  const radiator = canvasTexture(512, 512, (ctx, w, h) => {
+    const r = rng(83);
+    ctx.fillStyle = '#e6e7e3'; ctx.fillRect(0, 0, w, h);
+    mottle(ctx, w, h, r, 160, q => [205 + q() * 30, 207 + q() * 30, 204 + q() * 30], 0.12, 14, 70);
+    ctx.fillStyle = 'rgba(70,74,82,0.16)';
+    for (let y = 6; y < h; y += 8) ctx.fillRect(0, y, w, 1);
+    ctx.strokeStyle = 'rgba(40,42,48,0.5)'; ctx.lineWidth = 2;
+    for (let k = 0; k <= 4; k++) { ctx.beginPath(); ctx.moveTo(k * w / 4 + 1, 0); ctx.lineTo(k * w / 4 + 1, h); ctx.stroke(); }
+    ctx.beginPath(); ctx.moveTo(0, 2); ctx.lineTo(w, 2); ctx.moveTo(0, h - 2); ctx.lineTo(w, h - 2); ctx.stroke();
+    ctx.fillStyle = 'rgba(60,62,68,0.5)';
+    for (let k = 0; k < 4; k++) for (let j = 0; j < 6; j++) { ctx.beginPath(); ctx.arc(k * w / 4 + 12, 20 + j * 92, 2.5, 0, Math.PI * 2); ctx.fill(); ctx.beginPath(); ctx.arc((k + 1) * w / 4 - 10, 20 + j * 92, 2.5, 0, Math.PI * 2); ctx.fill(); }
+  });
+
+  // 移動式発射台の床: 鋼板の継ぎ目、すべり止めの縞、汚れ、排気でこげた跡
+  const deckTex = canvasTexture(1024, 1024, (ctx, w, h) => {
+    const r = rng(89);
+    ctx.fillStyle = '#6f747b'; ctx.fillRect(0, 0, w, h);
+    mottle(ctx, w, h, r, 500, q => { const l = 80 + q() * 70; return [l, l + 2, l + 6]; }, 0.2, 14, 90);
+    mottle(ctx, w, h, r, 120, () => [38, 34, 30], 0.22, 30, 140);
+    ctx.strokeStyle = 'rgba(20,22,26,0.6)'; ctx.lineWidth = 2;
+    for (let k = 0; k <= 8; k++) {
+      ctx.beginPath(); ctx.moveTo(k * w / 8, 0); ctx.lineTo(k * w / 8, h); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, k * h / 8); ctx.lineTo(w, k * h / 8); ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(190,194,200,0.35)';
+    for (let k = 0; k < 8; k++) for (let j = 0; j < 8; j++) for (const [dx, dy] of [[8, 8], [120, 8], [8, 120], [120, 120]]) ctx.fillRect(k * 128 + dx - 2, j * 128 + dy - 2, 4, 4);
+    for (let i = 0; i < 70; i++) {
+      ctx.fillStyle = `rgba(25,22,18,${(0.05 + r() * 0.1).toFixed(3)})`;
+      ctx.fillRect(r() * w, r() * h, 2 + r() * 6, 40 + r() * 160);
+    }
+  });
+
   const std = o => new THREE.MeshStandardMaterial({ envMap: env, envMapIntensity: 0.3, ...o });
   _mats = {
     env,
@@ -367,7 +231,15 @@ function materials() {
     srb: std({ map: srb, roughness: 0.55, metalness: 0.02 }),
     steel: std({ color: 0x8a8e94, roughness: 0.45, metalness: 0.7, envMapIntensity: 0.8 }),
     darkSteel: std({ color: 0x3c3f44, roughness: 0.6, metalness: 0.5, envMapIntensity: 0.5 }),
-    nozzle: std({ color: 0x34373c, roughness: 0.4, metalness: 0.85, envMapIntensity: 0.9, side: THREE.DoubleSide }),
+    nozzle: std({ color: 0x34373c, roughness: 0.4, metalness: 0.85, envMapIntensity: 0.9 }),
+    // ノズルの内側: 外より明るい、つやの無い面（開口の奥行きが分かるように）
+    nozzleIn: std({ color: 0x8c7f74, roughness: 0.85, metalness: 0.1, envMapIntensity: 0.1, side: THREE.BackSide }),
+    carbon: std({ color: 0x17181b, roughness: 0.55, metalness: 0.35, envMapIntensity: 0.5 }),
+    blanket: std({ map: foam, color: 0xe8e2d2, roughness: 0.95, envMapIntensity: 0.08 }),
+    radiatorPanel: std({ map: radiator, roughness: 0.32, metalness: 0.2, envMapIntensity: 0.6 }),
+    deckPlate: std({ map: deckTex, roughness: 0.85, envMapIntensity: 0.08 }),
+    pipe: std({ color: 0xb9bcc2, roughness: 0.5, metalness: 0.55, envMapIntensity: 0.5 }),
+    hazard: std({ color: 0xd8a81e, roughness: 0.7, envMapIntensity: 0.1 }),
     base: std({ color: 0xb9b8b0, roughness: 0.85 }),
     black: std({ color: 0x0c0d0f, roughness: 0.9, envMapIntensity: 0.05, side: THREE.DoubleSide }),
     tile: std({ map: tile, roughness: 0.34, metalness: 0.6, envMapIntensity: 1.5 }),
@@ -415,6 +287,18 @@ function srbGeometries() {
   for (const y of [2.3, 5.6, 9.6, 18.0, 26.4, 34.8, 43.2]) {
     rings.add(new THREE.CylinderGeometry(SRB_R + 0.07, SRB_R + 0.07, 0.32, 48, 1, false), TRS(0, y, 0));
   }
+  // 後部スカートの補強の輪と、縦の補強材
+  for (const [y, r] of [[-2.3, 2.66], [-1.2, 2.53], [0.2, 2.2]]) rings.add(new THREE.TorusGeometry(r, 0.06, 8, 48), TRS(0, y, 0, Math.PI / 2, 0, 0));
+  for (let k = 0; k < 16; k++) {
+    const a = k / 16 * Math.PI * 2;
+    rings.add(...strut(new THREE.Vector3(Math.cos(a) * 2.68, -2.45, Math.sin(a) * 2.68), new THREE.Vector3(Math.cos(a) * 2.2, 0.25, Math.sin(a) * 2.2), 0.045, 5));
+  }
+  // コア段への取り付け（後部の輪の金具と、前部の球の受け）
+  rings.add(new THREE.BoxGeometry(0.5, 0.7, 1.3), TRS(-SRB_R - 0.12, 2.6, 0));
+  rings.add(new THREE.SphereGeometry(0.42, 16, 12), TRS(-SRB_R - 0.05, 43.9, 0));
+  // ノズルの出口の輪と、首振りの作動筒
+  rings.add(new THREE.TorusGeometry(1.88, 0.05, 8, 40), TRS(0, -4.48, 0, Math.PI / 2, 0, 0));
+  for (const a of [Math.PI / 4, -Math.PI / 4]) rings.add(...strut(new THREE.Vector3(Math.cos(a) * 2.3, -2.4, Math.sin(a) * 2.3), new THREE.Vector3(Math.cos(a) * 1.5, -3.3, Math.sin(a) * 1.5), 0.09, 8));
   // 分離モーターの覆い（ノーズと後部スカート）
   for (const a of [-0.5, -0.17, 0.17, 0.5]) {
     rings.add(new THREE.BoxGeometry(0.28, 0.9, 0.3), TRS(-1.5 * Math.cos(a), 46.3, 1.5 * Math.sin(a), 0, a, -0.25));
@@ -432,7 +316,8 @@ function buildSrb(M, geo, sign) {
   // inner の原点を SRB の軸に置き直す（左側は 180° 回して、トンネルが外を向くようにする）
   inner.position.set(0, -22, 0);
   if (sign < 0) inner.rotation.y = Math.PI;
-  inner.add(new THREE.Mesh(geo.body, M.srb), new THREE.Mesh(geo.rings, M.steel), new THREE.Mesh(geo.nozzle, M.nozzle));
+  inner.add(new THREE.Mesh(geo.body, M.srb), new THREE.Mesh(geo.rings, M.steel), new THREE.Mesh(geo.nozzle, M.nozzle),
+    new THREE.Mesh(geo.nozzle, M.nozzleIn));
   const plume = new Plume('srb', [new THREE.Vector3(0, -4.5, 0)]);
   inner.add(plume.group);
   return { part, plume };
@@ -486,7 +371,28 @@ function buildCore(M) {
     nozzles.add(new THREE.CylinderGeometry(0.5, 0.42, 0.5, 16), TRS(sx * 1.85, 0.3, sz * 1.85));
     exits.push(new THREE.Vector3(sx * 1.85, -3.0, sz * 1.85));
   }
-  inner.add(nozzles.mesh(M.nozzle));
+  const bells = nozzles.build();
+  inner.add(new THREE.Mesh(bells, M.nozzle), new THREE.Mesh(bells, M.nozzleIn));
+  // RS-25 の細部: ノズルを巻く補強の輪（冷却管をまとめる帯）、出口の輪、根元の断熱の覆い、配管
+  const detail = new Builder(), blankets = new Builder();
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const x = sx * 1.85, z = sz * 1.85;
+    for (const [y, r] of [[-2.98, 1.2], [-2.3, 1.15], [-1.7, 1.03], [-1.1, 0.86], [-0.55, 0.67]]) detail.add(new THREE.TorusGeometry(r + 0.012, 0.028, 6, 32), TRS(x, y, z, Math.PI / 2, 0, 0));
+    // 冷却材の配管（ノズルの外を斜めに下りる）と、首振りの作動筒 2 本
+    detail.add(...strut(new THREE.Vector3(x + 0.45, 0.1, z), new THREE.Vector3(x + 1.16, -2.25, z + 0.2), 0.05, 6));
+    detail.add(...strut(new THREE.Vector3(x - sx * 0.9, 0.0, z), new THREE.Vector3(x - sx * 0.62, -0.75, z), 0.06, 6));
+    detail.add(...strut(new THREE.Vector3(x, 0.0, z - sz * 0.9), new THREE.Vector3(x, -0.75, z - sz * 0.62), 0.06, 6));
+    blankets.add(new THREE.TorusGeometry(0.62, 0.2, 10, 24), TRS(x, 0.02, z, Math.PI / 2, 0, 0));
+  }
+  // 底面の耐熱の覆い（エンジンのまわりの白い布）と、外周の縁
+  blankets.add(new THREE.CylinderGeometry(3.9, 3.9, 0.08, 48), TRS(0, -0.03, 0));
+  detail.add(new THREE.TorusGeometry(3.93, 0.07, 8, 64), TRS(0, 0.0, 0, Math.PI / 2, 0, 0));
+  inner.add(detail.mesh(M.darkSteel), blankets.mesh(M.blanket));
+  // タンクの継ぎ目の帯（フランジ）と、与圧用の細い配管
+  const flanges = new Builder();
+  for (const y of [1.6, 40.2, 43.7, 50.5, 62.9, CORE_TOP]) flanges.add(new THREE.CylinderGeometry(CORE_R + 0.035, CORE_R + 0.035, 0.22, 64, 1, true), TRS(0, y, 0));
+  for (const dx of [-0.5, 0.5]) flanges.add(new THREE.CylinderGeometry(0.06, 0.06, 55, 8), TRS(dx, 34, CORE_R + 0.1));
+  inner.add(flanges.mesh(M.foamDark));
   const plume = new Plume('rs25', exits);
   inner.add(plume.group);
   return { part, plume };
@@ -525,7 +431,19 @@ function buildIcps(M) {
   inner.add(new THREE.Mesh(revolve([[2.66, OSA_TOP], [FAIRING_R - 0.04, SA_TOP]], { flip: true }), M.black));
   // RL10 のノズル（炭素複合材の長い延長ノズル）
   const nozzle = revolve([[1.07, 62.9], [1.02, 63.6], [0.86, 64.5], [0.6, 65.4], [0.34, 66.2], [0.22, 66.6]], { smooth: true, seg: 36 });
-  inner.add(new THREE.Mesh(nozzle, M.nozzle));
+  inner.add(new THREE.Mesh(nozzle, M.carbon), new THREE.Mesh(nozzle, M.nozzleIn));
+  // RL10 の細部: 出口と継ぎ目の輪、燃焼室とターボポンプ、配管、首振りの作動筒
+  const eng = new Builder();
+  eng.add(new THREE.TorusGeometry(1.07, 0.03, 8, 48), TRS(0, 62.92, 0, Math.PI / 2, 0, 0));
+  eng.add(new THREE.TorusGeometry(0.87, 0.025, 6, 40), TRS(0, 64.45, 0, Math.PI / 2, 0, 0));
+  eng.add(new THREE.TorusGeometry(0.62, 0.025, 6, 32), TRS(0, 65.33, 0, Math.PI / 2, 0, 0));
+  eng.add(new THREE.CylinderGeometry(0.2, 0.24, 0.5, 16), TRS(0, 66.8, 0));
+  eng.add(new THREE.SphereGeometry(0.2, 14, 10), TRS(0.36, 66.75, 0.1));
+  eng.add(new THREE.CylinderGeometry(0.13, 0.13, 0.5, 12), TRS(-0.34, 66.7, -0.12, 0, 0, 0.5));
+  eng.add(...strut(new THREE.Vector3(0.36, 66.6, 0.1), new THREE.Vector3(0.5, 65.6, 0.3), 0.04, 6));
+  eng.add(...strut(new THREE.Vector3(-0.34, 66.5, -0.12), new THREE.Vector3(-0.56, 65.5, -0.25), 0.04, 6));
+  for (const a of [0.4, 0.4 + Math.PI / 2]) eng.add(...strut(new THREE.Vector3(Math.cos(a) * 0.9, 67.7, Math.sin(a) * 0.9), new THREE.Vector3(Math.cos(a) * 0.5, 65.9, Math.sin(a) * 0.5), 0.035, 6));
+  inner.add(eng.mesh(M.steel));
   const plume = new Plume('rl10', [new THREE.Vector3(0, 62.9, 0)]);
   inner.add(plume.group);
   return { part, plume };
@@ -635,7 +553,7 @@ function buildEsm(M) {
   const body = new Builder()
     .add(revolve([[ESM_R, ESM_BOTTOM + 0.45], [ESM_R, ESM_TOP - 0.3]], { tile: 2.15 }))
     .add(revolve([[ESM_R + 0.02, ESM_TOP], [2.42, 82.75], [2.47, CM_BASE - 0.05]], { tile: 2.6 }));
-  inner.add(body.mesh(M.radiator));
+  inner.add(body.mesh(M.radiatorPanel));
   // 金色の断熱材: 胴の上下の帯、底面、エンジンまわり
   const gold = new Builder()
     .add(revolve([[ESM_R + 0.025, ESM_BOTTOM], [ESM_R + 0.025, ESM_BOTTOM + 0.45]], { tile: 1.2 }))
@@ -646,13 +564,16 @@ function buildEsm(M) {
   // 姿勢制御スラスターの台（4 か所）と小さなノズル
   for (let k = 0; k < 4; k++) {
     const a = k * Math.PI / 2, c = Math.cos(a), s = Math.sin(a);
-    metal.add(new THREE.BoxGeometry(0.32, 0.6, 0.5), TRS(c * (ESM_R + 0.14), 80.9, s * (ESM_R + 0.14), 0, -a, 0));
-    for (const dy of [-0.2, 0.2]) {
-      metal.add(new THREE.CylinderGeometry(0.05, 0.09, 0.18, 10), TRS(c * (ESM_R + 0.36), 80.9 + dy, s * (ESM_R + 0.36), 0, -a, Math.PI / 2));
+    // 台は、外へ向かってすぼまる八角の台座（箱に見えないように）。その上に、4 方向へ向いたノズルの束
+    metal.add(new THREE.CylinderGeometry(0.15, 0.27, 0.3, 8), TRS(c * (ESM_R + 0.13), 80.9, s * (ESM_R + 0.13), 0, -a, -Math.PI / 2, 1, 1, 1.25));
+    metal.add(new THREE.CylinderGeometry(0.13, 0.15, 0.1, 8), TRS(c * (ESM_R + 0.32), 80.9, s * (ESM_R + 0.32), 0, -a, -Math.PI / 2));
+    for (const dy of [-0.11, 0.11]) {
+      metal.add(new THREE.CylinderGeometry(0.035, 0.075, 0.2, 12, 1, true), TRS(c * (ESM_R + 0.45), 80.9 + dy, s * (ESM_R + 0.45), 0, -a, Math.PI / 2));
     }
     for (const dt of [-1, 1]) {
-      metal.add(new THREE.CylinderGeometry(0.05, 0.09, 0.18, 10),
-        TRS(c * (ESM_R + 0.14) - s * dt * 0.32, 80.9, s * (ESM_R + 0.14) + c * dt * 0.32, Math.PI / 2, -a, 0));
+      metal.add(new THREE.CylinderGeometry(0.035, 0.075, 0.2, 12, 1, true),
+        TRS(c * (ESM_R + 0.3) - s * dt * 0.2, 80.9, s * (ESM_R + 0.3) + c * dt * 0.2, dt * Math.PI / 2, -a, 0));
+      metal.add(new THREE.CylinderGeometry(0.035, 0.075, 0.2, 12, 1, true), TRS(c * (ESM_R + 0.3), 80.9 + dt * 0.2, s * (ESM_R + 0.3), 0, 0, dt > 0 ? 0 : Math.PI));
     }
   }
   // 配管の覆い（縦に走る）
@@ -674,7 +595,17 @@ function buildEsm(M) {
     const a = k / 8 * Math.PI * 2 + Math.PI / 8;
     nozzles.add(new THREE.CylinderGeometry(0.06, 0.14, 0.4, 12, 1, true), TRS(Math.cos(a) * 1.5, ESM_BOTTOM - 0.22, Math.sin(a) * 1.5));
   }
-  inner.add(nozzles.mesh(M.nozzle));
+  const bells = nozzles.build();
+  inner.add(new THREE.Mesh(bells, M.nozzle), new THREE.Mesh(bells, M.nozzleIn));
+  // 主エンジンの出口の輪と、首振りの枠。タンクの球の下の面（金色の断熱材の間にのぞく）
+  const eng = new Builder();
+  eng.add(new THREE.TorusGeometry(0.75, 0.025, 8, 40), TRS(0, 77.92, 0, Math.PI / 2, 0, 0));
+  eng.add(new THREE.TorusGeometry(0.4, 0.03, 8, 28), TRS(0, 79.0, 0, Math.PI / 2, 0, 0));
+  for (let k = 0; k < 4; k++) {
+    const a = k * Math.PI / 2 + Math.PI / 4;
+    eng.add(...strut(new THREE.Vector3(Math.cos(a) * 0.4, 79.0, Math.sin(a) * 0.4), new THREE.Vector3(Math.cos(a) * 1.0, 79.25, Math.sin(a) * 1.0), 0.03, 6));
+  }
+  inner.add(eng.mesh(M.steel));
   const arrays = buildArrays(M);
   inner.add(arrays.group);
   const plume = new Plume('aj10', [new THREE.Vector3(0, 77.9, 0)]);
@@ -682,21 +613,6 @@ function buildEsm(M) {
   return { part, plume, arrays };
 }
 
-/** 角の丸い台形（窓の形）。幅は下 wBottom・上 wTop、高さ h、角の半径 r。中心が原点 */
-function windowShape(wBottom, wTop, h, r) {
-  const pts = [[-wBottom / 2, -h / 2], [wBottom / 2, -h / 2], [wTop / 2, h / 2], [-wTop / 2, h / 2]];
-  const shape = new THREE.Shape();
-  for (let i = 0; i < 4; i++) {
-    const p = pts[i], prev = pts[(i + 3) % 4], next = pts[(i + 1) % 4];
-    const toPrev = new THREE.Vector2(prev[0] - p[0], prev[1] - p[1]).normalize().multiplyScalar(r);
-    const toNext = new THREE.Vector2(next[0] - p[0], next[1] - p[1]).normalize().multiplyScalar(r);
-    if (i === 0) shape.moveTo(p[0] + toPrev.x, p[1] + toPrev.y);
-    else shape.lineTo(p[0] + toPrev.x, p[1] + toPrev.y);
-    shape.quadraticCurveTo(p[0], p[1], p[0] + toNext.x, p[1] + toNext.y);
-  }
-  shape.closePath();
-  return shape;
-}
 
 function buildCm(M) {
   const part = makePart('cm', new THREE.Vector3(0, 84.4, 0));
@@ -710,6 +626,16 @@ function buildCm(M) {
   const dark = new Builder()
     .add(revolve([[0.64, 86.3], [0, 86.3]], { seg: 32 }))                          // ドッキング口のふた
     .add(new THREE.CylinderGeometry(0.5, 0.5, 0.12, 32, 1, false), TRS(0, 86.34, 0));
+  // ドッキング機構: 受けの輪と、位置合わせの花びら形の案内 3 枚、まわりの留め金
+  dark.add(new THREE.TorusGeometry(0.6, 0.045, 10, 40), TRS(0, 86.42, 0, Math.PI / 2, 0, 0));
+  for (let k = 0; k < 3; k++) {
+    const a = k / 3 * Math.PI * 2 + 0.5;
+    dark.add(new THREE.BoxGeometry(0.34, 0.2, 0.03), TRS(Math.cos(a) * 0.52, 86.52, Math.sin(a) * 0.52, 0, -a + Math.PI / 2, 0, 1, 1, 1));
+  }
+  for (let k = 0; k < 12; k++) {
+    const a = k / 12 * Math.PI * 2;
+    dark.add(new THREE.BoxGeometry(0.06, 0.07, 0.1), TRS(Math.cos(a) * 0.72, 86.27, Math.sin(a) * 0.72, 0, -a, 0));
+  }
   inner.add(dark.mesh(M.darkSteel));
   // 耐熱シールド（底のゆるい球面）
   const hs = [];
@@ -817,6 +743,11 @@ export function createLaunchVehicle() {
   const light = new THREE.PointLight(0xffb070, 0, 0, 2);
   light.position.set(0, -25, 0);
   group.add(light);
+
+  // 影: 不透明な材質の部品は、影を落とし、影を受ける（噴射炎は対象外）
+  group.traverse(o => {
+    if (o.isMesh && o.material && o.material.isMeshStandardMaterial && !o.material.transparent) { o.castShadow = true; o.receiveShadow = true; }
+  });
 
   let config = 'stack';
   let deploy = 0;
@@ -1173,7 +1104,44 @@ export function createLaunchSite() {
   for (const [w, d, x, z] of [[41.4, 0.3, 0, -32.1], [41.4, 0.3, 0, 18.1], [0.3, 50.4, -20.6, -7], [0.3, 50.4, 20.6, -7]]) {
     deck.add(new THREE.BoxGeometry(w, 1.1, d), TRS(x, DECK_TOP + 0.55, z));
   }
-  structures.add(deck.mesh(M.deck));
+  structures.add(deck.mesh(M.deckPlate));
+  // 床の上の細部: 排気口のまわりの防護壁、消音用の放水管（大きな曲がり管）、配管、機器の箱、床のへりの手すり
+  {
+    const pipes = new Builder(), boxes = new Builder(), hazard = new Builder();
+    // 排気口のまわりの立ち上がり（黄色と黒の縞の代わりに、黄色い縁）
+    for (const [w, d, x, z] of [[23.4, 0.5, 0, -7.2], [23.4, 0.5, 0, 7.2], [0.5, 14.4, -11.7, 0], [0.5, 14.4, 11.7, 0]]) {
+      hazard.add(new THREE.BoxGeometry(w, 0.9, d), TRS(x, DECK_TOP + 0.45, z));
+    }
+    // 放水管: 排気口の四隅と南北に、上へ立ち上がって内側へ曲がる太い管
+    for (const [x, z, a] of [[-13, -9.5, 0.6], [13, -9.5, -0.6], [-13, 9.5, 2.5], [13, 9.5, -2.5], [0, 10.5, Math.PI], [-6.5, 10.5, Math.PI], [6.5, 10.5, Math.PI]]) {
+      pipes.add(new THREE.CylinderGeometry(0.42, 0.42, 3.2, 12), TRS(x, DECK_TOP + 1.6, z));
+      pipes.add(new THREE.CylinderGeometry(0.42, 0.55, 1.6, 12), TRS(x + Math.sin(a) * 0.6, DECK_TOP + 3.5, z - Math.cos(a) * 0.6, -1.0 * Math.cos(a), 0, -1.0 * Math.sin(a)));
+    }
+    // 床の上を走る配管の束（塔の側から後部のサービスマストへ）と、床のへりの管
+    for (const dx of [-5.2, -4.4, 4.4, 5.2]) pipes.add(new THREE.CylinderGeometry(0.16, 0.16, 18, 8), TRS(dx, DECK_TOP + 0.3, -19, Math.PI / 2, 0, 0));
+    for (const z of [-31.2, 17.2]) pipes.add(new THREE.CylinderGeometry(0.12, 0.12, 40, 8), TRS(0, DECK_TOP + 1.25, z, 0, 0, Math.PI / 2));
+    for (const x of [-19.8, 19.8]) pipes.add(new THREE.CylinderGeometry(0.12, 0.12, 49, 8), TRS(x, DECK_TOP + 1.25, -7, Math.PI / 2, 0, 0));
+    // 手すりの支柱
+    for (let k = 0; k <= 20; k++) {
+      for (const z of [-31.2, 17.2]) pipes.add(new THREE.CylinderGeometry(0.05, 0.05, 1.25, 6), TRS(-20 + k * 2, DECK_TOP + 0.62, z));
+      for (const x of [-19.8, 19.8]) pipes.add(new THREE.CylinderGeometry(0.05, 0.05, 1.25, 6), TRS(x, DECK_TOP + 0.62, -31 + k * 2.4));
+    }
+    // 機器の箱・制御盤・階段の覆い
+    const r = rng(101);
+    for (let k = 0; k < 16; k++) {
+      const x = (k % 2 ? 1 : -1) * (13.5 + r() * 5), z = -30 + r() * 44;
+      if (Math.abs(z) < 9 && Math.abs(x) < 13) continue;
+      boxes.add(new THREE.BoxGeometry(1.2 + r() * 2.2, 1.0 + r() * 1.8, 1.2 + r() * 2.4), TRS(x, DECK_TOP + 0.9, z));
+    }
+    boxes.add(new THREE.BoxGeometry(6, 3.2, 4), TRS(-14, DECK_TOP + 1.6, -27));
+    boxes.add(new THREE.BoxGeometry(5, 2.6, 3.4), TRS(14.5, DECK_TOP + 1.3, -27.5));
+    // 床の側面の、点検用の通路と梁
+    for (const y of [DECK_TOP - 2.6, DECK_TOP - 5.4]) {
+      boxes.add(new THREE.BoxGeometry(41.6, 0.25, 0.9), TRS(0, y, 18.4)); boxes.add(new THREE.BoxGeometry(41.6, 0.25, 0.9), TRS(0, y, -32.4));
+      boxes.add(new THREE.BoxGeometry(0.9, 0.25, 50.6), TRS(20.9, y, -7)); boxes.add(new THREE.BoxGeometry(0.9, 0.25, 50.6), TRS(-20.9, y, -7));
+    }
+    structures.add(pipes.mesh(M.pipe), boxes.mesh(M.deck), hazard.mesh(M.hazard));
+  }
 
   // 鉄骨: 塔・腕・避雷塔を、箱の複製（インスタンス）でまとめて描く
   const beams = [];
@@ -1308,6 +1276,17 @@ export function createLaunchSite() {
   })();
   structures.add(cloud);
 
+  // 影: 構造物は影を落とし、影を受ける。地面は自前のシェーダーなので、影だけを描く透明な面を地面のすぐ上に重ねる
+  structures.traverse(o => {
+    if (o.isMesh && o.material && o.material.isMeshStandardMaterial) { o.castShadow = true; o.receiveShadow = true; }
+  });
+  const catcher = new THREE.Mesh(new THREE.CircleGeometry(900, 48), new THREE.ShadowMaterial({ opacity: 0.55, depthWrite: false }));
+  catcher.rotation.x = -Math.PI / 2;
+  catcher.position.y = GROUND + 0.12;
+  catcher.receiveShadow = true;
+  catcher.renderOrder = -1;
+  structures.add(catcher);
+
   let daylight = 1;
   return {
     group,
@@ -1345,203 +1324,10 @@ export function createLaunchSite() {
   };
 }
 
-// ---------------------------------------------------------------------------
-// コックピット（パイロット視点）
-// ---------------------------------------------------------------------------
-/**
- * Orion の機内から窓の外を見る視点。原点 = 目の位置、−Z = 視線（窓の外）、+Y = 頭の上。
- * 外の光に左右されないよう、材質は光を受けないもの（色を直接決める）で作ってある。
- * @returns {{ group: THREE.Group, setCovered(covered: boolean): void }}
- */
-export function createCockpit() {
-  const group = new THREE.Group();
-  const WZ = -0.72;                                   // 窓のある壁までの距離
-  const basic = o => new THREE.MeshBasicMaterial(o);
 
-  // 内壁の模様: 暗い布張りのパネルと、ところどころの留め具・面ファスナー
-  const wallTex = canvasTexture(512, 512, (ctx, w, h) => {
-    const r = rng(131);
-    ctx.fillStyle = '#23262b'; ctx.fillRect(0, 0, w, h);
-    mottle(ctx, w, h, r, 300, q => { const l = 22 + q() * 30; return [l, l + 2, l + 6]; }, 0.3, 10, 60);
-    ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 2;
-    for (let k = 0; k <= 4; k++) {
-      ctx.beginPath(); ctx.moveTo(k * w / 4, 0); ctx.lineTo(k * w / 4, h); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, k * h / 4); ctx.lineTo(w, k * h / 4); ctx.stroke();
-    }
-    for (let i = 0; i < 26; i++) {
-      ctx.fillStyle = r() < 0.5 ? 'rgba(70,74,82,0.8)' : 'rgba(120,112,90,0.5)';
-      ctx.fillRect(r() * w, r() * h, 14 + r() * 30, 8 + r() * 10);
-    }
-    ctx.fillStyle = 'rgba(150,155,165,0.7)';
-    for (let k = 0; k < 4; k++) for (let j = 0; j < 4; j++) for (const [dx, dy] of [[8, 8], [120, 8], [8, 120], [120, 120]]) {
-      ctx.beginPath(); ctx.arc(k * w / 4 + dx, j * h / 4 + dy, 2.2, 0, Math.PI * 2); ctx.fill();
-    }
-  });
-  wallTex.repeat.set(1.6, 1.6);
-
-  // 窓: 正面に大きいもの 1 枚、左右に 1 枚ずつ（首を振ると見える）
-  // 画角 50° で、正面の窓が画面の 6 割ほどを占め、下に計器盤の上の部分が見える配置
-  const W = { wb: 0.96, wt: 0.74, h: 0.46, r: 0.09 };
-  const centers = [[0, 0.105], [-1.22, 0.105], [1.22, 0.105]];
-  const wall = new THREE.Shape();
-  wall.moveTo(-1.95, -1.2); wall.lineTo(1.95, -1.2); wall.lineTo(1.95, 1.25); wall.lineTo(-1.95, 1.25); wall.closePath();
-  const offsetPath = (cx, cy, grow) => {
-    const s = windowShape(W.wb + grow * 2, W.wt + grow * 2, W.h + grow * 2, W.r + grow);
-    const pts = s.getPoints(8).map(p => new THREE.Vector2(p.x + cx, p.y + cy));
-    return pts;
-  };
-  for (const [cx, cy] of centers) wall.holes.push(new THREE.Path(offsetPath(cx, cy, 0)));
-  const wallMesh = new THREE.Mesh(new THREE.ShapeGeometry(wall, 8), basic({ map: wallTex, color: 0xb0b4bc }));
-  wallMesh.position.z = WZ;
-  group.add(wallMesh);
-
-  // 窓枠: 奥行きのある枠（外側は暗く、内側の縁は少し明るい）と、留めねじ
-  const frames = new Builder(), rims = new Builder(), bolts = new Builder();
-  for (const [cx, cy] of centers) {
-    const ring = (grow0, grow1, depth, target) => {
-      const s = new THREE.Shape(offsetPath(cx, cy, grow1));
-      s.holes.push(new THREE.Path(offsetPath(cx, cy, grow0)));
-      const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 8 });
-      target.add(g, TRS(0, 0, WZ));
-    };
-    ring(0.01, 0.058, 0.04, frames);
-    ring(0, 0.011, 0.055, rims);
-    // ねじ
-    const outline = offsetPath(cx, cy, 0.036);
-    for (let k = 0; k < outline.length; k += 4) {
-      bolts.add(new THREE.CircleGeometry(0.0034, 10), TRS(outline[k].x, outline[k].y, WZ + 0.0415));
-    }
-  }
-  group.add(frames.mesh(basic({ color: 0x191b1f })), rims.mesh(basic({ color: 0x3a3e45 })), bolts.mesh(basic({ color: 0x5c6068 })));
-
-  // ガラスの照り返し（ごく淡い斜めの筋。加算で重ねる）
-  const glassTex = canvasTexture(256, 256, (ctx, w, h) => {
-    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
-    const g = ctx.createLinearGradient(0, h, w, 0);
-    g.addColorStop(0.0, 'rgba(120,150,190,0.0)');
-    g.addColorStop(0.42, 'rgba(120,150,190,0.0)');
-    g.addColorStop(0.5, 'rgba(150,180,220,0.55)');
-    g.addColorStop(0.56, 'rgba(120,150,190,0.08)');
-    g.addColorStop(0.7, 'rgba(150,180,220,0.3)');
-    g.addColorStop(0.76, 'rgba(120,150,190,0.0)');
-    g.addColorStop(1.0, 'rgba(120,150,190,0.0)');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
-    const r = rng(151);
-    ctx.strokeStyle = 'rgba(200,210,230,0.25)'; ctx.lineWidth = 0.6;
-    for (let i = 0; i < 14; i++) {
-      const x = r() * w, y = r() * h;
-      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + (r() - 0.5) * 40, y + (r() - 0.5) * 12); ctx.stroke();
-    }
-  }, { repeat: false });
-  const glassMat = basic({ map: glassTex, color: 0x30343c, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false });
-  const glass = new Builder();
-  for (const [cx, cy] of centers) {
-    const g = new THREE.ShapeGeometry(new THREE.Shape(offsetPath(0, 0, 0.004)), 8);
-    // 模様の座標を、窓の大きさに合わせて 0〜1 に振り直す
-    const p = g.attributes.position, uv = g.attributes.uv;
-    for (let k = 0; k < p.count; k++) uv.setXY(k, p.getX(k) / (W.wb + 0.02) + 0.5, p.getY(k) / (W.h + 0.02) + 0.5);
-    glass.add(g, TRS(cx, cy, WZ - 0.012));
-  }
-  const glassMesh = glass.mesh(glassMat);
-  glassMesh.renderOrder = 5;
-  group.add(glassMesh);
-
-  // 打ち上げ時に窓を覆っている、LAS のフェアリングの内側（白っぽい面に補強のリブ）
-  const coverTex = canvasTexture(256, 256, (ctx, w, h) => {
-    const r = rng(163);
-    ctx.fillStyle = '#3b3d40'; ctx.fillRect(0, 0, w, h);
-    mottle(ctx, w, h, r, 120, q => { const l = 50 + q() * 30; return [l, l, l]; }, 0.25, 10, 50);
-    ctx.fillStyle = 'rgba(18,18,20,0.8)';
-    for (let k = 0; k < 4; k++) { ctx.fillRect(k * w / 4, 0, 5, h); ctx.fillRect(0, k * h / 4, w, 3); }
-  });
-  coverTex.repeat.set(3, 2);
-  const cover = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 2.6), basic({ map: coverTex, color: 0x9a9a98 }));
-  cover.position.set(0, 0.05, WZ - 0.09);
-  cover.visible = false;
-  group.add(cover);
-
-  // 側面・天井・床（壁の裏へ外が見えないよう、箱で囲む）
-  const box = new Builder();
-  box.add(new THREE.PlaneGeometry(1.8, 2.45), TRS(-1.95, 0.025, WZ + 0.9, 0, Math.PI / 2, 0));
-  box.add(new THREE.PlaneGeometry(1.8, 2.45), TRS(1.95, 0.025, WZ + 0.9, 0, -Math.PI / 2, 0));
-  box.add(new THREE.PlaneGeometry(3.9, 1.8), TRS(0, 1.25, WZ + 0.9, Math.PI / 2, 0, 0));
-  box.add(new THREE.PlaneGeometry(3.9, 1.8), TRS(0, -1.2, WZ + 0.9, -Math.PI / 2, 0, 0));
-  group.add(box.mesh(basic({ map: wallTex, color: 0x6f737a })));
-
-  // 計器盤: 窓の下の、手前へ傾いた盤に画面が 3 枚
-  const screenTex = canvasTexture(1024, 128, (ctx, w, h) => {
-    const r = rng(173);
-    ctx.fillStyle = '#02060a'; ctx.fillRect(0, 0, w, h);
-    const sw = w / 3;
-    for (let s = 0; s < 3; s++) {
-      const x0 = s * sw;
-      ctx.fillStyle = '#041018'; ctx.fillRect(x0 + 6, 6, sw - 12, h - 12);
-      ctx.strokeStyle = 'rgba(60,160,200,0.5)'; ctx.lineWidth = 1;
-      for (let k = 1; k < 6; k++) { ctx.beginPath(); ctx.moveTo(x0 + 6, k * h / 6); ctx.lineTo(x0 + sw - 6, k * h / 6); ctx.stroke(); }
-      if (s === 1) {
-        // 中央: 姿勢の球と目盛り
-        const cx = x0 + sw / 2, cy = h / 2;
-        ctx.fillStyle = '#12507a'; ctx.beginPath(); ctx.arc(cx, cy, 50, Math.PI * 1.08, Math.PI * 2.08); ctx.fill();
-        ctx.fillStyle = '#6b4a22'; ctx.beginPath(); ctx.arc(cx, cy, 50, Math.PI * 0.08, Math.PI * 1.08); ctx.fill();
-        ctx.strokeStyle = '#e8f4ff'; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(cx, cy, 50, 0, Math.PI * 2); ctx.stroke();
-        // 両脇に数値の帯（読めない表示）
-        ctx.fillStyle = 'rgba(210,235,255,0.85)';
-        for (const sx of [-1, 1]) for (let j = 0; j < 7; j++) ctx.fillRect(cx + sx * 110 - 20, 16 + j * 14, 14 + r() * 26, 5);
-        ctx.beginPath(); ctx.moveTo(cx - 40, cy); ctx.lineTo(cx - 12, cy); ctx.moveTo(cx + 12, cy); ctx.lineTo(cx + 40, cy); ctx.stroke();
-        ctx.strokeStyle = '#ffd23a'; ctx.beginPath(); ctx.moveTo(cx - 8, cy + 6); ctx.lineTo(cx, cy); ctx.lineTo(cx + 8, cy + 6); ctx.stroke();
-      } else {
-        // 左右: 折れ線と棒グラフ、読めない細かい表示
-        ctx.strokeStyle = s === 0 ? '#45e0a0' : '#ffb84a'; ctx.lineWidth = 2;
-        ctx.beginPath();
-        for (let k = 0; k <= 24; k++) {
-          const x = x0 + 16 + k * (sw * 0.55 - 32) / 24, y = h * 0.5 + Math.sin(k * 0.5 + s) * 22 + (r() - 0.5) * 12;
-          if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-        }
-        ctx.stroke();
-        for (let k = 0; k < 6; k++) {
-          ctx.fillStyle = k % 3 === 0 ? '#58c8ff' : '#2b88b8';
-          const bh = 14 + r() * 70;
-          ctx.fillRect(x0 + sw * 0.58 + k * 22, h - 16 - bh, 13, bh);
-        }
-        ctx.fillStyle = 'rgba(210,235,255,0.85)';
-        for (let j = 0; j < 2; j++) for (let k = 0; k < 6; k++) if (r() < 0.75) ctx.fillRect(x0 + 16 + k * 25, 14 + j * 9, 8 + r() * 12, 4);
-      }
-    }
-  }, { repeat: false });
-  const consoleGroup = new THREE.Group();
-  consoleGroup.position.set(0, -0.19, WZ + 0.03);
-  consoleGroup.rotation.x = -0.12;                    // 上の辺を少し奥へ倒す（画面が目の方を向く）
-  const panel = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.9), basic({ map: wallTex, color: 0x50545c }));
-  panel.position.y = -0.45;
-  const screens = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.115), basic({ map: screenTex, color: new THREE.Color(1.5, 1.5, 1.5) }));
-  screens.position.set(0, -0.078, 0.004);
-  const bezel = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.135), basic({ color: 0x0b0c0e }));
-  bezel.position.set(0, -0.078, 0.002);
-  // 盤の上の縁（日よけ）と、両脇のスイッチの列
-  const hood = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.014, 0.06), basic({ color: 0x15171a }));
-  hood.position.set(0, -0.002, 0.03);
-  const switchTex = canvasTexture(128, 128, (ctx, w, h) => {
-    const r = rng(181);
-    ctx.fillStyle = '#16181b'; ctx.fillRect(0, 0, w, h);
-    for (let j = 0; j < 5; j++) for (let k = 0; k < 6; k++) {
-      ctx.fillStyle = '#2c3036'; ctx.fillRect(8 + k * 20, 8 + j * 24, 12, 16);
-      ctx.fillStyle = r() < 0.25 ? '#ffb030' : r() < 0.5 ? '#40d080' : '#9aa0a8';
-      ctx.fillRect(11 + k * 20, 10 + j * 24, 6, 4);
-    }
-  }, { repeat: false });
-  const sw1 = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.125), basic({ map: switchTex, color: 0xd0d0d0 }));
-  sw1.position.set(-0.6, -0.078, 0.003);
-  const sw2 = sw1.clone(); sw2.position.x = 0.6;
-  consoleGroup.add(panel, bezel, screens, hood, sw1, sw2);
-  group.add(consoleGroup);
-
-  return {
-    group,
-    /** true で、窓の外が LAS のフェアリングに覆われた状態にする（打ち上げから LAS 投棄まで） */
-    setCovered(covered) { cover.visible = !!covered; glassMesh.visible = !covered; },
-  };
-}
+// 機内（パイロット視点）と、近景の光は別のファイルに分けてある
+export { createCockpit } from './cockpit.js';
+export { createLocalLighting } from './lighting.js';
 
 // 確認用のページなどから使う
 export { createGlowTexture };

@@ -32,13 +32,17 @@ export function fmtDateJST(t, withSeconds = false) {
 
 /** 年数 → 読みやすい時間の長さ（1 秒あたりに進む時間の表示に使う） */
 export function fmtDuration(years) {
+  // 対数のつまみから戻した値は、ちょうどの値からわずかにずれる（1 時間が 59.999… 分になる）ので、境目に少し幅を持たせる
+  const E = 1 - 1e-6;
   const sec = years * YEAR;
-  if (years >= 100) return `${Math.round(years).toLocaleString()} 年`;
-  if (years >= 1) return `${years.toFixed(years >= 10 ? 1 : 2)} 年`;
-  if (sec / DAY >= 1) return `${(sec / DAY).toFixed(sec / DAY >= 10 ? 1 : 2)} 日`;
-  if (sec / 3600 >= 1) return `${(sec / 3600).toFixed(2)} 時間`;
-  if (sec / 60 >= 1) return `${(sec / 60).toFixed(2)} 分`;
-  return `${sec.toFixed(2)} 秒`;
+  // きりのよい値は小数を出さない（「1 年」「1 時間」）
+  const num = (v, digits) => (Math.abs(v - Math.round(v)) < 5e-4 ? String(Math.round(v)) : v.toFixed(digits));
+  if (years >= 100 * E) return `${Math.round(years).toLocaleString()} 年`;
+  if (years >= E) return `${num(years, years >= 10 ? 1 : 2)} 年`;
+  if (sec / DAY >= E) return `${num(sec / DAY, sec / DAY >= 10 ? 1 : 2)} 日`;
+  if (sec / 3600 >= E) return `${num(sec / 3600, 2)} 時間`;
+  if (sec / 60 >= E) return `${num(sec / 60, 2)} 分`;
+  return `${num(sec, 2)} 秒`;
 }
 
 const sig3 = v => (v >= 100 ? Math.round(v).toLocaleString() : v >= 10 ? v.toFixed(1) : v.toFixed(2));

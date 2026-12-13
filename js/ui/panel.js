@@ -1,7 +1,10 @@
 // 画面の部品（パネル・再生バー・情報カード・キー操作・共有リンク）と、アプリ（js/app.js）とのつなぎ。
+//
+// パネルはタブ 1 枚ずつ（天体 / 表示 / 現象 / 地表 / ミッション / 実験）。日時・再生バー・注目中の天体の情報は、
+// タブに関係なくいつも見える。狭い画面では、パネルの中身は下からのシートになる（配置は css/style.css）。
 
 import * as app from '../app.js';
-import { S, settings, sys, bodies, engine, hooks } from '../app.js';
+import { S, settings, sys, engine, hooks } from '../app.js';
 import { BODIES, COMETS, SUN, EARTH, MOON } from '../sim/bodies.js';
 import { YEAR, DAY, DEG, AU, simToUnixMs, unixMsToSim, JST_OFFSET_MS } from '../sim/constants.js';
 import { osculatingElements } from '../sim/nbody.js';
@@ -9,6 +12,9 @@ import { equatorialRadiusKm } from '../render/planets.js';
 import {
   $, toast, fmtDateJST, fmtDuration, fmtRatio, fmtDist, fmtLightTime, fmtSpeed, fmtPeriod, fmtAzimuth,
 } from './dom.js';
+import { ICON } from './icons.js';
+
+const stars = app.stars;
 
 // トグル: [設定のキー, 要素の id, URL のパラメータ名, 既定値]
 const TOGGLES = [
@@ -25,8 +31,67 @@ const CITIES = [
   ['昭和基地', -69.00, 39.58], ['北極点', 90, 0],
 ];
 const SPEED_PRESETS = [['等倍', 1 / YEAR], ['1 分', 60 / YEAR], ['1 時間', 3600 / YEAR], ['1 日', 1 / 365.25], ['1 か月', 1 / 12], ['1 年', 1], ['10 年', 10]];
+const SEARCH_JA = { solar: '日食', lunar: '月食', align: '惑星直列' };
 /** 共有リンクで移動できる範囲（元期から ± この年数。遠いと早送りに時間がかかりすぎる） */
 const SHARE_MAX_YEARS = 2000;
+
+const narrow = window.matchMedia('(max-width: 720px)');
+
+// ---------------------------------------------------------------------------
+// パネルの開閉とタブ
+// ---------------------------------------------------------------------------
+const TABS = { bodies: 'secBodies', view: 'secView', events: 'secEvents', surface: 'secSurface', galaxy: 'secGalaxy', mission: 'secMission', lab: 'secLab' };
+let currentTab = 'bodies';
+
+function setCollapsed(c) {
+  $('panel').classList.toggle('collapsed', c);
+  $('panelToggle').innerHTML = c ? ICON.panelClosed : ICON.panelOpen;
+  $('panelToggle').setAttribute('aria-expanded', String(!c));
+}
+const isCollapsed = () => $('panel').classList.contains('collapsed');
+/** 狭い画面では、選んだ後に絵が見えるよう、シートを畳む */
+function collapseIfNarrow() {
+  if (narrow.matches) setCollapsed(true);
+}
+
+/** タブを選ぶ（パネルが畳まれていれば開く）。名前は bodies / view / events / surface / galaxy / mission / lab */
+export function selectTab(name) {
+  if (!TABS[name]) return;
+  currentTab = name;
+  for (const b of $('tabs').children) {
+    const on = b.dataset.tab === name;
+    b.setAttribute('aria-selected', String(on));
+    b.tabIndex = on ? 0 : -1;
+  }
+  for (const [key, id] of Object.entries(TABS)) document.getElementById(id).classList.toggle('hidden', key !== name);
+  $('tabPanels').scrollTop = 0;
+  if (isCollapsed()) setCollapsed(false);
+}
+
+function initTabs() {
+  const tabs = [...$('tabs').children];
+  for (const b of tabs) b.addEventListener('click', () => selectTab(b.dataset.tab));
+  // 矢印キーで隣のタブへ（タブの並びの作法）
+  $('tabs').addEventListener('keydown', e => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const i = tabs.findIndex(b => b.dataset.tab === currentTab);
+    const next = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+    selectTab(next.dataset.tab);
+    next.focus();
+    e.preventDefault();
+  });
+  // 節の要素に「open = true」と書くと、そのタブが開く（<details> と同じ書き方。ほかのモジュールは、
+  // この関数を import しなくても $('secMission').open = true のように開ける）
+  for (const name of Object.keys(TABS)) {
+    Object.defineProperty(document.getElementById(TABS[name]), 'open', {
+      configurable: true,
+      get: () => currentTab === name && !isCollapsed(),
+      set: v => { if (v) selectTab(name); },
+    });
+  }
+  $('panelToggle').addEventListener('click', () => setCollapsed(!isCollapsed()));
+  setCollapsed(narrow.matches);   // 狭い画面では、はじめは畳む
+}
 
 // ---------------------------------------------------------------------------
 // 時計・再生バー
@@ -40,25 +105,57 @@ function updateClock() {
   $('clockDate').textContent = d.date;
   $('clockTime').textContent = d.time;
 }
+
+// 移動（早送り）の進み具合: 始めた時の時刻を覚えておき、目標までの割合を出す
+let jumpRef = null, jumpStart = 0, searchProgress = null;
+function busyState() {
+  if (searchProgress != null) return { text: `${SEARCH_JA[S.search?.name] ?? ''}を探索中…`, p: searchProgress };
+  if (S.jump) {
+    if (jumpRef !== S.jump) { jumpRef = S.jump; jumpStart = sys.t; }
+    const target = typeof S.jump.target === 'function' ? S.jump.target() : S.jump.target;
+    const span = Math.abs(target - jumpStart);
+    return { text: `${fmtDateJST(target).date} へ移動中…`, p: span > 0 ? Math.min(1, Math.abs(sys.t - jumpStart) / span) : 1 };
+  }
+  jumpRef = null;
+  return null;
+}
+function updateBusy() {
+  const b = busyState();
+  $('busyBar').classList.toggle('hidden', !b);
+  if (b) {
+    const pct = Math.round(b.p * 100);
+    $('busyFill').style.width = `${pct}%`;
+    $('busyBar').setAttribute('aria-valuenow', String(pct));
+    $('busyBar').setAttribute('aria-label', b.text);
+  }
+  return b;
+}
 function updatePlayState() {
   const playing = S.running && S.dir === 1 && !S.jump;
-  $('btnPlay').textContent = playing ? '⏸' : '▶';
-  $('btnPlay').title = (playing ? '一時停止' : '再生') + '（Space）';
-  $('btnRev').classList.toggle('active', S.running && S.dir === -1 && !S.jump);
+  const play = $('btnPlay');
+  if (play.dataset.icon !== String(playing)) {
+    play.dataset.icon = String(playing);
+    play.innerHTML = playing ? ICON.pause : ICON.play;
+    play.setAttribute('aria-label', playing ? '一時停止' : '再生');
+  }
+  const rev = S.running && S.dir === -1 && !S.jump;
+  $('btnRev').classList.toggle('active', rev);
+  $('btnRev').setAttribute('aria-pressed', String(rev));
   $('speed').value = S.speedLog;
+  const b = updateBusy();
   const yps = Math.pow(10, S.speedLog);
-  $('speedVal').innerHTML = S.jump ? '<b>移動中…</b>'
-    : `1 秒 = <b>${fmtDuration(yps)}</b>（${fmtRatio(yps * YEAR)} 倍速）`;
-  for (const b of $('speedPresets').children) b.classList.toggle('active', Math.abs(parseFloat(b.dataset.v) - S.speedLog) < 0.005);
+  $('speedVal').innerHTML = b ? b.text
+    : `1 秒 = ${fmtDuration(yps)} <span class="dim">・ ${fmtRatio(yps * YEAR)} 倍速</span>`;
+  for (const p of $('speedPresets').children) p.classList.toggle('active', Math.abs(parseFloat(p.dataset.v) - S.speedLog) < 0.005);
 }
 
 // ---------------------------------------------------------------------------
 // 情報カード（注目している対象の、いまの値。どれも系の状態から計算する）
 // ---------------------------------------------------------------------------
 const _r = [0, 0, 0], _v = [0, 0, 0];
-function row(k, v) { return `<dt>${k}</dt><dd>${v}</dd>`; }
-function relState(p, v, i, j) {
-  for (let k = 0; k < 3; k++) { _r[k] = p[i * 3 + k] - sys.p[j * 3 + k]; _v[k] = v[i * 3 + k] - sys.v[j * 3 + k]; }
+const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
+function relState(i, j) {
+  for (let k = 0; k < 3; k++) { _r[k] = sys.p[i * 3 + k] - sys.p[j * 3 + k]; _v[k] = sys.v[i * 3 + k] - sys.v[j * 3 + k]; }
 }
 function updateInfo() {
   const f = S.focus;
@@ -67,21 +164,21 @@ function updateInfo() {
   let html = '';
   if (f.type === 'body') {
     const b = BODIES[f.i];
-    $('infoName').textContent = `${b.name}`;
-    $('infoSub').textContent = b.en + (b.kind === 'star' ? '（恒星）' : b.kind === 'moon' ? '（地球の衛星）' : '（惑星）');
+    $('infoName').textContent = b.name;
+    $('infoSub').textContent = `${b.en} ・ ${b.kind === 'star' ? '恒星' : b.kind === 'moon' ? '地球の衛星' : '惑星'}`;
     if (f.i !== SUN) {
       const center = f.i === MOON ? EARTH : SUN;
-      relState(sys.p, sys.v, f.i, center);
+      relState(f.i, center);
       const dist = Math.hypot(..._r), speed = Math.hypot(..._v);
       const el = osculatingElements(_r, _v, (sys.gm[center] * (center === SUN ? sys.sunMul : 1) + sys.gm[f.i]) * sys.gMul);
       html += row(center === SUN ? '太陽から' : '地球から', fmtDist(dist));
-      if (f.i !== EARTH && f.i !== MOON) html += row('地球から', `${fmtDist(sys.dist(f.i, EARTH))}（光で ${fmtLightTime(sys.dist(f.i, EARTH))}）`);
+      if (f.i !== EARTH && f.i !== MOON) html += row('地球から', fmtDist(sys.dist(f.i, EARTH))) + row('光で', fmtLightTime(sys.dist(f.i, EARTH)));
       if (f.i === MOON) html += row('光で', fmtLightTime(dist));
       html += row('公転の速さ', fmtSpeed(speed));
       html += row('公転周期', fmtPeriod(el.period));
       html += row('離心率', el.e.toFixed(4));
     } else {
-      html += row('地球から', `${fmtDist(sys.dist(SUN, EARTH))}（光で ${fmtLightTime(sys.dist(SUN, EARTH))}）`);
+      html += row('地球から', fmtDist(sys.dist(SUN, EARTH))) + row('光で', fmtLightTime(sys.dist(SUN, EARTH)));
     }
     html += row('赤道半径', `${Math.round(equatorialRadiusKm(b)).toLocaleString()} km`);
     const rot = f.i === EARTH ? 23.9345 / 24 : 360 / Math.abs(b.pole.wRate);
@@ -89,13 +186,12 @@ function updateInfo() {
   } else {
     const c = COMETS[f.i];
     $('infoName').textContent = c.name;
-    $('infoSub').textContent = `${c.en} — ${c.note}`;
+    $('infoSub').textContent = `${c.en} ・ ${c.note}`;
     for (let k = 0; k < 3; k++) { _r[k] = sys.pp[f.i * 3 + k] - sys.p[k]; _v[k] = sys.pv[f.i * 3 + k] - sys.v[k]; }
-    const dSun = Math.hypot(..._r);
     const e = EARTH * 3;
     const dEarth = Math.hypot(sys.pp[f.i * 3] - sys.p[e], sys.pp[f.i * 3 + 1] - sys.p[e + 1], sys.pp[f.i * 3 + 2] - sys.p[e + 2]);
     const el = osculatingElements(_r, _v, sys.sunGM);
-    html += row('太陽から', fmtDist(dSun));
+    html += row('太陽から', fmtDist(Math.hypot(..._r)));
     html += row('地球から', fmtDist(dEarth));
     html += row('速さ', fmtSpeed(Math.hypot(..._v)));
     html += row('近日点距離', `${(el.periapsis / AU).toFixed(3)} AU`);
@@ -115,13 +211,15 @@ function updateSurfaceUi() {
   $('obsLonVal').textContent = `${S.lon >= 0 ? '東経' : '西経'} ${Math.abs(S.lon).toFixed(1)}°`;
   const k = CITIES.findIndex(c => Math.abs(c[1] - S.lat) < 0.06 && Math.abs(c[2] - S.lon) < 0.06);
   $('obsCity').value = k >= 0 ? String(k) : '';
-  if (S.surface) $('secSurface').open = true;
+  // 日食は観測地点から見えるものを探すので、どこから見るのかを現象のタブにも出す
+  $('evSolarPlace').textContent = k >= 0 ? `${CITIES[k][0]}から` : '指定の地点から';
+  if (S.surface && currentTab !== 'surface' && !isCollapsed() && !narrow.matches) selectTab('surface');
 }
 function updateSurfaceInfo() {
-  if (!S.surface) { $('surfaceInfo').textContent = '地表から見る時の場所。日食の探索もこの場所で行います。'; return; }
+  if (!S.surface) { $('surfaceInfo').textContent = '日食の探索も、この観測地点で行います。'; return; }
   const sun = app.azAltOf(SUN), moon = app.azAltOf(MOON);
-  const f = a => `${fmtAzimuth(a.az)} ${a.alt >= 0 ? '高度' : '地平線の下'} ${Math.abs(a.alt).toFixed(0)}°`;
-  $('surfaceInfo').innerHTML = `太陽: <b>${f(sun)}</b>　月: <b>${f(moon)}</b><br>ドラッグで見回す / ホイール・ピンチで望遠`;
+  const f = a => `${fmtAzimuth(a.az)}・${a.alt >= 0 ? '高度' : '地平線の下'} ${Math.abs(a.alt).toFixed(0)}°`;
+  $('surfaceInfo').innerHTML = `太陽 <b>${f(sun)}</b><br>月 <b>${f(moon)}</b>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -147,7 +245,6 @@ function buildShareUrl() {
   if (stars.brightness !== 1.3) qp.set('starbright', String(stars.brightness));
   return location.href.split(/[?#]/)[0] + '?' + qp.toString();
 }
-const stars = app.stars;
 
 function copyText(text) {
   if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
@@ -184,8 +281,6 @@ function applyUrl() {
         app.setSurface(true);
         // 確認用: look=sun / look=moon で、その天体の方を向く
         const look = qp.get('look');
-        if (look === 'sun') app.lookAtBody(SUN, fov ?? undefined);
-        if (look === 'moon') app.lookAtBody(MOON, fov ?? undefined);
         if (yaw != null) S.yaw = yaw * DEG;
         if (pitch != null) S.pitch = pitch * DEG;
         if (fov != null) S.fov = fov;
@@ -201,13 +296,13 @@ function applyUrl() {
     if (!Number.isFinite(tMs)) { after(); return; }
     const target = unixMsToSim(tMs);
     if (Math.abs(target) > SHARE_MAX_YEARS * YEAR) {
-      toast(`⚠ URL の日時が、2000 年 ± ${SHARE_MAX_YEARS} 年の範囲の外なので移動しません`, 5000);
+      toast(`URL の日時が、2000 年 ± ${SHARE_MAX_YEARS} 年の範囲の外なので移動しません`, 5000);
       after();
       return;
     }
     // jump=1 は、途中の動きを見せずにすぐ移る（確認用）
     if (qp.get('jump') === '1') { app.jumpTo(target, { instant: true }); app.setRunning(qp.get('play') === '1'); after(); return; }
-    toast('🔗 共有された日時へ移動中…');
+    toast('共有された日時へ移動します');
     app.jumpTo(target, { onArrive: () => { app.setRunning(false); after(); } });
   };
 }
@@ -217,12 +312,12 @@ function applyUrl() {
 // ---------------------------------------------------------------------------
 const HELP = [
   ['マウス・タッチ'],
-  ['左ドラッグ / 1 本指', '視点を回す（地表モードでは見回す）'], ['右ドラッグ / 2 本指', '視点を平行に動かす'],
-  ['ホイール / ピンチ', '寄る・引く（地表モードでは望遠）'], ['天体・名前をクリック', 'その天体に注目して追う（もう一度で解除）'],
+  ['左ドラッグ ／ 1 本指', '視点を回す（地表では見回す）'], ['右ドラッグ ／ 2 本指', '視点を平行に動かす'],
+  ['ホイール ／ ピンチ', '寄る・引く（地表では望遠）'], ['天体・名前をクリック', '注目して追う。もう一度で解除'],
   ['キーボード'],
-  ['Space', '再生・一時停止'], [', と .', '遅く・速く'], ['N', '現在の日時へ'], ['0 〜 9', '太陽・水星…海王星に注目'],
-  ['Esc', '注目をやめる（地表モード・ミッションの表示を終える）'], ['T / L / R', '軌跡 / 天体名 / 実スケール'],
-  ['G', '地表モード'], ['M', 'メニューの表示切替'], ['P', '画像を保存'], ['?', 'この一覧'],
+  ['Space', '再生・一時停止'], [', ／ .', '遅く・速く'], ['N', '現在の日時へ'], ['0 〜 9', '太陽・水星 … 海王星に注目'],
+  ['Esc', '注目をやめる。地表・ミッションの表示を終える'], ['T ／ L ／ R', '軌跡 ／ 天体名 ／ 実スケール'],
+  ['G', '地表から見る'], ['M', 'パネルの表示切替'], ['H', '操作を隠して、絵だけにする'], ['P', '画像を保存'], ['?', 'この一覧'],
 ];
 
 // ---------------------------------------------------------------------------
@@ -230,6 +325,7 @@ const HELP = [
 // ---------------------------------------------------------------------------
 export function initPanel() {
   const afterStart = applyUrl();
+  initTabs();
 
   // トグル
   for (const [key, id] of TOGGLES) {
@@ -241,30 +337,30 @@ export function initPanel() {
     if (t) $(t[1]).checked = settings[key];
   };
 
-  // パネルの開閉（狭い画面では、はじめは畳む）
-  const setCollapsed = c => { $('panel').classList.toggle('collapsed', c); $('panelToggle').textContent = c ? '☰' : '✕'; };
-  $('panelToggle').addEventListener('click', () => setCollapsed(!$('panel').classList.contains('collapsed')));
-  setCollapsed(window.matchMedia('(max-width: 720px)').matches);
-
-  // 時計をクリックすると、日時の入力が出る
-  $('clock').addEventListener('click', () => {
-    const row = $('gotoRow');
-    row.classList.toggle('hidden');
-    if (!row.classList.contains('hidden')) {
+  // 時計を押すと、日時の入力が出る
+  const setGoto = open => {
+    $('gotoRow').classList.toggle('hidden', !open);
+    $('clock').setAttribute('aria-expanded', String(open));
+    if (open) {
       $('gotoInput').value = new Date(simToUnixMs(sys.t) + JST_OFFSET_MS).toISOString().slice(0, 16);
       $('gotoInput').focus();
     }
-  });
+  };
+  const gotoOpen = () => !$('gotoRow').classList.contains('hidden');
+  $('clock').addEventListener('click', () => setGoto(!gotoOpen()));
   const goto = () => {
     const v = $('gotoInput').value;
     if (!v) return;
     const ms = Date.parse(v + ':00Z') - JST_OFFSET_MS;   // 入力は日本時間
     if (!Number.isFinite(ms)) return;
-    $('gotoRow').classList.add('hidden');
+    setGoto(false);
     app.jumpTo(unixMsToSim(ms), { onArrive: () => app.setRunning(false) });
   };
   $('gotoBtn').addEventListener('click', goto);
-  $('gotoInput').addEventListener('keydown', e => { if (e.key === 'Enter') goto(); });
+  $('gotoInput').addEventListener('keydown', e => {
+    if (e.key === 'Enter') goto();
+    else if (e.key === 'Escape') { setGoto(false); $('clock').focus(); e.stopPropagation(); }
+  });
 
   // 再生バー
   $('btnPlay').addEventListener('click', app.togglePlay);
@@ -277,72 +373,81 @@ export function initPanel() {
   $('speed').addEventListener('input', e => app.setSpeedLog(parseFloat(e.target.value)));
   for (const [label, yps] of SPEED_PRESETS) {
     const b = document.createElement('button');
-    b.textContent = label; b.dataset.v = Math.log10(yps); b.title = `1 秒で ${label} 進む`;
+    b.textContent = label; b.dataset.v = Math.log10(yps); b.title = `1 秒で ${label === '等倍' ? '1 秒' : label}進む`;
     b.addEventListener('click', () => { app.setSpeedLog(parseFloat(b.dataset.v)); if (!S.running) app.setRunning(true, 1); });
     $('speedPresets').appendChild(b);
   }
   hooks.onPlayState = updatePlayState;
 
-  // 天体のチップ
-  const chips = BODIES.map((b, i) => {
-    const el = document.createElement('span');
-    el.className = 'chip';
-    const dot = document.createElement('span');
-    dot.className = 'dot';
-    dot.style.background = dot.style.color = '#' + b.color.toString(16).padStart(6, '0');
-    el.append(dot, b.name);
-    el.addEventListener('click', () => app.toggleFocus('body', i));
+  // 天体（数字キーの対応も添える）と彗星
+  const bodyBtns = BODIES.map((b, i) => {
+    const el = document.createElement('button');
+    el.className = 'body-btn';
+    el.setAttribute('aria-pressed', 'false');
+    const dot = document.createElement('span'), name = document.createElement('span'), key = document.createElement('kbd');
+    dot.className = 'dot'; dot.style.background = '#' + b.color.toString(16).padStart(6, '0');
+    name.className = 'name'; name.textContent = b.name;
+    key.textContent = String(i); key.setAttribute('aria-hidden', 'true');
+    el.append(dot, name, key);
+    el.title = `${b.name}に注目（${i}）`;
+    el.addEventListener('click', () => { if (S.surface) app.setSurface(false); app.toggleFocus('body', i); collapseIfNarrow(); });
     $('bodyChips').appendChild(el);
     return el;
   });
   const cometBtns = COMETS.map((c, q) => {
-    const b = document.createElement('button');
-    const sub = document.createElement('span');
-    sub.className = 'sub2'; sub.textContent = c.note;
-    b.append(`☄ ${c.name}`, sub);
-    b.addEventListener('click', () => app.goComet(q));
+    // 1 行に「名前 ＋ 見ごろの年」。いわれは、押した時の知らせと情報カードに出るので、ここには並べない
+    const b = document.createElement('button'), name = document.createElement('span'), year = document.createElement('span');
+    name.textContent = c.name;
+    year.className = 'meta'; year.textContent = `${c.showAt.slice(0, 4)} 年`;
+    b.append(name, year);
+    b.title = `${c.note}。見ごろへ移動して注目する`;
+    b.addEventListener('click', () => { app.goComet(q); collapseIfNarrow(); });
     $('cometList').appendChild(b);
     return b;
   });
   hooks.onFocus = () => {
-    chips.forEach((el, i) => el.classList.toggle('active', S.focus?.type === 'body' && S.focus.i === i));
+    bodyBtns.forEach((el, i) => {
+      const on = S.focus?.type === 'body' && S.focus.i === i;
+      el.classList.toggle('active', on); el.setAttribute('aria-pressed', String(on));
+    });
     cometBtns.forEach((el, q) => el.classList.toggle('active', S.focus?.type === 'comet' && S.focus.i === q));
     updateInfo();
   };
   $('infoClose').addEventListener('click', app.clearFocus);
 
-  // 見に行く
-  $('evSolar').addEventListener('click', () => app.goSolarEclipse(1));
-  $('evSolarPrev').addEventListener('click', () => app.goSolarEclipse(-1));
-  $('evLunar').addEventListener('click', () => app.goLunarEclipse(1));
-  $('evLunarPrev').addEventListener('click', () => app.goLunarEclipse(-1));
-  $('evAlign').addEventListener('click', () => app.goAlignment(1));
-  $('evAlignPrev').addEventListener('click', () => app.goAlignment(-1));
+  // 現象
+  const go = fn => () => { fn(); collapseIfNarrow(); };
+  $('evSolar').addEventListener('click', go(() => app.goSolarEclipse(1)));
+  $('evSolarPrev').addEventListener('click', go(() => app.goSolarEclipse(-1)));
+  $('evLunar').addEventListener('click', go(() => app.goLunarEclipse(1)));
+  $('evLunarPrev').addEventListener('click', go(() => app.goLunarEclipse(-1)));
+  $('evAlign').addEventListener('click', go(() => app.goAlignment(1)));
+  $('evAlignPrev').addEventListener('click', go(() => app.goAlignment(-1)));
   hooks.onSearch = p => {
-    const busy = p != null;
-    $('evProgress').classList.toggle('hidden', !busy);
-    if (busy) $('evProgress').firstElementChild.style.width = `${Math.round(p * 100)}%`;
-    for (const id of ['evSolar', 'evSolarPrev', 'evLunar', 'evLunarPrev', 'evAlign', 'evAlignPrev']) $(id).disabled = busy;
+    searchProgress = p;
+    for (const id of ['evSolar', 'evSolarPrev', 'evLunar', 'evLunarPrev', 'evAlign', 'evAlignPrev']) $(id).disabled = p != null;
+    updatePlayState();
   };
 
-  // 地表モード
+  // 地表
   for (const [k, c] of CITIES.entries()) {
     const o = document.createElement('option');
     o.value = String(k); o.textContent = c[0];
     $('obsCity').appendChild(o);
   }
   const other = document.createElement('option');
-  other.value = ''; other.textContent = '（つまみで指定）';
+  other.value = ''; other.textContent = '（緯度・経度で指定）';
   $('obsCity').appendChild(other);
   $('obsCity').addEventListener('change', e => { const c = CITIES[parseInt(e.target.value, 10)]; if (c) app.setObserver(c[1], c[2]); });
   $('obsLat').addEventListener('input', e => app.setObserver(parseFloat(e.target.value), S.lon));
   $('obsLon').addEventListener('input', e => app.setObserver(S.lat, parseFloat(e.target.value)));
   $('optSurface').addEventListener('change', e => app.setSurface(e.target.checked));
   const look = fn => () => { if (!S.surface) app.setSurface(true); fn(); };
-  $('lookSun').addEventListener('click', look(() => { if (!app.lookAtBody(SUN)) toast('☀ 太陽は地平線の下です'); }));
-  $('lookMoon').addEventListener('click', look(() => { if (!app.lookAtBody(MOON)) toast('🌙 月は地平線の下です'); }));
-  $('lookNorth').addEventListener('click', look(() => app.lookAtAzAlt(0, 30, 70)));
-  $('lookSouth').addEventListener('click', look(() => app.lookAtAzAlt(180, 30, 70)));
+  $('lookSun').addEventListener('click', look(() => { if (!app.lookAtBody(SUN)) toast('太陽は地平線の下です'); }));
+  $('lookMoon').addEventListener('click', look(() => { if (!app.lookAtBody(MOON)) toast('月は地平線の下です'); }));
+  for (const [id, az] of [['lookNorth', 0], ['lookEast', 90], ['lookSouth', 180], ['lookWest', 270]]) {
+    $(id).addEventListener('click', look(() => app.lookAtAzAlt(az, 30, 70)));
+  }
   hooks.onSurface = updateSurfaceUi;
 
   // 実験（物理の倍率）
@@ -355,12 +460,13 @@ export function initPanel() {
   $('physReset').addEventListener('click', () => { $('sunMass').value = 1; $('gMul').value = 1; phys(); });
   phys();
 
-  // 詳細（星の明るさ・光のにじみ）
+  // 画質（星の明るさ・光のにじみ）
   const fine = () => {
     stars.setBrightness(parseFloat($('starBright').value)); engine.bloom = parseFloat($('bloom').value);
     $('starBrightVal').textContent = `× ${stars.brightness.toFixed(2)}`; $('bloomVal').textContent = engine.bloom.toFixed(2);
   };
   $('starBright').value = stars.brightness;
+  $('bloom').value = engine.bloom;
   $('starBright').addEventListener('input', fine); $('bloom').addEventListener('input', fine);
   fine();
 
@@ -368,8 +474,8 @@ export function initPanel() {
   $('shareBtn').addEventListener('click', () => {
     const url = buildShareUrl();
     try { history.replaceState(null, '', url); } catch { /* 書き換えられない環境 */ }
-    copyText(url).then(() => toast('🔗 共有リンクをコピーしました'))
-      .catch(() => toast('⚠ コピーできませんでした。アドレスバーの URL を使ってください', 5000));
+    copyText(url).then(() => toast('共有リンクをコピーしました'))
+      .catch(() => toast('コピーできませんでした。アドレスバーの URL を使ってください', 5000));
   });
   const saveShot = async () => {
     const blob = await engine.toBlob();
@@ -379,7 +485,7 @@ export function initPanel() {
     a.download = `solar-system-${new Date(simToUnixMs(sys.t)).toISOString().slice(0, 16).replace(/[:T]/g, '-')}.png`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    toast('📷 画像を保存しました');
+    toast('画像を保存しました');
   };
   $('shotBtn').addEventListener('click', saveShot);
   for (const h of HELP) {
@@ -388,20 +494,51 @@ export function initPanel() {
     kbd.textContent = h[0]; k.appendChild(kbd); v.textContent = h[1];
     $('helpBody').append(k, v);
   }
-  const toggleHelp = on => $('help').classList.toggle('hidden', on === undefined ? !$('help').classList.contains('hidden') : !on);
-  $('helpBtn').addEventListener('click', () => toggleHelp(true));
-  $('helpClose').addEventListener('click', () => toggleHelp(false));
-  $('help').addEventListener('click', e => { if (e.target === $('help')) toggleHelp(false); });
+  let helpOpener = null;
+  const helpOpen = () => !$('help').classList.contains('hidden');
+  const setHelp = on => {
+    if (on === helpOpen()) return;
+    $('help').classList.toggle('hidden', !on);
+    if (on) { helpOpener = document.activeElement; $('helpClose').focus(); }
+    else if (helpOpener?.isConnected) helpOpener.focus?.();
+  };
+  $('helpBtn').addEventListener('click', () => setHelp(true));
+  $('helpClose').addEventListener('click', () => setHelp(false));
+  $('help').addEventListener('click', e => { if (e.target === $('help')) setHelp(false); });
 
-  // キー操作。文字を打つ欄にいる時は奪わない
+  // 操作を隠して絵だけにする。戻すのは、同じキーか、隅に残るボタン
+  const uiHidden = () => document.body.classList.contains('ui-hidden');
+  const setUiHidden = on => {
+    document.body.classList.toggle('ui-hidden', on);
+    $('uiShow').classList.toggle('hidden', !on);
+  };
+  $('uiHide').addEventListener('click', () => setUiHidden(true));
+  $('uiShow').addEventListener('click', () => setUiHidden(false));
+
+  // 狭い画面では、情報カード・計器の見出しを押すと、数値の並びを畳める
+  for (const id of ['info', 'mission']) {
+    document.getElementById(id).querySelector('header > div').addEventListener('click', () => {
+      if (narrow.matches) document.getElementById(id).classList.toggle('compact');
+    });
+  }
+
+  // キー操作。文字を打つ欄・選択の欄にいる時は奪わない
   window.addEventListener('keydown', e => {
     const t = e.target;
     if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || (t.tagName === 'INPUT' && t.type !== 'range' && t.type !== 'checkbox'))) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key;
-    if (e.code === 'Space') { e.preventDefault(); app.togglePlay(); }
+    if (helpOpen()) {   // 一覧を開いている間は、閉じる操作だけ
+      if (k === 'Escape' || k === '?' || k === '/') { setHelp(false); e.preventDefault(); }
+      return;
+    }
+    // ボタン・つまみの上の Space と Enter は、その部品の操作に任せる
+    const onControl = t && (t.tagName === 'BUTTON' || t.tagName === 'INPUT');
+    if (e.code === 'Space') { if (onControl && t.type !== 'range') return; e.preventDefault(); app.togglePlay(); }
+    else if (k === 'h' || k === 'H') setUiHidden(!uiHidden());
     else if (k === 'Escape') {
-      if (!$('help').classList.contains('hidden')) toggleHelp(false);
+      if (uiHidden()) setUiHidden(false);
+      else if (gotoOpen()) setGoto(false);
       else if (S.mission) S.mission.close();
       else if (S.surface) app.setSurface(false);
       else app.clearFocus();
@@ -413,31 +550,32 @@ export function initPanel() {
     else if (k === 'l' || k === 'L') app.setSetting('labels', !settings.labels);
     else if ((k === 'r' || k === 'R') && !S.surface) app.setSetting('real', !settings.real);
     else if (k === 'g' || k === 'G') app.setSurface(!S.surface);
-    else if (k === 'm' || k === 'M') $('panelToggle').click();
+    else if (k === 'm' || k === 'M') setCollapsed(!isCollapsed());
     else if (k === 'p' || k === 'P') saveShot();
-    else if (k === '?' || k === '/') toggleHelp();
+    else if (k === '?' || k === '/') setHelp(true);
     else if (k >= '0' && k <= '9' && !S.surface && !S.mission) app.toggleFocus('body', parseInt(k, 10));
   });
-  // クリックしたボタンにフォーカスを残さない（直後の Space がボタンの再実行にならないように）
+  // マウスで押したボタンにはフォーカスを残さない（直後の Space が、再生ではなくボタンの再実行にならないように）。
+  // キーボードで押した時（detail が 0）は、フォーカスの位置を保つ
   document.addEventListener('click', e => {
-    const t = e.target.closest?.('button, input[type=checkbox], .chip');
-    if (t && t.tagName !== 'SELECT') t.blur?.();
+    if (e.detail === 0) return;
+    const t = e.target.closest?.('button, input[type=checkbox]');
+    if (t && t.id !== 'clock') t.blur();
   });
 
-  $('hint').textContent = window.matchMedia('(pointer: coarse)').matches
-    ? '天体をタップで注目 / ドラッグで回す / 2 本指で寄る'
-    : '天体をクリックで注目 / ドラッグで回す / ホイールで寄る / ? で操作の一覧';
+  $('hint').textContent = window.matchMedia('(pointer: coarse)').matches ? '' : '天体をクリックで注目 ・ ? で操作の一覧';
 
   // 毎フレームの更新（時計）と、1 秒に数回の更新（情報カードなど）
   let acc = 0;
   app.tickers.push(dt => {
     updateClock();
+    if (S.jump || searchProgress != null) updateBusy();
     acc += dt;
     if (acc > 0.25) {
       acc = 0;
       updateInfo(); updateSurfaceInfo();
       const years = sys.t / YEAR;
-      $('clockSub').textContent = `2000 年から ${years >= 0 ? '+' : ''}${years.toFixed(2)} 年` + (S.lagging && !S.jump ? '（計算が追いつく範囲で進行中）' : '');
+      $('clockSub').textContent = `2000 年から ${years >= 0 ? '+' : '−'}${Math.abs(years).toFixed(2)} 年` + (S.lagging && !S.jump ? ' ・ 計算の上限の速さで進行中' : '');
       if (S.jump) updatePlayState();
     }
   });
