@@ -283,15 +283,18 @@ export function setFocus(type, i, o = {}) {
   if (S.surface) return;
   if (S.galaxy) setGalaxyScale(false);
   if (approach) cancelApproach();
-  // ミッションの表示がカメラを握っている間（機体を追う・機内）に天体へ注目したら、ミッションの表示を終える
-  if (S.mission?.controlsCamera) S.mission.close();
+  // ミッションの表示がカメラを握っている間（機体を追う・機内）に天体へ注目したら、ミッションは続けたまま、
+  // カメラだけを手放してもらう（機体の印と軌道の線は出たまま。「外から」を押せば機体へ戻る）
+  const fromMission = !!S.mission?.controlsCamera;
+  if (fromMission) S.mission.freeCamera();
   S.focus = { type, i };
   bodies.place(sys);       // 時刻を飛ばした直後でも、今の位置で計算する
   const dist = o.dist ?? focusDistance(S.focus);
   const center = focusPosition(_w1);
   let dir = o.from ? o.from.clone() : camera.position.clone().sub(controls.target);
   // 遠くから寄る時は、太陽に照らされた側が見える向きから近づく（今の視線のまま寄ると、夜の側に出ることがある）
-  if (!o.from && type === 'body' && i !== SUN && camera.position.distanceTo(center) > dist * 12) {
+  // （ミッションの視点から移る時も同じ: それまでのカメラは機体のそばにいて、向きに意味が無い）
+  if (!o.from && type === 'body' && i !== SUN && (fromMission || camera.position.distanceTo(center) > dist * 12)) {
     const toSun = bodies.position(SUN).clone().sub(center).normalize();
     const side = new THREE.Vector3().crossVectors(toSun, _yUp).normalize();
     dir = toSun.multiplyScalar(0.8).addScaledVector(side, 0.52).addScaledVector(_yUp, 0.3);

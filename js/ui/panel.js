@@ -619,7 +619,7 @@ export function initPanel() {
     else if (k === 'm' || k === 'M') setCollapsed(!isCollapsed());
     else if (k === 'p' || k === 'P') saveShot();
     else if (k === '?' || k === '/') setHelp(true);
-    else if (k >= '0' && k <= '9' && !S.surface && !S.mission) app.toggleFocus('body', parseInt(k, 10));
+    else if (k >= '0' && k <= '9' && !S.surface) app.toggleFocus('body', parseInt(k, 10));   // ミッションの間も効く（その天体の視点へ）
   });
   // マウスで押したボタンにはフォーカスを残さない（直後の Space が、再生ではなくボタンの再実行にならないように）。
   // キーボードで押した時（detail が 0）は、フォーカスの位置を保つ

@@ -693,6 +693,21 @@ function renderSteps() {
 const view = {
   controlsCamera: true, hideLabels: true, nearGround: false, sky: null,
   beforeStep() {}, updateCamera, update, close,
+  /**
+   * カメラを手放す（天体の名前を押して注目した時に、js/app.js の setFocus が呼ぶ）。視点は「軌道全体」と同じ
+   * 自由な視点になり、注目した天体を app の側のカメラが追う。ミッションは続く
+   */
+  freeCamera() {
+    cam = 'orbit';
+    for (const b of $('missionCams').querySelectorAll('button')) b.classList.toggle('active', b.dataset.cam === 'orbit');
+    $('missionLook').classList.add('hidden');
+    $('missionLampRow').classList.add('hidden');
+    view.controlsCamera = false;
+    controls.enabled = true;
+    camera.up.set(0, 1, 0);
+    setFov(50);
+    camera.near = 0.001; camera.updateProjectionMatrix();
+  },
   /** 視点を 1 つの軸のまわりだけ回す（画面のつまみ・矢印キーから。js/app.js の rotateView が呼ぶ） */
   rotate(dAz, dEl) {
     if (cam === 'chase') {
