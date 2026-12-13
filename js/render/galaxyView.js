@@ -127,14 +127,81 @@ function armWeight(arm, ext, beta) {
   return 1;
 }
 
+// 腕の形（Reid et al. 2019 の対数らせん。延ばした部分を含む）と、腕の内側の縁の塵の筋。
+// 板の光（GLOW_FRAG）と粒（POINT_VERT）が、同じ式を使う（筋の場所で、板の光も粒も暗くなるように）。
+// 使う側で、先に NOISE_GLSL（fbm）を入れておく
+const SPIRAL_GLSL = /* glsl */`
+  #define N_ARMS ${ARMS.length}
+  uniform vec4 uArm[N_ARMS];     // (折れ目の方位 [rad], 折れ目の半径, tan(ピッチ・内), tan(ピッチ・外))
+  uniform vec4 uArmExt[N_ARMS];  // (描く範囲の下端, 上端, 測定の下端, 上端) [rad]
+  uniform vec2 uArmEdge[N_ARMS]; // 測定の範囲の下端・上端での半径 [kpc]
+  uniform float uArmW[N_ARMS];   // 幅 [kpc]
+  uniform float uExtTan;         // 延ばした部分のピッチ角の tan
+  // 銀河の座標 g (x, y) [kpc] での、腕の光の強さ（x）と、塵の筋の強さ（y）。むらを掛ける前の値。
+  // 塵の筋は、腕の中心線から内側（銀河中心の側）へ幅の約半分ずらした細い帯（渦巻銀河の写真で、筋が腕の内側の縁に
+  // 沿って見えるのに寄せた、見た目の表現。天の川銀河の塵の分布の測定に合わせたものではない）
+  vec2 spiralArms(vec2 g) {
+    float R = length(g);
+    // 原点では方位が決まらない（atan(0, 0) は実機の GPU で NaN になりうる）ので、少しずらす
+    vec2 q = R > 1e-5 ? g : vec2(-1e-5, 0.0);
+    float beta = atan(q.y, -q.x);
+    float arms = 0.0, lane = 0.0;
+    for (int i = 0; i < N_ARMS; i++) {
+      for (int k = -2; k <= 2; k++) {
+        float b = beta + 6.2831853 * float(k);
+        if (b < uArmExt[i].x || b > uArmExt[i].y) continue;
+        float Ra, wt;
+        if (b < uArmExt[i].z) {
+          // 測定の範囲の端では、濃さをなめらかにつなぐ（段があると、寄った時に、銀河中心から伸びるまっすぐな境目に見える）
+          Ra = uArmEdge[i].x * exp((uArmExt[i].z - b) * uExtTan);
+          float u = (b - uArmExt[i].x) / max(uArmExt[i].z - uArmExt[i].x, 0.02);
+          wt = 0.5 * u + (1.0 - 0.5 * u) * (1.0 - smoothstep(0.0, 0.2, uArmExt[i].z - b)) * u;
+        } else if (b > uArmExt[i].w) {
+          Ra = uArmEdge[i].y * exp(-(b - uArmExt[i].w) * uExtTan);
+          float u = (uArmExt[i].y - b) / max(uArmExt[i].y - uArmExt[i].w, 0.02);
+          wt = 0.5 * u + (1.0 - 0.5 * u) * (1.0 - smoothstep(0.0, 0.2, b - uArmExt[i].w)) * u;
+        } else {
+          float tn = b <= uArm[i].x ? uArm[i].z : uArm[i].w;
+          Ra = uArm[i].y * exp(-(b - uArm[i].x) * tn);
+          wt = 1.0;
+        }
+        // 光の太さは、表 2 の幅に比例させる（係数は絵のため。太くすると、太陽のそばの縮尺で腕どうしが重なって、
+        // 腕の間の暗い所が無くなる）
+        float w = uArmW[i] * 1.4 + 0.1;
+        float d = (R - Ra) / w;
+        arms += exp(-d * d) * wt;
+        float dl = (d + 0.6) / 0.3;
+        lane += exp(-dl * dl) * wt;
+      }
+    }
+    return vec2(arms, lane);
+  }
+  // 塵の筋の濃さ（0〜1）。長いかたまりで途切れさせ（細かく途切れさせると、輪に沿った破線に見える）、
+  // 中心の膨らみの近くでは弱める
+  float dustLane(vec2 g, float lane) {
+    return clamp(lane, 0.0, 1.0) * smoothstep(0.34, 0.6, fbm(vec3(g * 2.8, 3.1))) * smoothstep(1.5, 4.0, length(g));
+  }
+`;
+
 const POINT_VERT = /* glsl */`
   ${LOGDEPTH_VERT_PARS}
+  ${NOISE_GLSL}
+  ${SPIRAL_GLSL}
   attribute float aSize;         // 粒の大きさ [kpc]
   uniform float uPxPerRad;       // 画面の高さ [px] / 画角 [rad]
   uniform float uVScale;         // 上下の誇張
   varying vec3 vColor;
   void main() {
     vColor = color;
+    // 板の光と同じ式で、腕と塵の筋の場所を求める（粒は描画の座標 (x, z, −y) で持っている）
+    vec2 g = vec2(position.x, -position.z);
+    float R = length(g);
+    vec2 sp = spiralArms(g);
+    // 塵の筋の上の星は暗くする（筋の後ろの星が隠れる）。塵の層は星の層より薄いので、銀河面の近くの粒だけ
+    float h = position.y;          // 銀河面からの高さ [kpc]（誇張の前）
+    vColor *= 1.0 - 0.8 * dustLane(g, sp.y) * exp(-h * h / 0.03);
+    // 腕の間の粒は控えめに、腕の上は少し明るく（腕の濃淡を、粒でもなぞる）。中心の膨らみの中は変えない
+    vColor *= mix(1.0, 0.5 + 0.65 * clamp(sp.x, 0.0, 1.0), smoothstep(3.0, 5.0, R));
     vec4 mv = modelViewMatrix * vec4(position.x, position.y * uVScale, position.z, 1.0);
     gl_Position = projectionMatrix * mv;
     float px = aSize / max(-mv.z, 0.05) * uPxPerRad;
@@ -146,7 +213,11 @@ const POINT_VERT = /* glsl */`
     vColor /= pow(max(px / 4.0, 1.0), 0.45);
     gl_PointSize = clamp(px, 1.6, 4.5);
     // 上下を誇張している間は、中心の膨らみ（バルジ・棒）を描かない（縦に伸びた柱に見えてしまうため）
-    vColor *= mix(1.0, smoothstep(4.5, 6.5, length(position.xz)), step(2.5, uVScale));
+    // 同じく誇張している間は、銀河面から離れた粒（主に厚い円盤の星）と、円盤の外縁の粒を淡くする。20 倍にすると、
+    // 厚い円盤（厚みの尺度 0.9 kpc）が画面の上下いっぱいの霧になり、軌道の波が埋もれるため。
+    // 薄い円盤（0.3 kpc）の粒は、厚みの尺度の高さで 3 割ほど残す（太陽の波（高さ 0.1 kpc ほど）は、ほぼ減らない所に
+    // あるので、円盤の厚みの内側に収まっている関係は見える）
+    vColor *= mix(1.0, exp(-h * h / 0.08) * (1.0 - 0.8 * smoothstep(10.0, 14.5, R)), step(2.5, uVScale));
     ${LOGDEPTH_VERT}
   }
 `;
@@ -176,55 +247,18 @@ const GLOW_VERT = /* glsl */`
 const GLOW_FRAG = /* glsl */`
   ${LOGDEPTH_FRAG_PARS}
   ${NOISE_GLSL}
-  #define N_ARMS ${ARMS.length}
-  uniform vec4 uArm[N_ARMS];     // (折れ目の方位 [rad], 折れ目の半径, tan(ピッチ・内), tan(ピッチ・外))
-  uniform vec4 uArmExt[N_ARMS];  // (描く範囲の下端, 上端, 測定の下端, 上端) [rad]
-  uniform vec2 uArmEdge[N_ARMS]; // 測定の範囲の下端・上端での半径 [kpc]
-  uniform float uArmW[N_ARMS];   // 幅 [kpc]
-  uniform float uExtTan;         // 延ばした部分のピッチ角の tan
+  ${SPIRAL_GLSL}
   uniform float uBarAngle; uniform float uGain; uniform float uTilt; uniform float uFade;
   varying vec2 vG;
   void main() {
     ${LOGDEPTH_FRAG}
     float R = length(vG);
-    float beta = atan(vG.y, -vG.x);
-    // 腕
-    // 腕の光（arms）と、腕の内側の縁に沿った暗い筋（lane。塵の帯）。渦巻銀河の写真では、塵の筋は腕の内側
-    // （銀河中心の側）の縁に沿って見える。ここでは、腕の中心線から内側へ少しずらした細い帯を、暗くする場所にする。
-    // どちらも見た目の表現で、天の川銀河の塵の分布の測定に合わせたものではない
-    float arms = 0.0, lane = 0.0;
-    for (int i = 0; i < N_ARMS; i++) {
-      for (int k = -2; k <= 2; k++) {
-        float b = beta + 6.2831853 * float(k);
-        if (b < uArmExt[i].x || b > uArmExt[i].y) continue;
-        float Ra, wt;
-        if (b < uArmExt[i].z) {
-          // 測定の範囲の端では、濃さをなめらかにつなぐ（段があると、寄った時に、銀河中心から伸びるまっすぐな境目に見える）
-          Ra = uArmEdge[i].x * exp((uArmExt[i].z - b) * uExtTan);
-          float u = (b - uArmExt[i].x) / max(uArmExt[i].z - uArmExt[i].x, 0.02);
-          wt = 0.5 * u + (1.0 - 0.5 * u) * (1.0 - smoothstep(0.0, 0.2, uArmExt[i].z - b)) * u;
-        } else if (b > uArmExt[i].w) {
-          Ra = uArmEdge[i].y * exp(-(b - uArmExt[i].w) * uExtTan);
-          float u = (uArmExt[i].y - b) / max(uArmExt[i].y - uArmExt[i].w, 0.02);
-          wt = 0.5 * u + (1.0 - 0.5 * u) * (1.0 - smoothstep(0.0, 0.2, b - uArmExt[i].w)) * u;
-        } else {
-          float tn = b <= uArm[i].x ? uArm[i].z : uArm[i].w;
-          Ra = uArm[i].y * exp(-(b - uArm[i].x) * tn);
-          wt = 1.0;
-        }
-        float w = uArmW[i] * 1.6 + 0.12;
-        float d = (R - Ra) / w;
-        arms += exp(-d * d) * wt;
-        float dl = (d + 0.55) / 0.42;                 // 中心線から、幅の約半分だけ内側
-        lane += exp(-dl * dl) * wt;
-      }
-    }
-    // むら（数百〜数千光年の大きさ）: 腕の光を、かたまりの連なりにする。塵の筋も、途切れ途切れにする
+    vec2 sp = spiralArms(vG);
+    float armIn = clamp(sp.x, 0.0, 1.0);          // 腕の中か（むらを掛ける前）
+    // むら（数百〜数千光年の大きさ）: 腕の光を、かたまりの連なりにする（幅を広げて、明暗をはっきりさせる）
     float clump = fbm(vec3(vG * 1.6, 0.0));
-    float patchy = fbm(vec3(vG * 2.2, 3.1));
-    arms *= 0.55 + 0.9 * clump;
-    // （筋は、長いかたまりで途切れさせる。細かく途切れさせると、輪に沿った破線に見える）
-    lane = clamp(lane, 0.0, 1.0) * smoothstep(0.36, 0.6, patchy);
+    float arms = sp.x * clamp(0.35 + 1.3 * clump, 0.2, 1.8);
+    float lane = dustLane(vG, sp.y);
     // 若い星の集まり（腕の上の、青白い小さなかたまり）
     float knots = smoothstep(0.6, 0.82, fbm(vec3(vG * 3.3, 7.7))) * clamp(arms, 0.0, 1.0);
     float disc = exp(-R / ${DISK.scaleLength.toFixed(2)});
@@ -233,12 +267,15 @@ const GLOW_FRAG = /* glsl */`
     vec2 p = vec2(-vG.x * ca + vG.y * sa, vG.x * sa + vG.y * ca);   // 棒に沿った向き・直交する向き
     float bar = exp(-sqrt(p.x * p.x / (2.3 * 2.3) + p.y * p.y / (0.75 * 0.75)));
     float bulge = exp(-R / 0.55);
-    vec3 col = vec3(1.0, 0.86, 0.62) * (bar * 0.4 + bulge * 0.55)
-             + vec3(0.92, 0.9, 0.82) * disc * 0.22
-             + vec3(0.5, 0.68, 1.0) * arms * (0.042 + disc * 0.55)
-             + vec3(0.72, 0.84, 1.0) * knots * (0.035 + disc * 0.25);
-    // 塵の筋は、円盤と腕の光を暗くする（中心の膨らみの近くでは弱める。加算で重ねる板なので、光を減らすことで表す）
-    col *= 1.0 - 0.5 * lane * smoothstep(1.5, 4.0, R);
+    // 色: 渦巻銀河の写真の一般的な見え方に寄せる（見た目の表現）。古い星の多い中心の側は黄み、外側ほど白に近く、
+    // 若い星の多い腕は青白い。腕の間は、古い星の淡い光だけにして暗くする
+    vec3 oldCol = mix(vec3(1.0, 0.8, 0.54), vec3(0.88, 0.87, 0.86), smoothstep(2.5, 9.0, R));
+    vec3 col = vec3(1.0, 0.84, 0.6) * (bar * 0.4 + bulge * 0.55)
+             + oldCol * disc * (0.11 + 0.2 * armIn)
+             + vec3(0.38, 0.58, 1.0) * arms * (0.06 + disc * 0.75)
+             + vec3(0.74, 0.86, 1.0) * knots * (0.07 + disc * 0.45);
+    // 塵の筋: 光を減らす（加算で重ねる板なので、暗くすることで表す）。青い光ほど強く減らして、筋を赤茶に透かす
+    col *= exp(-1.3 * lane * vec3(0.55, 0.85, 1.25));
     float edge = 1.0 - smoothstep(15.0, 19.5, R);
     // 真横に近い角度から見ると板が線になって不自然なので、傾きに応じて消す（厚みは粒が受け持つ）
     gl_FragColor = vec4(col * uGain * edge * uTilt * uFade, 1.0);
@@ -344,7 +381,15 @@ export class GalaxyView {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     g.setAttribute('aSize', new THREE.Float32BufferAttribute(size, 1));
-    this._pointUniforms = { uPxPerRad: { value: 1000 }, uVScale: { value: 1 }, uGain: { value: 0.55 }, uFade: { value: 1 } };
+    // 腕の形の uniform（板の光と粒で、同じものを共有する）
+    this._armUniforms = {
+      uArm: { value: ARMS.map(a => new THREE.Vector4(a.betaKink * DEG, a.rKink, Math.tan(a.psiLo * DEG), Math.tan(a.psiHi * DEG))) },
+      uArmExt: { value: ARMS.map((a, k) => new THREE.Vector4(this._armExt[k].lo * DEG, this._armExt[k].hi * DEG, a.beta[0] * DEG, a.beta[1] * DEG)) },
+      uArmEdge: { value: ARMS.map((a, k) => new THREE.Vector2(this._armExt[k].rLo, this._armExt[k].rHi)) },
+      uArmW: { value: ARMS.map(a => a.width) },
+      uExtTan: { value: EXT_TAN },
+    };
+    this._pointUniforms = { ...this._armUniforms, uPxPerRad: { value: 1000 }, uVScale: { value: 1 }, uGain: { value: 0.55 }, uFade: { value: 1 } };
     const stars = new THREE.Points(g, new THREE.ShaderMaterial({
       uniforms: this._pointUniforms, vertexShader: POINT_VERT, fragmentShader: POINT_FRAG,
       vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
@@ -354,11 +399,7 @@ export class GalaxyView {
 
     // 円盤の淡い光
     this._glowUniforms = {
-      uArm: { value: ARMS.map(a => new THREE.Vector4(a.betaKink * DEG, a.rKink, Math.tan(a.psiLo * DEG), Math.tan(a.psiHi * DEG))) },
-      uArmExt: { value: ARMS.map((a, k) => new THREE.Vector4(this._armExt[k].lo * DEG, this._armExt[k].hi * DEG, a.beta[0] * DEG, a.beta[1] * DEG)) },
-      uArmEdge: { value: ARMS.map((a, k) => new THREE.Vector2(this._armExt[k].rLo, this._armExt[k].rHi)) },
-      uArmW: { value: ARMS.map(a => a.width) },
-      uExtTan: { value: EXT_TAN },
+      ...this._armUniforms,
       uBarAngle: { value: BAR.angleDeg * DEG }, uGain: { value: 0.5 }, uTilt: { value: 1 }, uFade: { value: 1 },
     };
     const glow = new THREE.Mesh(new THREE.CircleGeometry(20, 96), new THREE.ShaderMaterial({
@@ -708,7 +749,7 @@ export class GalaxyView {
   _applyVerticalScale() {
     this._pointUniforms.uVScale.value = this.verticalScale;
     // 上下を誇張している間は、星の粒を控えめにする（縦に伸びた粒の雲で、軌道が埋もれないように）
-    this._pointUniforms.uGain.value = this.verticalScale > 2.5 ? 0.26 : 0.55;
+    this._pointUniforms.uGain.value = this.verticalScale > 2.5 ? 0.22 : 0.55;
     const p = this.orbit.pos, arr = this._orbitLine.geometry.attributes.position.array;
     const cur = this._curtain.geometry.attributes.position.array;
     for (let i = 0; i < this.orbit.n; i++) {

@@ -8,7 +8,7 @@
 //  - 昼夜: 太陽の向きとの内積。大気のある天体は境をやわらかく、無い天体（月・水星）は満月でも縁が暗くならない反射則。
 //  - 日食・月食: 影を落とす球（地球にとっての月、月にとっての地球）が太陽の円盤をどれだけ隠すかを、画素ごとに計算する。
 //  - 土星: 環が本体に落とす影と、本体が環に落とす影を、どちらも光線と平面・球の交差で計算する。
-//  - 地球: 夜景・雲（と雲の影）・海の照り返し・大気の縁の光。
+//  - 地球: 夜景・雲（と雲の影）・海の照り返し・大気の縁の光・夜の側の月明かり。
 //  - 太陽: 粒状斑がゆらぐ表面（HDR の明るさ。ブルームで輝く）とコロナ。
 
 import * as THREE from '../../vendor/three/three.module.min.js';
@@ -24,6 +24,24 @@ const N = BODIES.length;
 export function equatorialRadiusKm(b) {
   return b.radiusKm / Math.cbrt(1 - (b.flattening || 0));
 }
+
+// ---------------------------------------------------------------------------
+// 月明かり（地球の夜の側の雲と地表を照らす）
+// ---------------------------------------------------------------------------
+// 満月の明るさは太陽の 約 40 万分の 1: 見かけの等級が、太陽 −26.74、満月（衝・平均距離）−12.74 で、差 14.00 等 = 10^5.6 倍
+// （NASA NSSDCA の Sun Fact Sheet https://nssdc.gsfc.nasa.gov/planetary/factsheet/sunfact.html と
+//   Moon Fact Sheet https://nssdc.gsfc.nasa.gov/planetary/factsheet/moonfact.html）
+const MOON_FULL_TO_SUN = 10 ** (-0.4 * 14.0);
+const MOON_MEAN_DIST_M = 384.4e6;            // 平均距離（同じ Moon Fact Sheet の軌道長半径 0.3844 × 10^6 km）
+// 満ち欠けによる明るさ（満月を 1 とする）。位相角 α [度] の等級の式 0.026|α| + 4×10⁻⁹ α⁴
+// （Krisciunas & Schaefer 1991, "A Model of the Brightness of Moonlight", PASP 103, 1033. https://doi.org/10.1086/132921）。
+// 半月（α = 90°）で満月の 約 9%（面積の半分より暗い。満月の前後は、影が無くなって急に明るくなる）、新月の近くでは実質 0
+const moonPhaseLaw = alpha => 10 ** (-0.4 * (0.026 * alpha + 4e-9 * alpha ** 4));
+// 見た目のための持ち上げ。満月の光（太陽の 2.5×10⁻⁶）のままでは画面に何も出ないので、暗さに慣れた目の見立てで
+// 大きく持ち上げる（約 1.2 万倍）。満月が真上にある時、夜の側の雲が画面の明るさで 約 0.026（線形。昼の雲は 約 0.9、
+// 街の灯りは 1 前後、実スケールの夜の地表の最低限の明るさは 0.004）になる値: 満月で雲の形がうっすら分かり、
+// 半月（満月の 約 9%）ではほとんど見えず、新月では真っ暗
+const MOON_LIFT = 12000;
 
 // ---------------------------------------------------------------------------
 // シェーダー
@@ -80,6 +98,8 @@ const BODY_FRAG = /* glsl */`
   #ifdef EARTH
     uniform sampler2D uNight; uniform float uHasNight;
     uniform sampler2D uClouds; uniform float uHasClouds; uniform float uCloudShift; uniform float uCloudDetail; uniform vec2 uCloudClock;
+    uniform vec3 uMoonDir;         // 月への向き（地球の系の単位ベクトル）
+    uniform float uMoonLight;      // 月明かりの強さ（満ち欠けと距離から。見た目のための持ち上げ込み。CPU 側の MOON_LIFT を参照）
     // 雲の細部（低い軌道から見下ろす時だけ）。雲の画像は 1 画素が 約 20 km で、高度 400 km から見ると輪郭の無い
     // 白いにじみになる。そこで、画像の濃さを、細かい模様（数 km〜数十 km の値ノイズの重ね合わせ）で削って、
     // 雲の縁とすき間を作る。どこに雲があるかは画像のまま。細かい形は見せかけで、実際の雲の形ではない
@@ -117,16 +137,24 @@ const BODY_FRAG = /* glsl */`
       }
       return vec3(s / total, s3, kept / total);
     }
-    float cloudNoise3(vec3 p, float footprint) {
-      float a = 1.0, total = 0.0, s = 0.0, rate = 1.1;
+    // 粗い 3 段だけ（cloudNoise の y・z と同じ値）。戻り値: x = 重ね合わせ、y = 消さずに残った段の割合
+    vec2 cloudNoise3(vec3 p, float footprint) {
+      float a = 1.0, total = 0.0, s = 0.0, kept = 0.0, rate = 1.1;
       vec3 dir = vec3(0.8, 0.27, 0.53);
       for (int k = 0; k < 3; k++) {
-        s += a * mix(0.5, vnoise(p + dir * (uCloudClock.x * rate)), 1.0 - smoothstep(0.3, 0.8, footprint));
-        total += a;
+        float keep = 1.0 - smoothstep(0.3, 0.8, footprint);
+        s += a * mix(0.5, vnoise(p + dir * (uCloudClock.x * rate)), keep);
+        kept += a * keep; total += a;
         p = p * 2.07 + 13.7; footprint *= 2.07; a *= 0.58;
         dir = dir.yzx * vec3(1.0, -1.0, 1.0); rate *= 1.5;
       }
-      return s / total;
+      return vec2(s / total, kept / total);
+    }
+    // 画像の濃さ base（0〜1）を「その場所が雲に覆われる割合」と読み、模様の値 nx が濃さより小さい所だけに雲を置く
+    // （淡い所はちぎれた小さな雲に、濃い所はすき間のある厚い雲になり、ならした量は元の画像とほぼ同じ）
+    float cloudCover(float base, float nx) {
+      float nn = clamp((nx - 0.5) * 2.6 + 0.5, 0.0, 1.0);
+      return smoothstep(-0.12, 0.28, base * 1.2 - nn) * mix(0.8, 1.0, base);
     }
     // 雲の量の、大きなむら（1,500 km ほどの広がりで、数日かけて入れ替わる。uCloudClock.y = 日）。雲の画像は 1 枚きりなので、
     // そのままだと、何日たっても同じ所に同じ雲がある。場所ごとに、雲の濃さを 0.65〜1.35 倍の間でゆっくり増減させる
@@ -197,28 +225,52 @@ const BODY_FRAG = /* glsl */`
       vec3 north = cross(N, east);
       vec2 toSun = vec2(dot(L, east), dot(L, north));
       vec3 nP = normalize(vP);
-      if (cloud > 0.004) cloud = min(1.0, cloud * cloudWeather(nP));
+      vec3 sunT = east * toSun.x + north * toSun.y;   // 太陽の向きの、地面に沿った成分（長さ = 太陽の天頂角の sin）
+
+      // 雲の影: 地表のこの点に影を落とす雲は、太陽の側へずらした所にある。その所の雲の濃さを、雲そのものと
+      // 同じ作り方（画像 × 大きなむら × 細部の模様）で読む。ずらす量（赤道半径の単位）は、
+      //  - 遠くから（細部なし）: 64 km × sin(天頂角)。雲の画像の 1 画素（約 20 km）より大きくずらさないと
+      //    影が雲の真下に隠れて見えないので、高さを誇張した見せかけ（以前からの描き方のまま）
+      //  - 近くから（細部あり）: 雲の高さ × tan(天頂角)（= 高さ ÷ 太陽の高度の正接）。高さは 4 km とする
+      //    （低い雲の頂 1〜2 km と、前線の厚い雲の 10 km 前後の間の目安。測った値ではない）。真昼は影が雲のすぐ脇に、
+      //    朝夕は長く伸びる（高度 30° で 約 7 km、10° で 約 23 km）。太陽の高度 約 4.6° より下では伸ばさない
+      //    （cos を 0.08 で切る。0 で割らない。いちばん長くて 約 50 km）
+      // 地心から 1.6〜1.15 半径の間で、2 つの間をなだらかに移す（uCloudDetail）
+      float cosZ = max(ndl, 0.08);
+      vec3 off = sunT * mix(0.01, 0.000627 / cosZ, uCloudDetail);
+      float cosLat = max(length(nP.xz), 0.05);        // 経度の 1 度が短くなる分（極の近くでも 0 で割らない）
+      vec2 suv = cuv + vec2(dot(off, east) / (6.28318 * cosLat), dot(off, north) / 3.14159);
+      float shadow = texture2D(uClouds, suv).r * uHasClouds;   // 画像を読むのは、分岐の外で（画面の上の微分が要る）
+
+      // 大きなむらは、雲か影のある所でだけ計算する（1,500 km ほどの広がりなので、影の側も同じ値を使う）
+      float weather = cloud > 0.004 || shadow > 0.004 ? cloudWeather(nP) : 1.0;
+      if (cloud > 0.004) cloud = min(1.0, cloud * weather);
+      if (shadow > 0.004) shadow = min(1.0, shadow * weather);
       vec3 q = nP * 200.0;                            // いちばん粗い模様の 1 つが 約 32 km（いちばん細かい段は 約 1.7 km）
       float footprint = length(fwidth(q));            // 画面の上の微分は、分岐の外で取る
       float cloudShade = 1.0;
       if (uCloudDetail > 0.0 && cloud > 0.004) {
         vec3 n = cloudNoise(q, footprint);
         float w = uCloudDetail * n.z;                 // 模様が画素より細かい所（遠く・地平線の近く）では、元の画像のまま
-        // 画像の濃さを「その場所が雲に覆われる割合」と読む: 模様の値が濃さより小さい所だけに雲を置く
-        // （淡い所はちぎれた小さな雲に、濃い所はすき間のある厚い雲になり、ならした量は元の画像とほぼ同じ）
-        float nn = clamp((n.x - 0.5) * 2.6 + 0.5, 0.0, 1.0);
-        float c2 = smoothstep(-0.12, 0.28, cloud * 1.2 - nn) * mix(0.8, 1.0, cloud);
+        float c2 = cloudCover(cloud, n.x);
         // 雲の上の明暗: 太陽の側へ少しずらした所の模様と比べて、盛り上がりの太陽の側を明るく、反対の側を暗くする
-        float nb = cloudNoise3(q + (east * toSun.x + north * toSun.y) * 0.5, footprint);
+        float nb = cloudNoise3(q + sunT * 0.5, footprint).x;
         cloudShade = mix(1.0, clamp(1.0 + (n.y - nb) * 3.5, 0.62, 1.12), w);
         cloud = mix(cloud, c2, w);
       }
-      float shadow = texture2D(uClouds, cuv + toSun * vec2(0.0016, 0.0032)).r * uHasClouds;
+      // 影の側の細部は、粗い 3 段だけ（ノイズの呼び出しを 5 回から 3 回に。細かい 2 段は 約 3.6 km・1.7 km で、
+      // 影の縁の細かなぎざぎざにしか効かない）。太陽が地平線の下の所では影が見えないので、計算しない
+      if (uCloudDetail > 0.0 && shadow > 0.004 && ndl > 0.0) {
+        vec2 ns = cloudNoise3(q + off * 200.0, footprint);
+        shadow = mix(shadow, cloudCover(shadow, ns.x), uCloudDetail * ns.y);
+      }
       // 海: 青が勝っていて暗い所。太陽の照り返し（鏡面反射）は海にだけ出る
       float ocean = smoothstep(0.0, 0.07, albedo.b - max(albedo.r, albedo.g)) * (1.0 - cloud);
       vec3 H = normalize(L + V + vec3(1e-6, 0.0, 0.0));     // 太陽の真反対を見ている時に、長さ 0 のベクトルを正規化しない
       float spec = pow(max(dot(N, H), 0.0), 220.0) * 1.3 + pow(max(dot(N, H), 0.0), 28.0) * 0.07;
-      vec3 surface = albedo * (1.0 - 0.45 * shadow * (1.0 - cloud));
+      // 影の濃さ: 遠くからは控えめに（以前のまま）。近くでは、直射を遮られた所に空の散乱光だけが届く分、少し濃く
+      // （海の上は、見下ろす向きの大気の散乱光が重なるので、真っ黒にはしない）
+      vec3 surface = albedo * (1.0 - mix(0.45, 0.6, uCloudDetail) * shadow * (1.0 - cloud));
       surface = mix(surface, vec3(0.96) * cloudShade, cloud * 0.92);
       col = surface * diff * vis + vec3(1.0, 0.95, 0.85) * spec * ocean * step(0.0, ndl) * vis;
       // 大気: 昼の側の縁ほど青く霞む。昼夜の境は橙色（朝焼け・夕焼けの帯）
@@ -227,10 +279,25 @@ const BODY_FRAG = /* glsl */`
       float rim = pow(max(1.0 - ndv, 0.0), 2.6);
       vec3 airCol = mix(vec3(1.0, 0.42, 0.18), uAtmoColor, smoothstep(-0.02, 0.28, ndl));
       col = mix(col, airCol * smoothstep(-0.12, 0.22, ndl) * vis, clamp(rim * 0.75 + 0.06, 0.0, 1.0) * uAtmo);
-      // 夜景: 太陽の裏側ほど強く。雲の下は隠れる
-      float night = smoothstep(0.08, -0.12, ndl) + (1.0 - vis) * step(0.0, ndl);
-      col += texture2D(uNight, vUv).rgb * uHasNight * clamp(night, 0.0, 1.0) * (1.0 - 0.85 * cloud) * 1.3;
+      // 夜景: 太陽の裏側ほど強く。雲（細部つきの形）の下では、街の灯りの点は隠れ、雲の中で散らされた
+      // ぼんやりした明かりだけが透ける（画像の縮小版 = ミップマップを 3 段粗く読んで、にじんだ光にする）
+      float night = clamp(smoothstep(0.08, -0.12, ndl) + (1.0 - vis) * step(0.0, ndl), 0.0, 1.0);
+      vec3 lights = texture2D(uNight, vUv).rgb * (1.0 - 0.9 * cloud) + texture2D(uNight, vUv, 3.0).rgb * (0.22 * cloud);
+      col += lights * uHasNight * night * 1.3;
       col += albedo * uAmbient * (1.0 - cloud) + vec3(uAmbient) * cloud;
+      // 月明かり: 月の向きから、夜の側の雲と地表を照らす（拡散反射）。海には月の照り返しも出る。
+      // 強さ（uMoonLight）は満ち欠けと距離から CPU 側で決める（満月で太陽の 約 40 万分の 1 に、見た目のための
+      // 持ち上げを掛けた値。このファイルの先頭の MOON_LIFT）。持ち上げは「暗さに慣れた目」の見立てなので、太陽の光が無い所
+      // （夜の側・日食の影）にだけ足す。色の青みも見た目のため（暗い所では色が青く感じられる。月の光そのものは
+      // 太陽の光とほぼ同じ色）。月食で暗くなる所までは扱わない
+      if (night > 0.0 && uMoonLight > 0.0) {
+        float ndm = dot(N, uMoonDir);
+        vec3 moonCol = vec3(0.72, 0.84, 1.0) * (uMoonLight * night);
+        col += mix(albedo, vec3(0.96), cloud * 0.92) * moonCol * max(ndm, 0.0);
+        vec3 Hm = normalize(uMoonDir + V + vec3(1e-6, 0.0, 0.0));
+        float hm = max(dot(N, Hm), 0.0);
+        col += moonCol * (pow(hm, 220.0) * 1.3 + pow(hm, 28.0) * 0.07) * ocean * step(0.0, ndm);
+      }
     #else
       col = albedo * diff * vis + albedo * uAmbient;
       #ifdef MOON
@@ -498,6 +565,7 @@ export class Bodies {
             uRingMap: { value: BLACK }, uHasRing: { value: 0 },
             uRingInner: { value: b.rings ? b.rings.inner : 1 }, uRingOuter: { value: b.rings ? b.rings.outer : 2 },
             uNight: { value: BLACK }, uHasNight: { value: 0 }, uClouds: { value: BLACK }, uHasClouds: { value: 0 }, uCloudShift: { value: 0 }, uCloudDetail: { value: 0 }, uCloudClock: { value: new THREE.Vector2() },
+            uMoonDir: { value: new THREE.Vector3(1, 0, 0) }, uMoonLight: { value: 0 },
             uBump: { value: 2.2 },
           },
         });
@@ -743,6 +811,15 @@ export class Bodies {
         const d = u.uCamPos.value.length();
         const k = Math.max(0, Math.min(1, (1.6 - d) / 0.45));
         u.uCloudDetail.value = k * k * (3 - 2 * k);
+        // 月明かり（夜の側の雲と地表）。向きと強さは、物理の位置（倍精度、誇張表示で動かす前）から
+        const p = sys.p, e3 = EARTH * 3, m3 = MOON * 3, s3 = SUN * 3;
+        const mx = p[m3] - p[e3], my = p[m3 + 1] - p[e3 + 1], mz = p[m3 + 2] - p[e3 + 2];   // 地球 → 月
+        const sx = p[s3] - p[m3], sy = p[s3 + 1] - p[m3 + 1], sz = p[s3 + 2] - p[m3 + 2];   // 月 → 太陽
+        const dm = Math.hypot(mx, my, mz), ds = Math.hypot(sx, sy, sz);
+        // 位相角（月から見た、太陽と地球の間の角 [度]）。満月で 0°、新月で 180°
+        const alpha = Math.acos(Math.max(-1, Math.min(1, -(sx * mx + sy * my + sz * mz) / (ds * dm)))) * 180 / Math.PI;
+        u.uMoonLight.value = MOON_FULL_TO_SUN * moonPhaseLaw(alpha) * (MOON_MEAN_DIST_M / dm) ** 2 * MOON_LIFT;
+        u.uMoonDir.value.set(mx, mz, -my).applyQuaternion(qi).normalize();   // 物理 → 描画の向き（toScene と同じ並べ替え）→ 地球の系
       }
       if (this._atmos[i]) this._atmos[i].shell.visible = !(i === EARTH && opts.hideEarthAtmosphere);
     }
