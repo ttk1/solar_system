@@ -236,7 +236,9 @@ function update(realDt, time) {
   // 大気の濃さ（噴射炎の広がり・空の色・光）
   const pressure = altitude > 120e3 ? 0 : Math.exp(-Math.max(0, altitude) / 7100);
   vehicle.setThrust(phase.thrust);
-  vehicle.update(playing ? realDt : 0, time, pressure);
+  // 切り離した部品とパドルの展開は、シミュレーションの時間で進める。実時間で進めると、速い再生（10 倍・60 倍）の時に、
+  // 切り離した段が機体のそばにいつまでも付いて来るように見える（離れる速さが、時計に対して何十分の 1 になる）
+  vehicle.update(smooth ? dtSim : 0, time, pressure);
 
   const inside = cam === 'pilot', overview = cam === 'orbit';
   engine.localActive = !overview;

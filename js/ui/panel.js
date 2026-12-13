@@ -25,13 +25,44 @@ const TOGGLES = [
   ['comets', 'optComets', 'comets', true], ['galaxy', 'optGalaxy', 'galaxy', false],
   ['sky', 'optSky', 'air', true],
 ];
+// 観測地点の候補: [名前, 緯度, 経度, その土地の標準時（IANA のタイムゾーン名。現地時刻の表示に使う）]
 const CITIES = [
-  ['東京', 35.68, 139.77], ['札幌', 43.06, 141.35], ['仙台', 38.27, 140.87], ['名古屋', 35.18, 136.91], ['大阪', 34.69, 135.50],
-  ['福岡', 33.59, 130.40], ['那覇', 26.21, 127.68], ['ホノルル', 21.31, -157.86], ['ニューヨーク', 40.71, -74.01],
-  ['ケネディ宇宙センター', 28.57, -80.65], ['リオデジャネイロ', -22.91, -43.17], ['ロンドン', 51.51, -0.13], ['カイロ', 30.04, 31.24],
-  ['ケープタウン', -33.92, 18.42], ['シンガポール', 1.35, 103.82], ['シドニー', -33.87, 151.21], ['レイキャビク', 64.15, -21.94],
-  ['昭和基地', -69.00, 39.58], ['北極点', 90, 0],
+  ['東京', 35.68, 139.77, 'Asia/Tokyo'], ['札幌', 43.06, 141.35, 'Asia/Tokyo'], ['仙台', 38.27, 140.87, 'Asia/Tokyo'],
+  ['名古屋', 35.18, 136.91, 'Asia/Tokyo'], ['大阪', 34.69, 135.50, 'Asia/Tokyo'], ['福岡', 33.59, 130.40, 'Asia/Tokyo'],
+  ['那覇', 26.21, 127.68, 'Asia/Tokyo'], ['ホノルル', 21.31, -157.86, 'Pacific/Honolulu'], ['ニューヨーク', 40.71, -74.01, 'America/New_York'],
+  ['ケネディ宇宙センター', 28.57, -80.65, 'America/New_York'], ['リオデジャネイロ', -22.91, -43.17, 'America/Sao_Paulo'],
+  ['ロンドン', 51.51, -0.13, 'Europe/London'], ['カイロ', 30.04, 31.24, 'Africa/Cairo'],
+  ['ケープタウン', -33.92, 18.42, 'Africa/Johannesburg'], ['シンガポール', 1.35, 103.82, 'Asia/Singapore'],
+  ['シドニー', -33.87, 151.21, 'Australia/Sydney'], ['レイキャビク', 64.15, -21.94, 'Atlantic/Reykjavik'],
+  ['昭和基地', -69.00, 39.58, 'Antarctica/Syowa'], ['北極点', 90, 0, 'UTC'],
 ];
+/** いまの観測地点が、候補のどれか（番号。どれでもなければ −1） */
+const cityIndex = () => CITIES.findIndex(c => Math.abs(c[1] - S.lat) < 0.06 && Math.abs(c[2] - S.lon) < 0.06);
+
+const _tzFormat = new Map();
+/**
+ * 観測地点の現地時刻。候補の都市は、その土地の標準時（夏時間を含む。ブラウザの持つ決まりで計算するので、
+ * 遠い過去・未来の日付にも、いまの決まりがそのまま当てはめられる）。緯度・経度で指定した地点は、
+ * 経度から決まる地方平均太陽時（経度 15° で 1 時間）。
+ * @returns {{text:string, zone:string, sameAsJst:boolean}} text は「6/21 21:30」、zone は「GMT-10」「地方平均太陽時」など
+ */
+function localTime() {
+  const ms = simToUnixMs(sys.t), k = cityIndex(), tz = k >= 0 ? CITIES[k][3] : null;
+  const pad = n => String(n).padStart(2, '0');
+  if (tz) {
+    try {
+      if (!_tzFormat.has(tz)) {
+        _tzFormat.set(tz, new Intl.DateTimeFormat('ja-JP', {
+          timeZone: tz, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short',
+        }));
+      }
+      const p = Object.fromEntries(_tzFormat.get(tz).formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+      return { text: `${p.month}/${p.day} ${p.hour}:${p.minute}`, zone: p.timeZoneName ?? tz, sameAsJst: tz === 'Asia/Tokyo' };
+    } catch { /* そのタイムゾーンを知らない環境では、下の地方平均太陽時にする */ }
+  }
+  const d = new Date(ms + S.lon / 15 * 3600e3);
+  return { text: `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`, zone: '地方平均太陽時', sameAsJst: false };
+}
 const SPEED_PRESETS = [['等倍', 1 / YEAR], ['1 分', 60 / YEAR], ['1 時間', 3600 / YEAR], ['1 日', 1 / 365.25], ['1 か月', 1 / 12], ['1 年', 1], ['10 年', 10]];
 const SEARCH_JA = { solar: '日食', lunar: '月食', align: '惑星直列' };
 /** 共有リンクで移動できる範囲（元期から ± この年数。遠いと早送りに時間がかかりすぎる） */
@@ -216,7 +247,7 @@ function updateSurfaceUi() {
   $('obsLat').value = S.lat; $('obsLon').value = S.lon;
   $('obsLatVal').textContent = `${S.lat >= 0 ? '北緯' : '南緯'} ${Math.abs(S.lat).toFixed(1)}°`;
   $('obsLonVal').textContent = `${S.lon >= 0 ? '東経' : '西経'} ${Math.abs(S.lon).toFixed(1)}°`;
-  const k = CITIES.findIndex(c => Math.abs(c[1] - S.lat) < 0.06 && Math.abs(c[2] - S.lon) < 0.06);
+  const k = cityIndex();
   $('obsCity').value = $('evCity').value = k >= 0 ? String(k) : '';
   // 日食は観測地点から見えるものを探すので、どこから見るのかを現象のタブにも出す
   $('evSolarPlace').textContent = k >= 0 ? `${CITIES[k][0]}から` : '指定の地点から';
@@ -226,7 +257,8 @@ function updateSurfaceInfo() {
   if (!S.surface) { $('surfaceInfo').textContent = '日食の探索も、この観測地点で行います。'; return; }
   const sun = app.azAltOf(SUN), moon = app.azAltOf(MOON);
   const f = a => `${fmtAzimuth(a.az)}・${a.alt >= 0 ? '高度' : '地平線の下'} ${Math.abs(a.alt).toFixed(0)}°`;
-  $('surfaceInfo').innerHTML = `太陽 <b>${f(sun)}</b><br>月 <b>${f(moon)}</b>`;
+  const lt = localTime();
+  $('surfaceInfo').innerHTML = `現地時刻 <b>${lt.text}</b>（${lt.zone}）<br>太陽 <b>${f(sun)}</b><br>月 <b>${f(moon)}</b>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -616,7 +648,10 @@ export function initPanel() {
       acc = 0;
       updateInfo(); updateSurfaceInfo(); updateHint();
       const years = sys.t / YEAR;
-      $('clockSub').textContent = S.galaxy ? (Math.abs(S.galaxy.tMyr) >= 0.05 ? '現在から数えた時間' : '銀河スケールの表示')
+      // 地表モードで、観測地点が日本の外なら、時計の下に現地時刻を出す（上の大きな時計は日本時間のまま）
+      const lt = S.surface && !S.galaxy ? localTime() : null;
+      $('clockSub').textContent = lt && !lt.sameAsJst ? `現地 ${lt.text}（${lt.zone}）`
+        : S.galaxy ? (Math.abs(S.galaxy.tMyr) >= 0.05 ? '現在から数えた時間' : '銀河スケールの表示')
         : `2000 年から ${years >= 0 ? '+' : '−'}${Math.abs(years).toFixed(2)} 年` + (S.lagging && !S.jump ? ' ・ 計算の上限の速さで進行中' : '');
       if (S.jump) updatePlayState();
     }
