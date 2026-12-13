@@ -320,10 +320,26 @@ body.galaxy-mode #transport, body.galaxy-mode #labels, body.galaxy-mode #hint { 
 #gizmoSnaps > button { min-width: 36px; min-height: 24px; padding: 0 8px; font-size: 11.5px; }
 @media (max-width: 720px) { #gizmo { display: none; } }
 
+/* ---- 地表モードの方位の帯（上のまん中。js/ui/compass.js） ---- */
+#compass { position: fixed; top: calc(12px + var(--safe-t)); left: 50%; transform: translateX(-50%); z-index: 15; width: min(360px, 44vw); pointer-events: none; text-align: center; }
+/* 帯は、両端を透かして消す（どこまでが帯か、の線を作らない） */
+#compassBar {
+  position: relative; height: 26px; overflow: hidden; background: var(--surface);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 16%, #000 84%, transparent); mask-image: linear-gradient(90deg, transparent, #000 16%, #000 84%, transparent);
+}
+#compassStrip { position: absolute; left: 0; top: 0; height: 100%; will-change: transform; }
+#compassStrip i { position: absolute; bottom: 0; width: 1px; height: 4px; background: var(--text-2); opacity: 0.6; }
+#compassStrip i.mid { height: 6px; opacity: 0.8; }
+#compassStrip i.major { height: 7px; background: var(--text); opacity: 1; }
+#compassStrip span { position: absolute; top: 2px; transform: translateX(-50%); font-size: 11.5px; line-height: 15px; color: var(--text-2); white-space: nowrap; }
+#compassStrip span.major { color: var(--text); font-weight: 600; font-size: 13px; }
+#compassMark { position: absolute; left: 50%; top: 0; width: 2px; height: 100%; margin-left: -1px; background: var(--accent); opacity: 0.85; }
+#compassRead { display: inline-block; margin-top: 4px; padding: 1px 9px; border-radius: 9px; background: var(--surface); color: var(--text); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
 #hint { position: fixed; right: 14px; bottom: calc(12px + var(--safe-b)); z-index: 10; color: #8a8d96; font-size: 11.5px; pointer-events: none; max-width: 22vw; text-align: right; text-shadow: 0 0 4px #000; }
 
 /* 操作を隠して、絵だけにする（H）。戻すボタンだけを、じゃまにならない濃さで残す */
-body.ui-hidden #panel, body.ui-hidden .card, body.ui-hidden #transport, body.ui-hidden #galaxyBar, body.ui-hidden #hint, body.ui-hidden #gizmo { display: none !important; }
+body.ui-hidden #panel, body.ui-hidden .card, body.ui-hidden #transport, body.ui-hidden #galaxyBar, body.ui-hidden #hint, body.ui-hidden #gizmo, body.ui-hidden #compass { display: none !important; }
 #uiShow { position: fixed; right: 12px; bottom: calc(12px + var(--safe-b)); z-index: 20; background: var(--surface); color: var(--text-2); opacity: 0.55; transition: opacity var(--ease), color var(--ease); }
 #uiShow:hover, #uiShow:focus-visible { opacity: 1; color: var(--text); background: var(--surface); }
 #toast {
@@ -368,6 +384,8 @@ body.ui-hidden #panel, body.ui-hidden .card, body.ui-hidden #transport, body.ui-
   #sheetClose i { width: 40px; height: 4px; border-radius: 2px; background: var(--line-strong); }
   /* カードは、時計の帯の下に、すき間を空けて置く（帯の高さは 約 52px） */
   .card { top: calc(68px + var(--safe-t)); left: 8px; right: 8px; width: auto; max-width: none; max-height: 46dvh; overflow-y: auto; padding: 10px 12px 12px; }
+  /* 方位の帯は、時計の帯の下（幅は画面の 7 割） */
+  #compass { top: calc(68px + var(--safe-t)); width: 70vw; }
   /* ミッション・ISS を終えるボタンは、× ではなく「終える」と書く（シートを閉じる × と取り違えないように） */
   .card header .end-btn { width: auto; height: 30px; margin: -2px -2px 0 0; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r-ctl); font-size: 11.5px; color: var(--text-2); }
   .end-btn svg { display: none; }

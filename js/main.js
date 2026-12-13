@@ -5,6 +5,7 @@ import { initMission } from './mission/view.js';
 import { initIss } from './mission/issView.js';
 import { initGalaxyPanel } from './ui/galaxyPanel.js';
 import { initGizmo } from './ui/gizmo.js';
+import { initCompass } from './ui/compass.js';
 import { BODIES, COMETS } from './sim/bodies.js';
 import { simToUnixMs } from './sim/constants.js';
 
@@ -15,6 +16,7 @@ const mission = initMission();
 const iss = initIss();
 const galaxy = initGalaxyPanel();
 initGizmo();
+initCompass();
 
 // 確認用（tools/e2e.mjs と、ブラウザのコンソールから使う）
 window.__app = {
@@ -30,6 +32,7 @@ window.__app = {
     iss: iss.active ? { camera: iss.camera, place: iss.place, eye: iss.eye, telemetry: document.getElementById('issTelemetry').textContent } : null,
     milkyway: app.milkyway.mesh.visible,
     galaxyArrow: app.galaxyArrowVisible(),
+    compass: document.getElementById('compass').classList.contains('hidden') ? null : document.getElementById('compassRead').textContent,
     approach: app.approachState(),
     view: (a => ({ el: Math.round(a.el * 180 / Math.PI), kind: a.kind }))(app.viewAngles()),
     galaxy: app.S.galaxy ? { mode: galaxy.mode, view: app.S.galaxy.view, tMyr: app.S.galaxy.tMyr, stage: app.S.galaxy.readout().stageId } : null,

@@ -1024,6 +1024,8 @@ let frames = 0;
 // 画面の中央ではなく、空いている所の中央に来る）。投影をずらすだけなので、ラベルもつつく判定もそのまま合う
 // 縦も同じ: 下の再生バーのぶん、中心を少し上へ寄せる
 let viewShift = 0, viewShiftTarget = 0, viewShiftY = 0, viewShiftYTarget = 0, viewShiftW = 0, viewShiftH = 0;
+/** 絵の中心を、画面のまん中から右へ何 px ずらしているか（画面の部品を、同じ所に置くのに使う） */
+export const viewShiftX = () => viewShift;
 function updateViewShift() {
   const w = engine.width, h = engine.height;
   if (frames % 15 === 0) {
