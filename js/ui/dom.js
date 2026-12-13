@@ -39,6 +39,7 @@ export function fmtDuration(years) {
   const num = (v, digits) => (Math.abs(v - Math.round(v)) < 5e-4 ? String(Math.round(v)) : v.toFixed(digits));
   if (years >= 100 * E) return `${Math.round(years).toLocaleString()} 年`;
   if (years >= E) return `${num(years, years >= 10 ? 1 : 2)} 年`;
+  if (years * 12 >= E) return `${num(years * 12, 1)} か月`;
   if (sec / DAY >= E) return `${num(sec / DAY, sec / DAY >= 10 ? 1 : 2)} 日`;
   if (sec / 3600 >= E) return `${num(sec / 3600, 2)} 時間`;
   if (sec / 60 >= E) return `${num(sec / 60, 2)} 分`;

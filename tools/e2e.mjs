@@ -43,6 +43,10 @@ const SCENES = [
   { name: 'surface-day', what: '地表モード: 東京の昼', query: '?t=2026-06-21T03:00Z&jump=1&surface=1&yaw=180&pitch=40', wait: 3000 },
   { name: 'surface-night', what: '地表モード: 東京の夜（星座線つき）', query: '?t=2026-12-13T13:00Z&jump=1&surface=1&const=1&yaw=180&pitch=40', wait: 3000 },
   { name: 'eclipse-2012', what: '地表モード: 2012-05-21 東京の金環日食', query: '?t=2012-05-20T22:34Z&jump=1&surface=1&look=sun&fov=8', wait: 3000 },
+  { name: 'search-solar', what: '「次の日食」を押す → 探索 → 移動 → 東京の 2030-06-01 の部分日食で止まる', query: '?t=2026-12-13T00:00Z&jump=1', wait: 30000,
+    before: () => document.getElementById('evSolar').click(),
+    check: s => (s.time.startsWith('2030-06-01T08:0') && s.surface && !s.running && !s.jumping && s.look.cameraFov < 10 && s.look.pitch > 10
+      ? null : `日時 ${s.time}・地表 ${s.surface}・再生 ${s.running}・移動中 ${s.jumping}・視線 ${JSON.stringify(s.look)}`) },
   { name: 'lunar-eclipse', what: '皆既月食 2025-03-14（赤銅色の月）', query: '?t=2025-03-14T06:58Z&jump=1&real=1&focus=4', wait: 3000 },
   { name: 'comet', what: '地表モード: 1997 年 4 月、東京の夕空のヘール・ボップ彗星', query: '?t=1997-04-01T10:30Z&jump=1&surface=1&yaw=315&pitch=22&fov=60', wait: 4000 },
   { name: 'mission-liftoff', what: 'アルテミス II: 離床の 12 秒後（機体・発射台・噴射炎）', query: '?mission=launch&mdt=24&mpause=1', wait: 9000,
@@ -50,6 +54,15 @@ const SCENES = [
   { name: 'mission-flyby', what: 'アルテミス II: 月フライバイ（機内から）', query: '?mission=flyby&mdt=2400&mpause=1', wait: 9000,
     check: s => (s.mission ? null : 'ミッションが始まっていない') },
   { name: 'mission-orbit', what: 'アルテミス II: 軌道の全体', query: '?mission=flyby&mcam=orbit&mpause=1', wait: 9000 },
+  { name: 'mission-earthset', what: 'アルテミス II: 地球の入り（月の縁に沈む地球。時刻は軌道から計算）', query: '?mission=earthset&mdt=150&mpause=1', wait: 9000,
+    check: s => (s.mission ? null : 'ミッションが始まっていない') },
+  { name: 'galaxy-helio', what: '銀河スケール: 太陽圏とボイジャー（縮尺の物差しつき）', query: '?gx=scale&gstage=helio', wait: 3000,
+    check: s => (s.galaxy?.mode === 'scale' && s.galaxy.stage === 'helio' ? null : `銀河の表示 ${JSON.stringify(s.galaxy)}`) },
+  { name: 'galaxy-journey', what: '銀河スケール: 「天の川銀河」を押す → 惑星の軌道から銀河全体まで引く', query: '?gx=scale', wait: 25000,
+    before: () => document.querySelector('#galaxyStages button[data-stage=galaxy]').click(),
+    check: s => (s.galaxy?.stage === 'galaxy' ? null : `銀河の表示 ${JSON.stringify(s.galaxy)}`) },
+  { name: 'galaxy-orbit', what: '銀河スケール: 太陽の軌道（太陽を追う視点、6600 万年前）', query: '?gx=follow&gt=-66', wait: 3000,
+    check: s => (s.galaxy?.mode === 'orbit' && Math.abs(s.galaxy.tMyr + 66) < 0.1 ? null : `銀河の表示 ${JSON.stringify(s.galaxy)}`) },
   { name: 'mobile', what: 'スマホの幅（パネルは畳まれる）', query: '', wait: 2500, size: [390, 780] },
 ];
 

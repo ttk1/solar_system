@@ -14,6 +14,7 @@ import { EARTH, MOON, SUN, BODIES } from '../sim/bodies.js';
 import { YEAR } from '../sim/constants.js';
 import { earthMatrix, earthPole, localFrame } from '../sim/orientation.js';
 import { $, toast, fmtDist } from '../ui/dom.js';
+import { selectTab } from '../ui/panel.js';
 
 const { camera, controls, localScene, localCamera } = engine;
 const MU_E = BODIES[EARTH].gm, MU_M = BODIES[MOON].gm;
@@ -50,7 +51,8 @@ let telemetryTimer = 0;
 
 // カメラの操作量
 const chase = { az: 0.6, el: 0.12, dist: 300, userDist: false };
-const head = { yaw: 0, pitch: 0, fov: 62 };
+const HEAD_FOV = 62;
+const head = { yaw: 0, pitch: 0, fov: HEAD_FOV };
 const frameQ = new THREE.Quaternion();         // 外からのカメラの基準の向き（地球の近くは局所水平、遠くは黄道の系）
 const baseQ = new THREE.Quaternion();          // 機内の基準の向き（窓の正面）
 
@@ -394,7 +396,7 @@ function updateHud() {
   [...$('missionSteps').children].forEach((b, i) => b.classList.toggle('active', i === current));
   // 機内の計器へも同じ値を渡す
   cockpit?.setTelemetry?.({
-    met: s, phase: phase.name, altitude, speed: low ? vGround : vIn, accelG,
+    met: s, phase: phase.name, phaseId: phase.id, altitude, speed: low ? vGround : vIn, accelG,
     earthDistance: r, moonDistance: dMoon, pitch: Math.asin(Math.max(-1, Math.min(1, noseS.dot(upS)))), yaw: 0, roll: 0,
     thrust: Math.max(phase.thrust.srb, phase.thrust.core, phase.thrust.icps, phase.thrust.esm),
   });
@@ -412,6 +414,8 @@ function build3d() {
   if (Models.createLocalLighting) {
     lighting = Models.createLocalLighting();
     localScene.add(lighting.group);
+    // タッチ端末（スマホ・タブレット）では影を切る（描画が倍近く重くなるため）
+    if (window.matchMedia('(pointer: coarse)').matches) lighting.setShadows?.(false);
   } else {
     fallbackSun = new THREE.DirectionalLight(0xfff4e6, 3);
     localScene.add(fallbackSun, new THREE.HemisphereLight(0xbfd4ff, 0x40382c, 0.25));
@@ -486,7 +490,10 @@ const STEP = {
   arb: { lead: 20, speed: speedOf(10), cam: 'chase', az: 2.6, el: 0.25 },
   icpsSep: { lead: 15, speed: SPEED_REAL, cam: 'chase', az: 0.8, el: 0.3 },
   tli: { lead: 20, speed: speedOf(10), cam: 'chase', az: 2.6, el: 0.2 },
+  // 地球の入り・出: 地球の円盤（月の近くからは直径 約 2°）が月の縁を横切るのに 4 分ほどかかる。望遠で見る
+  earthset: { lead: 330, speed: speedOf(20), cam: 'pilot', look: 'earth', fov: 16 },
   flyby: { lead: 2400, speed: speedOf(60), cam: 'pilot', look: 'moon' },
+  earthrise: { lead: 50, speed: speedOf(20), cam: 'pilot', look: 'earth', fov: 16 },
   entry: { lead: 90, speed: speedOf(4), cam: 'chase', az: 0.5, el: 0.2 },
   splash: { lead: 150, speed: speedOf(4), cam: 'chase', az: 0.6, el: 0.15 },
 };
@@ -499,12 +506,14 @@ function goEvent(id) {
   if (st.az !== undefined) { chase.az = st.az; chase.el = st.el; }
   setCam(st.cam);
   setLook(st.look ?? 'auto');
+  head.fov = st.fov ?? HEAD_FOV;
   prevT = NaN;
 }
 
 function activate(eventId) {
   if (active) { goEvent(eventId); return; }
   if (S.surface) app.setSurface(false);
+  if (S.galaxy) app.setGalaxyScale(false);
   saved = { real: settings.real, speedLog: S.speedLog, fov: camera.fov, trails: settings.trails };
   if (!vehicle) build3d();
   active = true;
@@ -514,13 +523,15 @@ function activate(eventId) {
   app.setSetting('trails', false);        // 太陽系の軌跡は、地球の近くでは長い筋になるだけなので切る
   setLinesVisible(true);
   $('mission').classList.remove('hidden');
+  selectTab('mission');
   goEvent(eventId);
   if (urlOpts) {
     const o = urlOpts;
     urlOpts = null;
     if (o.dt) { app.jumpTo(sys.t + o.dt, { instant: true }); prevT = NaN; }
-    if (o.cam) setCam(o.cam);
-    if (o.look) setLook(o.look);
+    // URL の値は、決まった候補の時だけ使う
+    if (['chase', 'pilot', 'orbit'].includes(o.cam)) setCam(o.cam);
+    if (['auto', 'forward', 'earth', 'moon'].includes(o.look)) setLook(o.look);
     if (o.pause) app.setRunning(false);
   }
 }
@@ -613,7 +624,7 @@ export function initMission() {
   });
   const zoom = f => {
     if (cam === 'chase') { chase.dist = Math.max(6, Math.min(2e7, chase.dist * f)); chase.userDist = true; }
-    else head.fov = Math.max(25, Math.min(95, head.fov * f));
+    else head.fov = Math.max(10, Math.min(95, head.fov * f));
   };
   cv.addEventListener('pointermove', e => {
     if (!using()) return;

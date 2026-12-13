@@ -47,6 +47,8 @@ function setCollapsed(c) {
   $('panel').classList.toggle('collapsed', c);
   $('panelToggle').innerHTML = c ? ICON.panelClosed : ICON.panelOpen;
   $('panelToggle').setAttribute('aria-expanded', String(!c));
+  // 狭い画面でシートを開いた時は、上のカード（天体の情報・ミッションの計器）を見出しだけに畳む（重なるため）
+  if (!c && narrow.matches) for (const id of ['info', 'mission']) $(id).classList.add('compact');
 }
 const isCollapsed = () => $('panel').classList.contains('collapsed');
 /** 狭い画面では、選んだ後に絵が見えるよう、シートを畳む */
@@ -98,7 +100,10 @@ function initTabs() {
 // ---------------------------------------------------------------------------
 let lastClock = '';
 function updateClock() {
-  const d = fmtDateJST(sys.t);
+  // 銀河スケールの表示で時刻を動かしている間は、その時計（現在から何万年）を出す
+  const g = S.galaxy && Math.abs(S.galaxy.tMyr) >= 0.05 ? S.galaxy.tMyr : null;
+  const d = g == null ? fmtDateJST(sys.t)
+    : { date: `${Math.abs(g) >= 100 ? `${(Math.abs(g) / 100).toFixed(2)} 億年` : `${Math.round(Math.abs(g) * 100).toLocaleString('ja-JP')} 万年`}${g < 0 ? '前' : '後'}`, time: '' };
   const key = d.date + d.time;
   if (key === lastClock) return;
   lastClock = key;
@@ -228,7 +233,7 @@ function updateSurfaceInfo() {
 function buildShareUrl() {
   const qp = new URLSearchParams();
   qp.set('t', new Date(simToUnixMs(sys.t)).toISOString().slice(0, 16) + 'Z');
-  if (S.speedLog !== 0) qp.set('speed', S.speedLog.toFixed(2));
+  if (Math.abs(S.speedLog - app.DEFAULT_SPEED_LOG) > 0.005) qp.set('speed', S.speedLog.toFixed(2));
   for (const [key, , name, def] of TOGGLES) {
     if (key === 'real' && S.surface) continue;   // 地表モードは実スケール固定なので載せない
     if (settings[key] !== def) qp.set(name, settings[key] ? '1' : '0');
@@ -243,6 +248,12 @@ function buildShareUrl() {
   if (sys.sunMul !== 1) qp.set('sun', String(sys.sunMul));
   if (sys.gMul !== 1) qp.set('g', String(sys.gMul));
   if (stars.brightness !== 1.3) qp.set('starbright', String(stars.brightness));
+  if (S.galaxy) {
+    // 銀河スケールの表示: 視点と、縮尺の段階か時刻（読むのは js/ui/galaxyPanel.js）
+    qp.set('gx', S.galaxy.view);
+    if (S.galaxy.view === 'scale') qp.set('gstage', S.galaxy.readout().stageId);
+    else if (Math.abs(S.galaxy.tMyr) >= 0.05) qp.set('gt', S.galaxy.tMyr.toFixed(1));
+  }
   return location.href.split(/[?#]/)[0] + '?' + qp.toString();
 }
 
@@ -293,7 +304,13 @@ function applyUrl() {
       }
     };
     const tMs = qp.has('t') ? Date.parse(qp.get('t')) : NaN;
-    if (!Number.isFinite(tMs)) { after(); return; }
+    if (!Number.isFinite(tMs)) {
+      // 日時の指定が無ければ、現在の日時の配置から始める（元期からの計算は 1 秒ほど。起動中の表示の間に済む）。
+      // ミッションの確認用の URL（mission=…）は、自分で時刻を合わせるので何もしない
+      if (!qp.has('mission')) app.jumpTo(app.nowSim(), { instant: true });
+      after();
+      return;
+    }
     const target = unixMsToSim(tMs);
     if (Math.abs(target) > SHARE_MAX_YEARS * YEAR) {
       toast(`URL の日時が、2000 年 ± ${SHARE_MAX_YEARS} 年の範囲の外なので移動しません`, 5000);
@@ -316,7 +333,7 @@ const HELP = [
   ['ホイール ／ ピンチ', '寄る・引く（地表では望遠）'], ['天体・名前をクリック', '注目して追う。もう一度で解除'],
   ['キーボード'],
   ['Space', '再生・一時停止'], [', ／ .', '遅く・速く'], ['N', '現在の日時へ'], ['0 〜 9', '太陽・水星 … 海王星に注目'],
-  ['Esc', '注目をやめる。地表・ミッションの表示を終える'], ['T ／ L ／ R', '軌跡 ／ 天体名 ／ 実スケール'],
+  ['Esc', '注目をやめる。地表・ミッション・銀河スケールの表示を終える'], ['T ／ L ／ R', '軌跡 ／ 天体名 ／ 実スケール'],
   ['G', '地表から見る'], ['M', 'パネルの表示切替'], ['H', '操作を隠して、絵だけにする'], ['P', '画像を保存'], ['?', 'この一覧'],
 ];
 
@@ -534,7 +551,10 @@ export function initPanel() {
     }
     // ボタン・つまみの上の Space と Enter は、その部品の操作に任せる
     const onControl = t && (t.tagName === 'BUTTON' || t.tagName === 'INPUT');
-    if (e.code === 'Space') { if (onControl && t.type !== 'range') return; e.preventDefault(); app.togglePlay(); }
+    if (e.code === 'Space' && onControl && t.type !== 'range') return;
+    // 銀河スケールの表示の間は、再生・戻る・現在へ、をその表示の操作にする
+    if (S.galaxy && !(k === 'Escape' && (uiHidden() || gotoOpen())) && hooks.galaxyKey?.(e)) { e.preventDefault(); return; }
+    if (e.code === 'Space') { e.preventDefault(); app.togglePlay(); }
     else if (k === 'h' || k === 'H') setUiHidden(!uiHidden());
     else if (k === 'Escape') {
       if (uiHidden()) setUiHidden(false);
@@ -575,7 +595,8 @@ export function initPanel() {
       acc = 0;
       updateInfo(); updateSurfaceInfo();
       const years = sys.t / YEAR;
-      $('clockSub').textContent = `2000 年から ${years >= 0 ? '+' : '−'}${Math.abs(years).toFixed(2)} 年` + (S.lagging && !S.jump ? ' ・ 計算の上限の速さで進行中' : '');
+      $('clockSub').textContent = S.galaxy ? (Math.abs(S.galaxy.tMyr) >= 0.05 ? '現在から数えた時間' : '銀河スケールの表示')
+        : `2000 年から ${years >= 0 ? '+' : '−'}${Math.abs(years).toFixed(2)} 年` + (S.lagging && !S.jump ? ' ・ 計算の上限の速さで進行中' : '');
       if (S.jump) updatePlayState();
     }
   });

@@ -2,6 +2,7 @@
 import * as app from './app.js';
 import { initPanel } from './ui/panel.js';
 import { initMission } from './mission/view.js';
+import { initGalaxyPanel } from './ui/galaxyPanel.js';
 import { BODIES, COMETS } from './sim/bodies.js';
 import { simToUnixMs } from './sim/constants.js';
 
@@ -9,6 +10,7 @@ const afterStart = initPanel();
 app.start();
 afterStart();
 const mission = initMission();
+const galaxy = initGalaxyPanel();
 
 // 確認用（tools/e2e.mjs と、ブラウザのコンソールから使う）
 window.__app = {
@@ -18,6 +20,9 @@ window.__app = {
     bodies: BODIES.length, comets: COMETS.length,
     time: new Date(simToUnixMs(app.sys.t)).toISOString(),
     running: app.S.running, surface: app.S.surface, focus: app.S.focus, hdr: app.engine.hdr,
+    jumping: !!app.S.jump, searching: !!app.S.search,
+    look: { yaw: Math.round(app.S.yaw * 180 / Math.PI), pitch: Math.round(app.S.pitch * 180 / Math.PI), fov: app.S.fov, cameraFov: app.engine.camera.fov },
     mission: mission.active,
+    galaxy: app.S.galaxy ? { mode: galaxy.mode, view: app.S.galaxy.view, tMyr: app.S.galaxy.tMyr, stage: app.S.galaxy.readout().stageId } : null,
   }),
 };

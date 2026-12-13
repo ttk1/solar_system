@@ -111,7 +111,7 @@ const FRAG = /* glsl */`
 
     // 色: 円盤は青白、中心側は古い星の暖色。塵を通った光は赤っぽくなる
     vec3 col = mix(vec3(0.70, 0.81, 1.00), vec3(1.00, 0.89, 0.72), clamp(bulge * 1.1 + cf * 0.35, 0.0, 1.0));
-    col = mix(col, col * vec3(1.0, 0.86, 0.70), dust);
+    col = mix(col, col * vec3(1.0, 0.91, 0.82), dust);
 
     vec3 outc = col * I * 0.150;
     outc += vec3(0.78, 0.86, 1.0) * clouds * (0.30 + 1.4 * n2 * (0.5 + n3)) * 0.070;

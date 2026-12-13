@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'">
+<title>銀河スケールの表示の確認</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; overflow: hidden; background: #000; color: #dfe6f2; font: 13px/1.6 "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", sans-serif; }
+  #hud { position: fixed; left: 12px; top: 12px; width: 330px; max-height: calc(100vh - 24px); overflow: auto; box-sizing: border-box; background: rgba(10, 12, 18, 0.82); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 8px; padding: 10px 12px; }
+  #hud h1 { font-size: 15px; margin: 0 0 4px; }
+  #hud h2 { font-size: 12px; margin: 10px 0 0; color: #96a0b4; font-weight: normal; }
+  #hud dl { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; margin: 6px 0; }
+  #hud dt { color: #96a0b4; } #hud dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  #hud .row { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; align-items: center; }
+  button, select { font: inherit; color: inherit; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
+  select option { color: #111; }
+  button.on { background: #c9a35a; color: #14100a; border-color: #c9a35a; }
+  input[type=range] { width: 100%; }
+  #notes { color: #8b94a8; font-size: 11px; margin-top: 6px; }
+  #stage { margin-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.08); padding-top: 6px; }
+  #stage .v { font-size: 13.5px; } #stage .n { color: #aab2c4; font-size: 11.5px; } #stage .s { color: #7f8799; font-size: 10.5px; } #stage a { color: #9fb6dc; }
+  #scaleRead { color: #c8d2e6; font-size: 12px; margin-top: 4px; }
+  #bar { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); text-align: center; color: #e6ecf8; font-size: 12.5px; text-shadow: 0 0 4px #000, 0 0 4px #000; pointer-events: none; }
+  #bar i { display: block; height: 6px; margin: 3px auto 0; border: 1.5px solid #e6ecf8; border-top: none; box-shadow: 0 1px 3px #000; }
+  #facts { position: fixed; right: 12px; top: 12px; bottom: 12px; width: 360px; overflow: auto; background: rgba(10, 12, 18, 0.82); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 8px; padding: 10px 12px; }
+  #facts .f { border-top: 1px solid rgba(255, 255, 255, 0.08); padding: 6px 0; }
+  #facts .f:first-child { border-top: none; }
+  #facts .l { color: #96a0b4; font-size: 12px; } #facts .v { font-size: 14px; } #facts .n { color: #aab2c4; font-size: 11.5px; }
+  #facts .s { color: #7f8799; font-size: 10.5px; } #facts .s a { color: #9fb6dc; }
+  #facts .c { color: #c9a35a; font-size: 10.5px; margin-left: 6px; }
+  .hidden { display: none; }
+  @media (max-width: 600px) { #hud { width: calc(100vw - 24px); max-height: 46vh; } }
+</style>
+</head>
+<body>
+<div id="hud">
+  <h1>天の川銀河の中の太陽</h1>
+  <h2>スケールの旅（太陽系 → 銀河。ホイールでも寄り引きできる）</h2>
+  <div class="row" id="stages"></div>
+  <div id="scaleRead"></div>
+  <div id="stage"></div>
+  <h2>太陽の軌道（時刻を動かす）</h2>
+  <div id="when"></div>
+  <input type="range" id="time" min="-500" max="500" step="0.5" value="0">
+  <dl id="read"></dl>
+  <div class="row" id="views">
+    <button data-view="top">真上から</button><button data-view="side">真横から</button><button data-view="follow">太陽を追う</button>
+  </div>
+  <div class="row">
+    <button id="play">再生</button><button id="now">現在へ</button>
+    <select id="speed" aria-label="再生の速さ">
+      <option value="5">1 秒 = 500 万年</option><option value="20" selected>1 秒 = 2000 万年</option><option value="50">1 秒 = 5000 万年</option>
+    </select>
+  </div>
+  <div id="vs"></div>
+  <div id="notes"></div>
+</div>
+<div id="bar"><span></span><i></i></div>
+<div id="facts" class="hidden"></div>
+<script type="module" src="galaxy.js"></script>
+</body>
+</html>

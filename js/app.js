@@ -7,12 +7,14 @@ import { StarField } from './render/stars.js';
 import { MilkyWay } from './render/milkyway.js';
 import { SkyDome } from './render/sky.js';
 import { CometVisuals } from './render/comets.js';
-import { Trails } from './render/trails.js';
+import { Trails, GALAXY_DIR } from './render/trails.js';
+import { SUN_GALACTIC_MOTION, ECLIPTIC_TILT_DEG } from './sim/galaxy.js';
+import { GalaxyView } from './render/galaxyView.js';
 import { Labels } from './render/labels.js';
 import { vecToScene, M2U } from './render/coords.js';
 import { NBody, PHYS_DT } from './sim/nbody.js';
 import { ALL_BODIES, BODIES, COMETS, N_VISIBLE, SUN, EARTH, MOON } from './sim/bodies.js';
-import { YEAR, DAY, DEG, unixMsToSim } from './sim/constants.js';
+import { YEAR, DAY, DEG, AU, unixMsToSim } from './sim/constants.js';
 import { earthMatrix, localFrame } from './sim/orientation.js';
 import {
   OBS_EYE, searchAlignment, searchSolarEclipse, searchLunarEclipse, solarEclipseInfo, sunVisibleFraction, lunarEclipseInfo,
@@ -39,11 +41,14 @@ export const cometVis = new CometVisuals(scene, COMETS);
 export const trails = new Trails(scene);
 export const labels = new Labels($('labels'));
 
+/** 既定の速さ: 1 秒 = 1 か月（地球が 12 秒で 1 周する。内惑星は目で追え、外惑星も動きが分かる） */
+export const DEFAULT_SPEED_LOG = Math.log10(1 / 12);
+
 /** 再生・視点の状態 */
 export const S = {
   running: true,
   dir: 1,                    // 1 = 順方向、-1 = 逆再生
-  speedLog: 0,               // log10(1 秒あたりに進む年数)
+  speedLog: DEFAULT_SPEED_LOG, // log10(1 秒あたりに進む年数)
   jump: null,                // 移動中: { target, onArrive }
   focus: null,               // 注目: { type: 'body' | 'comet', i }
   surface: false,            // 地表モード
@@ -51,6 +56,7 @@ export const S = {
   yaw: 180 * DEG, pitch: 25 * DEG, fov: 70,   // 地表モードの視線（yaw は北から東回りの方位）
   lagging: false,            // 計算が追いつかず、指定の速さより遅く進んでいる
   search: null,              // 探索中のジェネレーター
+  galaxy: null,              // 銀河スケールの表示（GalaxyView）。出している間だけ入る
 };
 /** 表示の設定（トグル） */
 export const settings = {
@@ -58,9 +64,14 @@ export const settings = {
   constLines: false, asterisms: false, comets: true, galaxy: false,
 };
 /** 画面の部品が登録する、状態が変わった時の知らせ先 */
-export const hooks = { onSettings: () => {}, onPlayState: () => {}, onFocus: () => {}, onSurface: () => {}, onSearch: () => {} };
+export const hooks = {
+  onSettings: () => {}, onPlayState: () => {}, onFocus: () => {}, onSurface: () => {}, onSearch: () => {},
+  onGalaxy: () => {},        // 銀河スケールの表示に入った・出た
+  galaxyKey: null,           // 銀河スケールの表示の間のキー操作（処理したら true を返す）
+};
 
-const DEFAULT_CAM = new THREE.Vector3(0, 120, 240);
+const DEFAULT_CAM = new THREE.Vector3(0, 170, 360);      // 土星の軌道の手前までが入る距離
+camera.position.copy(DEFAULT_CAM);
 /** 地表モードで速すぎると空が回って目が回るので、入る時にここまで下げる（1 時間/秒） */
 const SURFACE_MAX_SPEED_LOG = Math.log10(1 / (365.25 * 24));
 /** 1 フレームに物理の計算へ使う時間の上限 [ms] */
@@ -99,7 +110,23 @@ function applySetting(key) {
     case 'constLines': stars.constellations.visible = v; break;
     case 'asterisms': stars.asterisms.visible = v; break;
     case 'comets': trails.setCometsVisible(v); if (!v && S.focus?.type === 'comet') clearFocus(); break;
-    case 'galaxy': trails.setGalaxy(v); break;
+    case 'galaxy':
+      trails.setGalaxy(v);
+      if (v && S.galaxy) setGalaxyScale(false);       // らせんは太陽系の縮尺の絵なので、そちらへ戻る
+      if (v && !S.surface && !S.mission && frames > 0) {
+        // 進行方向を横から、波が何周ぶんか入る距離まで引いて見る
+        if (!settings.trails) setSetting('trails', true);
+        S.focus = null; hooks.onFocus();
+        const side = new THREE.Vector3().crossVectors(GALAXY_DIR, _yUp).normalize();
+        // 注視点は、太陽の後ろ（通ってきた側）へずらす。軌跡が画面の中央を横切るように
+        startFly(side.multiplyScalar(6000).addScaledVector(_yUp, 600), 1.6, GALAXY_DIR.clone().multiplyScalar(-2800));
+        const perYearAU = SUN_GALACTIC_MOTION.speed * 1000 * YEAR / AU;
+        toast(`太陽系は銀河の中を秒速 約 ${Math.round(SUN_GALACTIC_MOTION.speed)} km で進む。地球が 1 周する間に 約 ${Math.round(perYearAU)} AU。`
+          + `惑星の軌跡は、進行方向に引き伸ばされたゆるい波になる（黄道面は進行方向に対して 約 ${Math.round(ECLIPTIC_TILT_DEG)}° 傾いている）`, 12000);
+      } else if (!v && frames > 0 && !S.surface && !S.mission) {
+        resetView();
+      }
+      break;
   }
 }
 
@@ -132,6 +159,7 @@ export const nowSim = () => unixMsToSim(Date.now());
  * @param {{instant?:boolean, onArrive?:() => void}} [o] instant: 途中を見せずにすぐ移る
  */
 export function jumpTo(target, o = {}) {
+  if (S.galaxy) setGalaxyScale(false);
   trails.clear();
   if (o.instant) {
     sys.advanceTo(typeof target === 'function' ? target() : target, PHYS_DT);
@@ -150,6 +178,8 @@ export function goNow() {
 }
 /** 元期（2000-01-01）の初期状態へ戻す */
 export function resetAll() {
+  if (S.mission) S.mission.close();
+  if (S.galaxy) setGalaxyScale(false);
   sys.reset();
   S.jump = null; S.search = null;
   trails.clear();
@@ -224,13 +254,14 @@ function focusDistance(f) {
   if (f.type === 'comet') return 14;
   return Math.max(bodies.radius[f.i] * (f.i === SUN ? 5 : 4.2), 1e-5);
 }
-function startFly(toOffset, dur) {
+function startFly(toOffset, dur, toTarget = _zero) {
   const center = focusPosition(_w1) ?? _zero;
   fly = {
     t: 0, dur,
     fromOff: camera.position.clone().sub(controls.target),
     toOff: toOffset.clone(),
     fromTgt: controls.target.clone().sub(center),
+    toTgt: toTarget.clone(),        // 注視点を、中心（注目中の対象か原点）からずらして止める量
   };
   controls.enabled = false;
 }
@@ -242,6 +273,9 @@ function startFly(toOffset, dur) {
  */
 export function setFocus(type, i, o = {}) {
   if (S.surface) return;
+  if (S.galaxy) setGalaxyScale(false);
+  // ミッションの表示がカメラを握っている間（機体を追う・機内）に天体へ注目したら、ミッションの表示を終える
+  if (S.mission?.controlsCamera) S.mission.close();
   S.focus = { type, i };
   bodies.place(sys);       // 時刻を飛ばした直後でも、今の位置で計算する
   const dist = o.dist ?? focusDistance(S.focus);
@@ -286,7 +320,7 @@ function updateCamera(realDt) {
     const l0 = fly.fromOff.length(), l1 = fly.toOff.length();
     _w2.copy(fly.fromOff).normalize().lerp(_w3.copy(fly.toOff).normalize(), e).normalize()
       .multiplyScalar(Math.exp(Math.log(l0) + (Math.log(l1) - Math.log(l0)) * e));
-    controls.target.copy(center).addScaledVector(fly.fromTgt, 1 - e);
+    controls.target.copy(center).addScaledVector(fly.fromTgt, 1 - e).addScaledVector(fly.toTgt, e);
     camera.position.copy(controls.target).add(_w2);
     if (fly.t >= 1) { fly = null; controls.enabled = true; }
     focusPrev.copy(center);
@@ -328,6 +362,8 @@ function updateSurfaceCamera() {
 }
 export function setSurface(on) {
   if (S.surface === on) return;
+  if (on && S.mission) S.mission.close();
+  if (on && S.galaxy) setGalaxyScale(false);
   S.surface = on;
   if (on) {
     S.focus = null; fly = null;
@@ -357,9 +393,11 @@ export function setObserver(lat, lon) {
 }
 /** 地表モードで、天体（太陽・月など）の方を向く。地平線の下なら false */
 export function lookAtBody(i, fov) {
+  // 先に今の時刻の位置へ置き直す（移動の直後は、前のコマの位置が残っている。
+  // 観測者だけ古い位置で計算すると、向きが大きく外れる）
+  bodies.place(sys);
   updateLocalFrame();
   const obs = _w1.copy(bodies.position(EARTH)).addScaledVector(upS, bodies.radius[EARTH] * OBS_EYE);
-  bodies.place(sys);
   const d = _w2.subVectors(bodies.position(i), obs).normalize();
   S.yaw = Math.atan2(d.dot(eastS), d.dot(northS));
   S.pitch = Math.asin(Math.max(-1, Math.min(1, d.dot(upS))));
@@ -386,6 +424,8 @@ const KIND_JA = { total: '皆既', annular: '金環', partial: '部分', penumbr
 
 function startSearch(name, gen, onDone) {
   if (S.search) return;
+  if (S.mission) S.mission.close();
+  if (S.galaxy) setGalaxyScale(false);
   S.search = { name, gen, onDone };
   hooks.onSearch(0);
 }
@@ -452,6 +492,7 @@ export function goAlignment(dir = 1) {
 /** 彗星の見ごろへ移って、注目する */
 export function goComet(q) {
   const c = COMETS[q];
+  if (S.mission) S.mission.close();
   if (S.surface) setSurface(false);
   setSetting('comets', true);
   jumpTo(unixMsToSim(Date.parse(c.showAt)), { onArrive: () => {
@@ -524,7 +565,7 @@ function pick(clientX, clientY) {
   };
   cv.addEventListener('pointerup', e => {
     end(e);
-    if (S.surface || S.mission) return;
+    if (S.surface || S.mission || S.galaxy) return;
     if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5 || performance.now() - downT > 500) return;
     const hit = pick(e.clientX, e.clientY);
     if (hit) setFocus(hit.type, hit.i);
@@ -538,11 +579,39 @@ function pick(clientX, clientY) {
 }
 
 // ---------------------------------------------------------------------------
+// 銀河スケールの表示（太陽系の大きさを近くの星・天の川銀河と比べる、太陽の銀河軌道を見る）
+// ---------------------------------------------------------------------------
+let galaxyView = null;
+/**
+ * 銀河スケールの表示に入る・出る。入っている間は、太陽系の時間を止め、描くシーンとカメラを GalaxyView のものに替える
+ * （時間は GalaxyView が自分の時計（百万年の単位）で持つ）。絵は最初に入った時に作る。
+ */
+export function setGalaxyScale(on) {
+  if (!!S.galaxy === on) return;
+  if (on) {
+    if (S.mission) S.mission.close();
+    if (S.surface) setSurface(false);
+    if (S.focus) { S.focus = null; hooks.onFocus(); }
+    galaxyView ??= new GalaxyView(engine);
+    galaxyView.setActive(true);
+    engine.resize();
+    galaxyView.update(0);          // 画面の縦横比をカメラに渡す（この後に決める視点と縮尺が、それを使う）
+    S.galaxy = galaxyView;
+  } else {
+    galaxyView.setActive(false);
+    S.galaxy = null;
+  }
+  document.body.classList.toggle('galaxy-mode', on);
+  hooks.onGalaxy();
+}
+
+// ---------------------------------------------------------------------------
 // ラベル
 // ---------------------------------------------------------------------------
 const bodyLabels = BODIES.map((b, i) => labels.add(b.name, '', () => (S.surface ? null : toggleFocus('body', i))));
 const cometLabels = COMETS.map((c, q) => labels.add(c.name, 'comet', () => (S.surface ? null : toggleFocus('comet', q))));
 const compassLabels = ['北', '東', '南', '西'].map(t => labels.add(t, 'compass', null));
+const galaxyDirLabel = labels.add('→ 太陽系が進む向き（はくちょう座の方向）', 'compass', null);
 const _order = new Array(N_VISIBLE);
 
 function updateLabels() {
@@ -578,6 +647,12 @@ function updateLabels() {
     labels.place(item, cometVis.position(q, _w1), camera, w, h, 10, 0.9);
     item.el.classList.toggle('active', focused);
   }
+  // 銀河公転の軌跡を出している時: 太陽系が進む向きの目印
+  if (settings.galaxy && settings.labels && !S.surface && !S.mission) {
+    labels.place(galaxyDirLabel, _w1.copy(bodies.position(SUN)).addScaledVector(GALAXY_DIR, 1400), camera, w, h, 0, 0.9);
+  } else {
+    labels.hide(galaxyDirLabel);
+  }
   // 方位（地表モードだけ）: 地平線の少し上に 北・東・南・西
   for (let k = 0; k < 4; k++) {
     if (!S.surface || !settings.labels) { labels.hide(compassLabels[k]); continue; }
@@ -599,12 +674,47 @@ let last = performance.now();
 const sunDirS = new THREE.Vector3();
 let frames = 0;
 
+// 絵の中心を、パネルやカードに隠れていない領域の中央へずらす（左にパネルがあると、注目した天体が
+// 画面の中央ではなく、空いている所の中央に来る）。投影をずらすだけなので、ラベルもつつく判定もそのまま合う
+let viewShift = 0, viewShiftTarget = 0, viewShiftW = 0, viewShiftH = 0;
+function updateViewShift() {
+  const w = engine.width, h = engine.height;
+  if (frames % 15 === 0) {
+    let left = 0, right = 0;
+    if (w >= 900) {
+      const p = $('panel').getBoundingClientRect();
+      if (p.width > 0 && p.height > 200) left = p.right;
+      for (const id of ['info', 'mission']) {
+        const r = $(id).getBoundingClientRect();
+        if (r.width > 0) right = Math.max(right, w - r.left);
+      }
+    }
+    viewShiftTarget = (left - right) / 2;
+  }
+  const d = viewShiftTarget - viewShift;
+  if (Math.abs(d) < 0.5 && w === viewShiftW && h === viewShiftH) return;
+  viewShift = Math.abs(d) < 0.5 ? viewShiftTarget : viewShift + d * 0.14;
+  viewShiftW = w; viewShiftH = h;
+  for (const cam of [camera, engine.localCamera]) cam.setViewOffset(w, h, -viewShift, 0, w, h);
+}
+
 function frame(now) {
   requestAnimationFrame(frame);
   const realDt = Math.min((now - last) / 1000, 0.1);   // タブに戻った直後に飛びすぎないように
   last = now;
   const time = now / 1000;
   engine.resize();
+  updateViewShift();
+
+  // 銀河スケールの表示の間は、太陽系の時間・カメラ・ラベルを止めて、その表示だけを描く
+  if (S.galaxy) {
+    S.galaxy.camera.setViewOffset(engine.width, engine.height, -viewShift, 0, engine.width, engine.height);
+    S.galaxy.update(realDt);
+    engine.render();
+    for (const f of tickers) f(realDt, time);
+    countFrame();
+    return;
+  }
 
   tickSearch();
   if (S.mission) S.mission.beforeStep(realDt);
@@ -635,10 +745,16 @@ function frame(now) {
   cometVis.update(sys, camera, {
     visible: settings.comets, time, pixelRatio: engine.renderer.getPixelRatio(), viewportHeight: engine.height, fov: camera.fov,
   });
+  // 地表から見上げた空に、軌跡の線は描かない（地球のそばを通る線が、空を横切る筋に見える）
+  trails.group.visible = !S.surface;
   trails.finish();
   updateLabels();
   engine.render();
   for (const f of tickers) f(realDt, time);
+  countFrame();
+}
+/** 描いたコマを数える。3 コマ描けたら、起動中の表示を消す（e2e も、この印を待つ） */
+function countFrame() {
   if (++frames === 3) {
     document.documentElement.dataset.ready = '1';
     $('boot').classList.add('done');

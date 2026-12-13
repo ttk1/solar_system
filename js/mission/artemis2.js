@@ -449,8 +449,8 @@ export function phaseAt(mission, t) {
 
 /** 画面に並べる出来事の一覧（時刻の順） */
 export function missionEvents(mission) {
-  const L = mission.log;
-  return [
+  const L = mission.log, occ = L.occultation;
+  const list = [
     { id: 'launch', t: T0, label: '打ち上げ', sub: '2026-04-01 22:35:12 UTC、ケネディ宇宙センター 39B 発射台' },
     { id: 'srbSep', t: EV.srbSep, label: 'ブースター分離', sub: 'T+2:09、高度 約 50 km' },
     { id: 'meco', t: EV.meco, label: 'コア段の燃焼終了・分離', sub: 'T+8:02、高度 約 160 km で軌道に入る' },
@@ -461,6 +461,49 @@ export function missionEvents(mission) {
     { id: 'entry', t: L.entry.t, label: '大気圏再突入', sub: `秒速 約 ${(L.entry.speed / 1000).toFixed(1)} km で突入` },
     { id: 'splash', t: L.splash.t, label: '着水', sub: '太平洋、カリフォルニア沖' },
   ];
+  if (occ) {
+    const min = Math.round((occ.rise - occ.set) / 60);
+    list.push(
+      { id: 'earthset', t: occ.set, label: '地球の入り', sub: `地球が月の縁に沈む。${min} 分のあいだ地球が見えず、電波も届かない` },
+      { id: 'earthrise', t: occ.rise, label: '地球の出', sub: '月の縁から地球が昇り、通信が戻る' });
+    list.sort((a, b) => a.t - b.t);
+  }
+  return list;
+}
+
+/**
+ * 月フライバイの前後で、Orion から見て地球が月の後ろに完全に隠れる区間を、計算した軌道から求める。
+ * 地球の円盤の最後の縁が月の縁に消える時刻（set）と、最初の縁が現れる時刻（rise）。隠れなければ null。
+ * 月も地球も球として扱う（月の山や谷による数秒のずれは見ない）。
+ */
+export function earthOccultation(mission) {
+  const y = new Float64Array(6), m = [0, 0, 0];
+  // 地球の円盤が月の円盤の内側に収まっていれば負
+  const f = t => {
+    mission.stateAt(t, y);
+    mission.eph.at(mission.eph.moon, t, m);
+    const dx = m[0] - y[0], dy = m[1] - y[1], dz = m[2] - y[2];
+    const dm = Math.hypot(dx, dy, dz), de = Math.hypot(y[0], y[1], y[2]);
+    const c = -(dx * y[0] + dy * y[1] + dz * y[2]) / (dm * de);
+    return Math.acos(Math.max(-1, Math.min(1, c))) - (Math.asin(R_MOON / dm) - Math.asin(R_EARTH / de));
+  };
+  const cross = (a, b) => {
+    let fa = f(a);
+    for (let i = 0; i < 40 && b - a > 0.01; i++) {
+      const mid = 0.5 * (a + b), fm = f(mid);
+      if ((fm < 0) === (fa < 0)) { a = mid; fa = fm; } else b = mid;
+    }
+    return 0.5 * (a + b);
+  };
+  const t0 = mission.log.flyby.t - 4 * 3600, t1 = mission.log.flyby.t + 4 * 3600, h = 20;
+  let set = null, prev = f(t0);
+  for (let t = t0 + h; t <= t1; t += h) {
+    const cur = f(t);
+    if (set === null && prev >= 0 && cur < 0) set = cross(t - h, t);
+    else if (set !== null && prev < 0 && cur >= 0) return { set, rise: cross(t - h, t) };
+    prev = cur;
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -746,6 +789,7 @@ export function* buildMission(sys) {
   segs.push({ name: 'entry', rec: recEntry });
   log.tliEnd = EV.tliEnd;
   const mission = new Mission(eph, segs, log);
+  log.occultation = earthOccultation(mission);
   yield 1;
   return mission;
 }

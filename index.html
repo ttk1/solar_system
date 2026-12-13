@@ -136,10 +136,40 @@
         <div id="surfaceInfo" class="caption"></div>
       </section>
 
-      <!-- 銀河（銀河スケールの表示の操作は、js/render/galaxyView.js の側が #galaxyBody に足す） -->
+      <!-- 銀河（中身の一覧は js/ui/galaxyPanel.js が、js/render/galaxyView.js の持つ段階・事実から作る） -->
       <section id="secGalaxy" class="tab-panel hidden" role="tabpanel" aria-labelledby="tabBtnGalaxy">
-        <label class="tgl" title="太陽系が銀河を公転する動きを、軌跡で見せる"><span>銀河公転の軌跡</span><input type="checkbox" id="optGalaxy"><i></i></label>
-        <div id="galaxyBody"></div>
+        <h3 class="group first">天の川銀河の中の太陽系</h3>
+        <p class="caption" id="galaxyIntro">太陽系の大きさを、近くの星や天の川銀河と比べます。距離は測定値、太陽の軌道は、公表されている銀河の重力のモデルの中で計算したものです。</p>
+        <button id="galaxyStart" class="btn primary">銀河スケールで見る</button>
+        <div id="galaxyBody" class="hidden">
+          <div class="seg wide" id="galaxyModes" role="group" aria-label="見るもの">
+            <button data-mode="scale" title="太陽系から銀河まで、縮尺を変えて大きさを比べる">大きさを比べる</button>
+            <button data-mode="orbit" title="太陽が銀河の中をどう動くかを、時間を進めて見る">太陽の軌道</button>
+          </div>
+          <div id="galaxyScalePane">
+            <div id="galaxyStages" class="list"></div>
+            <div id="galaxyStage" class="fact"></div>
+          </div>
+          <div id="galaxyOrbitPane" class="hidden">
+            <div class="seg wide" id="galaxyViews" role="group" aria-label="視点">
+              <button data-view="top" title="銀河の北から見下ろす">真上から</button>
+              <button data-view="side" title="円盤を真横から見る（実寸）">真横から</button>
+              <button data-view="follow" title="太陽のそばから、上下の波を見る（上下を誇張）">太陽を追う</button>
+            </div>
+            <dl id="galaxyRead"></dl>
+            <div id="galaxyOrbitNote" class="caption"></div>
+            <h3 class="group">その時、太陽系は銀河のどこにいたか</h3>
+            <div id="galaxyMarkers" class="list"></div>
+            <div id="galaxyMarker" class="caption"></div>
+          </div>
+          <details id="galaxyFactsBox">
+            <summary>分かっていること（出典つき）</summary>
+            <div id="galaxyFacts"></div>
+          </details>
+          <div id="galaxyNote" class="caption"></div>
+        </div>
+        <h3 class="group">太陽系の縮尺で</h3>
+        <label class="tgl" title="太陽系が銀河の中を進む動きを足して、惑星の軌跡をらせんで見せる"><span>銀河公転の軌跡</span><input type="checkbox" id="optGalaxy"><i></i></label>
       </section>
 
       <!-- ミッション -->
@@ -229,6 +259,24 @@
   <button id="uiHide" class="round-btn" title="操作を隠して、絵だけにする（H）" aria-label="操作を隠す">
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 9.5v-5h5M19.5 9.5v-5h-5M4.5 14.5v5h5M19.5 14.5v5h-5"/></svg>
   </button>
+</nav>
+
+<!-- 下: 銀河スケールの表示の間の操作（再生バーの代わりに出る）。縮尺の物差しか、太陽の軌道の時刻 -->
+<nav id="galaxyBar" class="hidden" aria-label="銀河スケールの操作">
+  <div id="galaxyRuler" title="画面の上での長さ">
+    <div id="galaxyRulerText"></div>
+    <i id="galaxyRulerLine"></i>
+  </div>
+  <div id="galaxyTimeBox" class="hidden">
+    <button id="galaxyPlay" class="round-btn main" title="再生・一時停止（Space）" aria-label="再生"></button>
+    <div id="galaxyTimeMid">
+      <div id="galaxyWhen" aria-live="off"></div>
+      <input type="range" id="galaxyTime" min="-500" max="500" step="0.5" value="0" aria-label="時刻（百万年。現在 = 0）">
+      <div class="presets" id="galaxySpeeds" role="group" aria-label="速さ"></div>
+    </div>
+    <button id="galaxyNow" class="btn" title="現在へ戻す（N）">現在へ</button>
+  </div>
+  <button id="galaxyExit" class="btn" title="太陽系の表示へ戻る（Esc）">太陽系へ戻る</button>
 </nav>
 
 <!-- 操作を隠している間だけ出る、戻すためのボタン -->

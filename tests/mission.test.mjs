@@ -62,6 +62,15 @@ test('月フライバイ: 最接近の時刻と高度、地球からの最大距
   near((L.farthest.t - utc('2026-04-06T23:05:00Z')) / 60, 0, 4, '最遠の時刻の差 [分]（実績 23:05 UTC）');
 });
 
+test('地球の入りと出: 月の裏で地球が隠れる区間が、最接近をはさんで求まる', () => {
+  const o = L.occultation;
+  assert.ok(o, '地球が月に隠れる区間が見つからない');
+  console.log(`  地球の入り ${iso(o.set)}、地球の出 ${iso(o.rise)}（${((o.rise - o.set) / 60).toFixed(1)} 分）`);
+  assert.ok(o.set < L.flyby.t && L.flyby.t < o.rise, '最接近が、隠れている区間の外にある');
+  // 月の裏を通る間だけ隠れる（数十分）。長さは軌道の形で決まるので、大きく外れたら軌道か判定がおかしい
+  near((o.rise - o.set) / 60, 40, 15, '地球が隠れている長さ [分]');
+});
+
 test('帰還: 再突入の時刻と速さ、着水の時刻と場所が実績と合う', () => {
   const miss = groundDistance(L.splash.lat, L.splash.lon, SPLASH.lat, SPLASH.lon) / 1000;
   console.log(`  再突入 ${iso(L.entry.t)}・${(L.entry.speed / 1000).toFixed(2)} km/s、着水 ${iso(L.splash.t)}・`

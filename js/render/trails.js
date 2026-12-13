@@ -9,18 +9,23 @@
 // 同じだけ平行移動する（見た目は変わらない）。
 //
 // 銀河公転: 物理は変えず、軌跡だけを「太陽系が銀河を進んだぶん」後ろへ流す。惑星は原点付近に描いたままなので、
-// 精度は落ちない。速さは実際の比（地球の公転の約 7.4 倍）、黄道面は銀河面に対して約 63° 傾いている。
+// 精度は落ちない。進む向きと速さは実際の値（js/sim/galaxy.js の SUN_GALACTIC_MOTION。銀河中心に対して
+// 秒速 約 250 km、はくちょう座の方向。出典は docs/galaxy.md）。黄道面はこの向きに対して約 60° 傾いているので、
+// 惑星の軌跡は、進行方向に引き伸ばされた斜めのらせんになる。数千年の範囲では、銀河軌道の曲がりは無視できる
+// （1 周 2 億年あまり）ので、まっすぐ進むものとして扱う。
 
 import * as THREE from '../../vendor/three/three.module.min.js';
 import { BODIES, COMETS, MOON } from '../sim/bodies.js';
 import { AU, YEAR } from '../sim/constants.js';
+import { SUN_GALACTIC_MOTION } from '../sim/galaxy.js';
 import { SCALE, M2U } from './coords.js';
 
 const TRAIL_MAX = 1500;          // 1 本の頂点の数
 const TRAIL_SEG = 0.3;           // 点を打つ間隔 [描画ユニット]
-const GALAXY_TILT = 63 * Math.PI / 180;
-const GALAXY_SPEED = 2 * Math.PI * SCALE * (220 / 29.8);       // [ユニット/年]（地球の公転の約 7.4 倍）
-const GALAXY_OMEGA = 2 * Math.PI / 2.25e8;                     // [rad/年]（1 周 約 2.25 億年）
+/** 太陽系が銀河の中を 1 年に進む距離 [描画ユニット] と、その向き（描画の座標の単位ベクトル） */
+const GALAXY_SPEED = SUN_GALACTIC_MOTION.speed * 1000 * YEAR * M2U;
+const GALAXY_DIR = new THREE.Vector3(SUN_GALACTIC_MOTION.dirEcliptic[0], SUN_GALACTIC_MOTION.dirEcliptic[2], -SUN_GALACTIC_MOTION.dirEcliptic[1]);
+export { GALAXY_DIR };
 
 export class Trails {
   /** @param {THREE.Scene} scene */
@@ -33,7 +38,6 @@ export class Trails {
     this.moonVisible = false;
     this.ref = new THREE.Vector3();            // 基準の原点（世界の座標。倍精度）
     this.galaxyDisp = new THREE.Vector3();     // 銀河公転の累積の変位
-    this._galaxyAngle = 0;
     this._segLen = new Float32Array(TRAIL_MAX);
     this._w = new THREE.Vector3();
     /** 軌跡の一覧。先頭から天体（BODIES の順）、続いて彗星 */
@@ -74,12 +78,18 @@ export class Trails {
   setVisible(on) { this.visible = on; this._applyVisibility(); }
   setMoonVisible(on) { this.moonVisible = on; this._applyVisibility(); }
   setCometsVisible(on) { this.cometsVisible = on; this._applyVisibility(); }
-  setGalaxy(on) { this.galaxy = on; this.clear(); this._applyVisibility(); }
+  setGalaxy(on) {
+    this.galaxy = on;
+    // 銀河の中を進む速さは地球の公転の 8 倍あまりで、地球が 1 周する間に約 2,500 ユニット進む。
+    // 波の形が何周ぶんか残るよう、点を打つ間隔を広げる（頂点 1,500 個で 約 12,000 ユニット）
+    for (const t of this.items) { t.baseSeg ??= t.seg; t.seg = on ? 8 : t.baseSeg; }
+    this.clear();
+    this._applyVisibility();
+  }
 
   /** 軌跡を全部消す（時刻を飛ばした時・座標系が変わる時） */
   clear() {
     for (const t of this.items) { t.last = null; t.line.geometry.setDrawRange(0, 0); }
-    this._galaxyAngle = 0;
     this.galaxyDisp.set(0, 0, 0);
     this.ref.set(0, 0, 0);
     this.group.position.set(0, 0, 0);
@@ -88,12 +98,7 @@ export class Trails {
   /** 銀河公転の変位を dtYears 年ぶん進める */
   advanceGalaxy(dtYears) {
     if (!this.galaxy) return;
-    const move = GALAXY_SPEED * dtYears;
-    const s = Math.sin(this._galaxyAngle), c = Math.cos(this._galaxyAngle);
-    this.galaxyDisp.x += -s * move;
-    this.galaxyDisp.y += c * move * Math.sin(GALAXY_TILT);
-    this.galaxyDisp.z += c * move * Math.cos(GALAXY_TILT);
-    this._galaxyAngle += GALAXY_OMEGA * dtYears;
+    this.galaxyDisp.addScaledVector(GALAXY_DIR, GALAXY_SPEED * dtYears);
   }
 
   /**

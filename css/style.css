@@ -120,7 +120,7 @@ select, input[type=datetime-local] {
 select { display: block; width: 100%; margin-top: 4px; }
 
 /* ---- カード（面） ---- */
-#panel, .card, #transport, .help-box {
+#panel, .card, #transport, #galaxyBar, .help-box {
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card);
   -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); box-shadow: var(--shadow);
 }
@@ -150,7 +150,7 @@ select { display: block; width: 100%; margin-top: 4px; }
 #gotoRow input { flex: 1; }
 #panelBody { display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--line); }
 
-#tabs { display: flex; padding: 0 6px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+#tabs { display: flex; flex: 0 0 auto; padding: 0 6px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
 #tabs::-webkit-scrollbar { display: none; }
 #tabs button {
   flex: 1 0 auto; min-height: 36px; padding: 0 6px; border: 0; background: none; color: var(--text-2); white-space: nowrap;
@@ -200,7 +200,33 @@ select { display: block; width: 100%; margin-top: 4px; }
 #secSurface .seg { margin-bottom: 10px; }
 #secLab .btn { margin-top: 14px; }
 
-#panelFoot { display: flex; gap: 2px; padding: 6px 8px; border-top: 1px solid var(--line); }
+/* 銀河タブ: 段階の一覧、事実（値・説明・出典）の並び */
+#galaxyStart { margin-top: 12px; }
+#galaxyBody { margin-top: 10px; }
+#galaxyViews { margin-top: 8px; }
+#galaxyMarker { margin-top: 6px; text-wrap: pretty; }
+#galaxyMarker .src { margin: 0 0 4px; }
+#galaxyStages, #galaxyRead { margin-top: 10px; }
+#galaxyOrbitNote, #galaxyNote { margin-top: 12px; text-wrap: pretty; }
+.fact { margin-top: 10px; }
+.fact-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--text-2); }
+.fact-label .tag { color: var(--accent); white-space: nowrap; }
+.fact-value { font-weight: 600; text-wrap: pretty; }
+.fact .caption { margin-top: 2px; text-wrap: pretty; }
+.fact .caption:empty { display: none; }
+.src { margin-top: 3px; font-size: 11.5px; color: var(--text-2); text-wrap: pretty; }
+.src a { color: inherit; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 2px; }
+.src a:hover { color: var(--text); text-decoration-color: currentColor; }
+#galaxyFactsBox { margin-top: 14px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+#galaxyFactsBox summary { display: flex; align-items: center; justify-content: space-between; min-height: 36px; cursor: pointer; list-style: none; }
+#galaxyFactsBox summary::-webkit-details-marker { display: none; }
+#galaxyFactsBox summary::after { content: ''; width: 7px; height: 7px; margin-right: 4px; border-right: 1.5px solid var(--text-2); border-bottom: 1.5px solid var(--text-2); transform: rotate(45deg) translate(-2px, -2px); transition: transform var(--ease); }
+#galaxyFactsBox[open] summary::after { transform: rotate(-135deg) translate(-2px, -2px); }
+#galaxyFacts { padding-bottom: 12px; }
+#galaxyFacts .fact:first-child { margin-top: 0; }
+#galaxyFacts .fact + .fact { border-top: 1px solid var(--line); padding-top: 10px; }
+
+#panelFoot { display: flex; flex: 0 0 auto; gap: 2px; padding: 6px 8px; border-top: 1px solid var(--line); }
 #panelFoot .btn { flex: 1; font-size: 11.5px; }
 
 /* ---- 右のカード（天体の情報・ミッションの計器） ---- */
@@ -238,6 +264,20 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; white-spa
 .presets button.active { color: var(--accent); background: var(--accent-soft); }
 #btnNow { flex: 0 0 auto; }
 
+/* ---- 銀河スケールの表示の間の下のバー（再生バーの代わり） ---- */
+#galaxyBar {
+  position: fixed; left: 50%; bottom: calc(14px + var(--safe-b)); transform: translateX(-50%); z-index: 20;
+  display: flex; align-items: center; gap: 12px; padding: 8px 12px; max-width: calc(100vw - 16px);
+}
+#galaxyRuler { display: flex; flex-direction: column; align-items: center; min-width: 220px; padding: 2px 8px 4px; }
+#galaxyRulerText { font-variant-numeric: tabular-nums; white-space: nowrap; }
+#galaxyRulerLine { display: block; height: 6px; margin-top: 4px; min-width: 2px; border: 1px solid var(--text); border-top: 0; }
+#galaxyTimeBox { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
+#galaxyTimeMid { width: 320px; min-width: 0; flex: 1 1 auto; padding: 0 4px; }
+#galaxyWhen { text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#galaxyNow, #galaxyExit { flex: 0 0 auto; }
+body.galaxy-mode #transport, body.galaxy-mode #labels, body.galaxy-mode #hint { display: none; }
+
 /* ---- ラベル（天体名など。絵の上に浮かべる） ---- */
 .label {
   position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; white-space: nowrap; will-change: transform;
@@ -253,7 +293,7 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; white-spa
 #hint { position: fixed; right: 14px; bottom: calc(12px + var(--safe-b)); z-index: 10; color: #8a8d96; font-size: 11.5px; pointer-events: none; max-width: 22vw; text-align: right; text-shadow: 0 0 4px #000; }
 
 /* 操作を隠して、絵だけにする（H）。戻すボタンだけを、じゃまにならない濃さで残す */
-body.ui-hidden #panel, body.ui-hidden .card, body.ui-hidden #transport, body.ui-hidden #hint { display: none !important; }
+body.ui-hidden #panel, body.ui-hidden .card, body.ui-hidden #transport, body.ui-hidden #galaxyBar, body.ui-hidden #hint { display: none !important; }
 #uiShow { position: fixed; right: 12px; bottom: calc(12px + var(--safe-b)); z-index: 20; background: var(--surface); color: var(--text-2); opacity: 0.55; transition: opacity var(--ease), color var(--ease); }
 #uiShow:hover, #uiShow:focus-visible { opacity: 1; color: var(--text); background: var(--surface); }
 #toast {
@@ -300,6 +340,10 @@ body.ui-hidden #panel, body.ui-hidden .card, body.ui-hidden #transport, body.ui-
   #uiHide { display: none; }
   #mission { width: auto; }
   #transport { left: 8px; right: 8px; transform: none; bottom: calc(8px + var(--safe-b)); gap: 4px; padding: 6px 8px; max-width: none; }
+  #galaxyBar { left: 8px; right: 8px; transform: none; bottom: calc(8px + var(--safe-b)); gap: 6px; padding: 6px 8px; max-width: none; }
+  #galaxyRuler { min-width: 0; flex: 1 1 auto; }
+  #galaxyTimeMid { width: auto; }
+  #galaxyNow, #galaxyExit { padding: 0 8px; }
   #speedBox { width: auto; }
   #speedVal { font-size: 11.5px; }
   .presets { display: none; }
