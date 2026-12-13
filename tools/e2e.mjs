@@ -12,6 +12,7 @@
 //   --eval 式               --shot の場面で、撮る前にページの中で実行する式（window.__app を使える）
 //   --wait ミリ秒           --shot の場面で、撮る前に待つ時間（既定 1500）
 //   --size 幅x高さ          画面の大きさ（既定 1280x800）
+//   --state                 撮った時の window.__app.state() を出す（場面の日時・向きを詰める時、check の値を決める時に）
 //
 // 確かめること（どの場面でも）: ページが「準備完了」（<html data-ready="1">）になる、コンソールにエラー・警告が無い、
 // CSP 違反が無い、このサーバー以外への通信が無い。場面ごとの check は、ページの中の window.__app を読んで判定する。
@@ -62,6 +63,16 @@ const SCENES = [
   { name: 'surface-night', what: '地表モード: 東京の夜（星座線つき）', query: '?t=2026-12-13T13:00Z&jump=1&surface=1&const=1&yaw=180&pitch=40', wait: 3000,
     // ISS の軌道のデータ（数百 KB）は、地表モードに入っただけでは読まない（スイッチ「ISS」を使った時だけ）
     check: s => (s.issSky.loaded ? 'スイッチ「ISS」を入れていないのに、ISS の軌道のデータを読んだ' : null) },
+  // 夜の地面と空（月明かり・街の灯り。state().ground は地面の地点の種類・街の灯り・地面に当たる月の光、moonPhase は月の位相角）
+  { name: 'surface-moon-sea', what: '地表モード: 満月の夜、相模湾の海の上から南の月を見る（月明かりの空と、海の上の月の光の筋）', query: '?t=2026-06-29T15:00Z&jump=1&surface=1&lat=35.22&lon=139.45&yaw=180&pitch=5&fov=80', wait: 6000,
+    check: s => (s.surface && s.ground?.kind === 'water' && s.moonPhase < 20 && s.ground.moon > 0.01
+      ? null : `地表 ${s.surface}・位相角 ${s.moonPhase}・地面 ${JSON.stringify(s.ground)}`) },
+  { name: 'surface-city-night', what: '地表モード: 新月の夜の東京、西の地平線（地面の街の灯りと、空の光のかすみ）', query: '?t=2026-12-09T12:00Z&jump=1&surface=1&yaw=270&pitch=3&fov=80', wait: 6000,
+    check: s => (s.surface && s.ground?.kind === 'land' && s.moonPhase > 160 && s.ground.cityNear > 0.005 && s.ground.moon === 0
+      ? null : `地表 ${s.surface}・位相角 ${s.moonPhase}・地面 ${JSON.stringify(s.ground)}`) },
+  { name: 'surface-coast', what: '地表モード: 九十九里の海岸の少し内陸から東南東を見る（手前の陸と、その先の海の境目）', query: '?t=2026-06-21T03:00Z&jump=1&surface=1&lat=35.52&lon=140.44&yaw=120&pitch=-4&fov=80', wait: 6000,
+    // 地点そのものは陸（4 km 東は海。海岸の確かさは、昼の画像の画素の大きさまで）
+    check: s => (s.surface && s.ground?.map && s.ground.kind === 'land' ? null : `地表 ${s.surface}・地面 ${JSON.stringify(s.ground)}`) },
   { name: 'eclipse-2012', what: '地表モード: 2012-05-21 東京の金環日食', query: '?t=2012-05-20T22:34Z&jump=1&surface=1&look=sun&fov=8', wait: 3000 },
   { name: 'search-solar', what: '「次の日食」を押す → 探索 → 移動 → 東京の 2030-06-01 の部分日食で止まる', query: '?t=2026-12-13T00:00Z&jump=1', wait: 30000,
     before: () => document.getElementById('evSolar').click(),
@@ -81,6 +92,59 @@ const SCENES = [
     check: s => (s.mission && s.focus?.type === 'body' && s.focus.i === 4 ? null : `ミッション ${s.mission}・注目 ${JSON.stringify(s.focus)}`) },
   { name: 'mission-earthset', what: 'アルテミス II: 地球の入り（月の縁に沈む地球。時刻は軌道から計算）', query: '?mission=earthset&mdt=150&mpause=1', wait: 9000,
     check: s => (s.mission ? null : 'ミッションが始まっていない') },
+  // 切り離した物は、自分の軌道で離れていく（js/mission/view.js の placeDebris。state().missionView.debris は、見えている物の位置と、
+  // クルーモジュールからの距離 [m]）。出来事の場面（mission=出来事）は、その何秒か前から始まる（view.js の STEP の lead）
+  { name: 'mission-srbsep', what: 'アルテミス II: ブースター分離の 2 秒後（2 本が左右へ離れていく）', query: '?mission=srbSep&mdt=14&mpause=1', wait: 9000,
+    check: s => {
+      const d = s.missionView?.debris ?? {}, L = d.srbL?.p, R = d.srbR?.p;
+      const gap = L && R ? Math.hypot(L[0] - R[0], L[1] - R[1], L[2] - R[2]) : 0;
+      // 付いている時の 2 本の軸の間は 約 12 m。分離用モーターで外へ押されて、2 秒後には 約 25 m に広がっている（2026-12-14 に測った値）
+      return L && R && gap > 16 && gap < 200 ? null : `切り離した物 ${JSON.stringify(s.missionView)}・2 本の間 ${gap.toFixed(1)} m`;
+    } },
+  { name: 'mission-prox', what: 'アルテミス II: ICPS のそばでの操縦の試験（上端の目標へ 約 30 ft まで寄った所。ICPS が目の前）', query: '?mission=icpsSep&mdt=2815&mpause=1', wait: 9000,
+    check: s => {
+      const icps = s.missionView?.debris?.icps;
+      return icps && icps.d !== null && icps.d < 40 ? null : `切り離した物 ${JSON.stringify(s.missionView)}`;
+    } },
+  // 再突入のバンク: 目標の側へ傾けて突入し、途中で 1 回だけ反対側へ切り替える（view.js の entryBank、artemis2.js の entryBankAt）。
+  // 切り替えの時刻は軌道の計算で決まるので、決め打ちせず、計算の記録（log.splash.bank）から探して、その前後へ移る
+  { name: 'mission-entry-bank1', what: 'アルテミス II: 再突入、バンクの切り替えの 30 秒前（はじめに傾けた側）', query: '?mission=entry&mpause=1', wait: 9000,
+    before: () => new Promise(resolve => {
+      const t0 = Date.now();
+      const poll = setInterval(() => {
+        const v = window.__app.mission;
+        if (!v.active && Date.now() - t0 < 60000) return;
+        clearInterval(poll);
+        const L = v.mission?.log.splash, side = L?.guide?.side;
+        const k = (L?.bank ?? []).findIndex(e => Number.isFinite(e[1]) && Math.sign(e[1]) === -side && Math.abs(e[1]) > 0.3);
+        if (k > 0) { window.__app.app.jumpTo(L.bank[k][0] - 30, { instant: true }); window.__app.app.setRunning(false); }
+        resolve();
+      }, 200);
+    }),
+    check: s => {
+      const m = s.missionView;
+      return m && m.bank !== null && Math.sign(m.bank) === m.side && Math.abs(m.bank) > 10 ? null : `再突入 ${JSON.stringify(m)}`;
+    } },
+  { name: 'mission-entry-bank2', what: 'アルテミス II: 再突入、バンクの切り替えの 30 秒後（反対側へ傾いている）', query: '?mission=entry&mpause=1', wait: 9000,
+    before: () => new Promise(resolve => {
+      const t0 = Date.now();
+      const poll = setInterval(() => {
+        const v = window.__app.mission;
+        if (!v.active && Date.now() - t0 < 60000) return;
+        clearInterval(poll);
+        const L = v.mission?.log.splash, side = L?.guide?.side;
+        const k = (L?.bank ?? []).findIndex(e => Number.isFinite(e[1]) && Math.sign(e[1]) === -side && Math.abs(e[1]) > 0.3);
+        if (k > 0) { window.__app.app.jumpTo(L.bank[k][0] + 30, { instant: true }); window.__app.app.setRunning(false); }
+        resolve();
+      }, 200);
+    }),
+    check: s => {
+      const m = s.missionView;
+      return m && m.bank !== null && Math.sign(m.bank) === -m.side && Math.abs(m.bank) > 10 ? null : `再突入 ${JSON.stringify(m)}`;
+    } },
+  { name: 'mission-cabin', what: 'アルテミス II: 機内（パイロットの席から左下を見る。機内灯あり。計器盤とスイッチ盤、隣の座席）', query: '?t=2026-04-03T06:00:00Z&mission=at&mcam=pilot&maz=-1.30&mel=-0.60&mzoom=90', wait: 9000,
+    check: s => (s.mission && /mcam=pilot/.test(s.share) && !/mlamp=0/.test(s.share) && s.view.kind === 'mission'
+      ? null : `ミッション ${s.mission}・リンク ${s.share}・視点 ${JSON.stringify(s.view)}`) },
   // 共有リンク: 開いた状態から作り直したリンクが、元と同じ状態を指す（構図・にじみ・降下帯の位置）
   { name: 'share-pose', what: '共有リンク: 土星を、決まった構図（カメラの向きと距離）・にじみの値で開く', query: '?t=2032-05-01T00:00:00Z&jump=1&real=1&focus=7&cam=0.03,0.012,-0.02&bloom=0.40', wait: 4000,
     check: s => {
@@ -101,6 +165,12 @@ const SCENES = [
   { name: 'iss-chase', what: 'ISS: 外から（昼の側。機体・太陽電池パドルの向き・影、地球の縁）', query: '?iss=1&t=2026-06-21T03:44:00Z', wait: 12000,
     check: s => (s.iss?.camera === 'chase' && /日なた/.test(s.iss.telemetry) && /実績/.test(s.iss.telemetry) && !s.running
       ? null : `ISS の表示 ${JSON.stringify(s.iss)}・再生 ${s.running}`) },
+  { name: 'iss-2012', what: 'ISS: 2012 年の構成（iss-chase と同じ視点。後から足された iROSA・BEAM・ナウカなどが無い）', query: '?iss=1&t=2012-06-21T03:44:00Z', wait: 12000,
+    check: s => (s.iss?.camera === 'chase' && s.time.startsWith('2012-06-21') && /実績/.test(s.iss.telemetry) && !s.running
+      ? null : `ISS の表示 ${JSON.stringify(s.iss)}・日時 ${s.time}・再生 ${s.running}`) },
+  { name: 'iss-night-moon', what: 'ISS: 満月の夜の側（外から見下ろす。月明かりの地表と雲、雲の下の街の灯り）', query: '?iss=1&t=2026-06-30T00:30:00Z&icam=chase&iel=0.8', wait: 12000,
+    check: s => (s.iss?.camera === 'chase' && /地球の影/.test(s.iss.telemetry) && s.moonPhase < 20
+      ? null : `ISS の表示 ${JSON.stringify(s.iss)}・位相角 ${s.moonPhase}`) },
   { name: 'iss-cupola', what: 'ISS: キューポラから見下ろす（窓枠・地表・雲の細部）', query: '?iss=1&t=2026-06-21T03:47:00Z&icam=cupola&iel=0.6', wait: 12000,
     check: s => (s.iss?.camera === 'inside' && s.iss.place === 'cupola' && s.view.kind === 'mission' ? null : `ISS の表示 ${JSON.stringify(s.iss)}・視点 ${JSON.stringify(s.view)}`) },
   { name: 'iss-sunrise', what: 'ISS:「次の日の出」→ 地球の影から出る 40 秒前へ移り、キューポラで太陽の出る向きを見る', query: '?iss=1&t=2026-06-21T03:00:00Z&igo=rise&ipause=1', wait: 12000,
@@ -172,6 +242,7 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--wait') opt.wait = Number(next());
   else if (a === '--size') opt.size = next().split('x').map(Number);
   else if (a === '--list') opt.list = true;
+  else if (a === '--state') opt.state = true;
   else { console.error(`不明な引数: ${a}`); process.exit(2); }
 }
 if (opt.list) {
@@ -306,6 +377,7 @@ async function runScene(chromiumPath, scene) {
     ])]);
     const { data } = await b.cdp.send('Page.captureScreenshot', { format: 'png' });
     await writeFile(join(SHOTS, `${scene.name}.png`), Buffer.from(data, 'base64'));
+    if (opt.state) console.log(`    state ${scene.name}: ${JSON.stringify(await b.evaluate('window.__app ? window.__app.state() : null'))}`);
     if (scene.check) {
       const state = await b.evaluate('window.__app ? window.__app.state() : null');
       const why = state ? scene.check(state) : '状態を読めない（window.__app が無い）';

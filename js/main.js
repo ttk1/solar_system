@@ -7,8 +7,10 @@ import { initIssSky } from './mission/issSky.js';
 import { initGalaxyPanel } from './ui/galaxyPanel.js';
 import { initGizmo } from './ui/gizmo.js';
 import { initCompass } from './ui/compass.js';
-import { BODIES, COMETS } from './sim/bodies.js';
+import { BODIES, COMETS, SUN, EARTH, MOON } from './sim/bodies.js';
 import { simToUnixMs } from './sim/constants.js';
+import { moonlightRatio } from './sim/moonlight.js';
+import { THREE } from './render/engine.js';
 
 const afterStart = initPanel();
 app.start();
@@ -19,6 +21,51 @@ const issSky = initIssSky();
 const galaxy = initGalaxyPanel();
 initGizmo();
 initCompass();
+
+// ---- 確認用の読み取り（下の state() が使う。どれも読むだけで、何も変えない） ----
+const round = (v, k = 1) => Math.round(v * k) / k;
+/** 地表の地面（地表モードと降下帯の間だけ）: 地点の種類、街の灯り、地面に当たる月の光、目の慣れの持ち上げ */
+function groundState() {
+  if (!app.S.surface && !app.approachState()) return null;
+  const g = app.ground, u = g.uniforms, m = u.uMoonCol.value;
+  return {
+    kind: g.kind, map: u.uHasMap.value === 1, lights: u.uHasLights.value === 1,
+    cityNear: round(g.cityNear, 1e4), cityFar: round(Math.max(...g.cityProfile), 1e4),
+    moon: round(Math.max(m.x, m.y, m.z), 1e4), eyeGain: round(g.eyeGain ?? 1, 100),
+  };
+}
+/**
+ * アルテミス II の表示（出している間だけ）: 段階・経過時間・再突入のバンク角と、切り離した物。
+ * 切り離した物は、js/mission/view.js の placeDebris が近景のシーンに置く部品の複製（名前は部品と同じ）。機体の入れ物は
+ * 光（噴射炎の照り返し）を持ち、複製の入れ物は部品の複製だけを持つので、それで見分ける。位置は近景のシーンの座標 [m]、
+ * d は機体のクルーモジュール（cm）からの距離 [m]（cm が見えていない時は null: 機内の視点、打ち上げ脱出システムに覆われている間）
+ */
+const DEBRIS_NAMES = ['srbL', 'srbR', 'core', 'icps', 'esm'];
+function missionState() {
+  if (!mission.active || !mission.mission) return null;
+  const m = mission.mission, t = app.sys.t, bank = m.entryBankAt(t);
+  const scene = app.engine.localScene;
+  const shown = o => { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true; };
+  let cm = null;
+  const debris = {};
+  for (const g of scene.children) {
+    if (!g.isGroup || !g.children.length) continue;
+    if (g.children.some(c => c.isLight)) {
+      const c = g.children.find(x => x.name === 'cm');
+      if (c && shown(c)) cm = c.getWorldPosition(new THREE.Vector3());
+    } else if (g.children.every(c => DEBRIS_NAMES.includes(c.name))) {
+      for (const c of g.children) if (shown(c)) debris[c.name] = { p: c.getWorldPosition(new THREE.Vector3()) };
+    }
+  }
+  for (const d of Object.values(debris)) { d.d = cm ? round(d.p.distanceTo(cm), 10) : null; d.p = d.p.toArray().map(v => round(v, 10)); }
+  return {
+    phase: document.getElementById('missionPhase').textContent,
+    met: document.getElementById('missionMet').textContent,
+    bank: bank === null ? null : round(bank * 180 / Math.PI, 10),
+    side: m.log.splash?.guide?.side ?? null,
+    debris,
+  };
+}
 
 // 確認用（tools/e2e.mjs と、ブラウザのコンソールから使う）
 window.__app = {
@@ -33,6 +80,12 @@ window.__app = {
     mission: mission.active,
     issSky: issSky.state,
     iss: iss.active ? { camera: iss.camera, place: iss.place, eye: iss.eye, telemetry: document.getElementById('issTelemetry').textContent } : null,
+    /** アルテミス II の表示の中身（上の missionState） */
+    missionView: missionState(),
+    /** 月の位相角 [度]（満月 0、新月 180）。夜の場面が狙った月齢かを確かめる */
+    moonPhase: round(moonlightRatio(app.sys.p, EARTH, MOON, SUN).alpha),
+    /** 地表の地面（上の groundState） */
+    ground: groundState(),
     milkyway: app.milkyway.mesh.visible,
     galaxyArrow: app.galaxyArrowVisible(),
     /** いまの状態から作った共有リンクの、? より後ろ（開いた時と同じ状態を指しているかを確かめる） */
