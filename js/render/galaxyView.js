@@ -16,7 +16,7 @@
 
 import * as THREE from '../../vendor/three/three.module.min.js';
 import { OrbitControls } from '../../vendor/three/OrbitControls.js';
-import { LOGDEPTH_VERT_PARS, LOGDEPTH_VERT, LOGDEPTH_FRAG_PARS, LOGDEPTH_FRAG } from './engine.js';
+import { LOGDEPTH_VERT_PARS, LOGDEPTH_VERT, LOGDEPTH_FRAG_PARS, LOGDEPTH_FRAG, NOISE_GLSL } from './engine.js';
 import {
   sunOrbit, orbitProperties, galaxyFacts, ARMS, BAR, DISK, MARKERS, SOURCES, armRadius, azimuthToXY,
   LY_PER_KPC, SOLAR_SYSTEM_AGE_MYR, SUN_NOW,
@@ -141,9 +141,10 @@ const POINT_VERT = /* glsl */`
     // 小さくなりすぎた粒は、大きさを保つ代わりに暗くする（遠くから見ても総光量が変わらないように）
     float k = clamp(px / 1.6, 0.05, 1.0);
     vColor *= k * k;
-    // 近すぎる粒は、大きな玉にせず、小さいまま暗くする（円盤の中から見た時に、目の前の粒で画面が埋まらないように）
-    vColor /= max(px / 16.0, 1.0);
-    gl_PointSize = clamp(px, 1.6, 16.0);
+    // 寄っても、粒は大きな玉にしない（細かい点のまま、暗くする）。数万光年の縮尺で、ぼやけた玉が画面を埋めて、
+    // 腕の濃淡が読めなくなっていた。腕の形は、下の「円盤の淡い光」が受け持つ
+    vColor /= pow(max(px / 4.0, 1.0), 0.45);
+    gl_PointSize = clamp(px, 1.6, 4.5);
     // 上下を誇張している間は、中心の膨らみ（バルジ・棒）を描かない（縦に伸びた柱に見えてしまうため）
     vColor *= mix(1.0, smoothstep(4.5, 6.5, length(position.xz)), step(2.5, uVScale));
     ${LOGDEPTH_VERT}
@@ -174,6 +175,7 @@ const GLOW_VERT = /* glsl */`
 `;
 const GLOW_FRAG = /* glsl */`
   ${LOGDEPTH_FRAG_PARS}
+  ${NOISE_GLSL}
   #define N_ARMS ${ARMS.length}
   uniform vec4 uArm[N_ARMS];     // (折れ目の方位 [rad], 折れ目の半径, tan(ピッチ・内), tan(ピッチ・外))
   uniform vec4 uArmExt[N_ARMS];  // (描く範囲の下端, 上端, 測定の下端, 上端) [rad]
@@ -187,7 +189,10 @@ const GLOW_FRAG = /* glsl */`
     float R = length(vG);
     float beta = atan(vG.y, -vG.x);
     // 腕
-    float arms = 0.0;
+    // 腕の光（arms）と、腕の内側の縁に沿った暗い筋（lane。塵の帯）。渦巻銀河の写真では、塵の筋は腕の内側
+    // （銀河中心の側）の縁に沿って見える。ここでは、腕の中心線から内側へ少しずらした細い帯を、暗くする場所にする。
+    // どちらも見た目の表現で、天の川銀河の塵の分布の測定に合わせたものではない
+    float arms = 0.0, lane = 0.0;
     for (int i = 0; i < N_ARMS; i++) {
       for (int k = -2; k <= 2; k++) {
         float b = beta + 6.2831853 * float(k);
@@ -210,8 +215,18 @@ const GLOW_FRAG = /* glsl */`
         float w = uArmW[i] * 1.6 + 0.12;
         float d = (R - Ra) / w;
         arms += exp(-d * d) * wt;
+        float dl = (d + 0.55) / 0.42;                 // 中心線から、幅の約半分だけ内側
+        lane += exp(-dl * dl) * wt;
       }
     }
+    // むら（数百〜数千光年の大きさ）: 腕の光を、かたまりの連なりにする。塵の筋も、途切れ途切れにする
+    float clump = fbm(vec3(vG * 1.6, 0.0));
+    float patchy = fbm(vec3(vG * 2.2, 3.1));
+    arms *= 0.55 + 0.9 * clump;
+    // （筋は、長いかたまりで途切れさせる。細かく途切れさせると、輪に沿った破線に見える）
+    lane = clamp(lane, 0.0, 1.0) * smoothstep(0.36, 0.6, patchy);
+    // 若い星の集まり（腕の上の、青白い小さなかたまり）
+    float knots = smoothstep(0.6, 0.82, fbm(vec3(vG * 3.3, 7.7))) * clamp(arms, 0.0, 1.0);
     float disc = exp(-R / ${DISK.scaleLength.toFixed(2)});
     // 棒とバルジ（棒の向きに引き伸ばした楕円）
     float ca = cos(uBarAngle), sa = sin(uBarAngle);
@@ -220,7 +235,10 @@ const GLOW_FRAG = /* glsl */`
     float bulge = exp(-R / 0.55);
     vec3 col = vec3(1.0, 0.86, 0.62) * (bar * 0.4 + bulge * 0.55)
              + vec3(0.92, 0.9, 0.82) * disc * 0.22
-             + vec3(0.6, 0.75, 1.0) * arms * (0.035 + disc * 0.5);
+             + vec3(0.5, 0.68, 1.0) * arms * (0.042 + disc * 0.55)
+             + vec3(0.72, 0.84, 1.0) * knots * (0.035 + disc * 0.25);
+    // 塵の筋は、円盤と腕の光を暗くする（中心の膨らみの近くでは弱める。加算で重ねる板なので、光を減らすことで表す）
+    col *= 1.0 - 0.5 * lane * smoothstep(1.5, 4.0, R);
     float edge = 1.0 - smoothstep(15.0, 19.5, R);
     // 真横に近い角度から見ると板が線になって不自然なので、傾きに応じて消す（厚みは粒が受け持つ）
     gl_FragColor = vec4(col * uGain * edge * uTilt * uFade, 1.0);
