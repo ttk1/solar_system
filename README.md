@@ -46,14 +46,13 @@ ES モジュールで書いてあるので、**ファイルを直接開く（`fi
 **手元で見る（Docker が要ります）**: このリポジトリのスクリプトは、Docker のコンテナの中で静的サーバーを動かします。Docker（Docker Desktop など）を入れて起動しておき、Git Bash などの bash から実行します。
 
 ```sh
-# 初回だけ: 使うイメージを取得する（版とダイジェストで固定してあるもの。scripts/_images.sh が正本）
-. scripts/_images.sh && docker pull "$NODE_IMAGE"
-
-bash scripts/serve.sh
-# → ブラウザで http://127.0.0.1:8000/ を開く（Ctrl+C で止める）
+bash scripts/pull-images.sh   # 初回だけ: 使う Docker イメージ（Node、約 170 MB）を取得する
+bash scripts/serve.sh         # → ブラウザで http://127.0.0.1:8000/ を開く（Ctrl+C で止める）
 ```
 
-スクリプトは、イメージを黙って取りに行きません（`--pull never`）。Docker が動いていない時・イメージが無い時は、その旨と取得のコマンドを表示して止まります。配信はこの PC の中（127.0.0.1）だけで、コンテナはリポジトリを読み取り専用で見ます。
+- `pull-images.sh` が取るのは、`scripts/_images.sh` に版とダイジェスト（中身のハッシュ）で固定した公式イメージだけです。既に手元にあれば何もしません。
+- `serve.sh` などのスクリプトは、イメージを黙って取りに行きません。Docker が動いていない時・イメージが無い時は、その旨と、上の取得のコマンドを表示して止まります。
+- 配信はこの PC の中（127.0.0.1）だけで、コンテナはリポジトリを読み取り専用で見ます。
 
 **Docker を使わない場合**: リポジトリのフォルダーをそのまま配信できる静的サーバーなら、何でも動きます（ビルドは要りません）。GitHub Pages などの静的ホスティングにも、リポジトリをそのまま置けば動きます。
 
@@ -240,7 +239,7 @@ https://ssd.jpl.nasa.gov/api/horizons.api?format=text&COMMAND='399'&EPHEM_TYPE='
 
 ## 開発
 
-Node や npm は使いません（依存もビルドもありません）。テストと画面の確認は、固定した Docker イメージの使い捨てコンテナで動かします（Docker が要ります）。イメージは 2 つで、初回だけ取得します（`. scripts/_images.sh && docker pull "$NODE_IMAGE" && docker pull "$PW_IMAGE"`。画面の確認に使う Playwright のイメージは数 GB あります）。
+Node や npm は使いません（依存もビルドもありません）。テストと画面の確認は、固定した Docker イメージの使い捨てコンテナで動かします（Docker が要ります）。イメージは 2 つで、初回だけ `bash scripts/pull-images.sh --all` で取得します（画面の確認に使う Playwright のイメージは約 2.5 GB あります）。
 
 ```sh
 bash scripts/test.sh    # 構文・import・同梱物のハッシュ・物理と暦とミッションのテスト

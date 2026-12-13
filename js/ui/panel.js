@@ -583,7 +583,16 @@ export function initPanel() {
     if (t && t.id !== 'clock') t.blur();
   });
 
-  $('hint').textContent = window.matchMedia('(pointer: coarse)').matches ? '' : '天体をクリックで注目 ・ ? で操作の一覧';
+  // 右下の一言は、いまの場面でできる操作に合わせる（タッチ端末では出さない）
+  const coarse = window.matchMedia('(pointer: coarse)').matches;
+  let hintShown = null;
+  const updateHint = () => {
+    const text = coarse ? '' : S.surface ? 'ドラッグで見回す ・ ホイールで望遠 ・ Esc で宇宙へ戻る'
+      : S.mission ? 'ドラッグで視点を回す ・ ホイールで寄る・引く ・ Esc で終える'
+        : '天体をクリックで注目 ・ ? で操作の一覧';
+    if (text !== hintShown) { hintShown = text; $('hint').textContent = text; }
+  };
+  updateHint();
 
   // 毎フレームの更新（時計）と、1 秒に数回の更新（情報カードなど）
   let acc = 0;
@@ -593,7 +602,7 @@ export function initPanel() {
     acc += dt;
     if (acc > 0.25) {
       acc = 0;
-      updateInfo(); updateSurfaceInfo();
+      updateInfo(); updateSurfaceInfo(); updateHint();
       const years = sys.t / YEAR;
       $('clockSub').textContent = S.galaxy ? (Math.abs(S.galaxy.tMyr) >= 0.05 ? '現在から数えた時間' : '銀河スケールの表示')
         : `2000 年から ${years >= 0 ? '+' : '−'}${Math.abs(years).toFixed(2)} 年` + (S.lagging && !S.jump ? ' ・ 計算の上限の速さで進行中' : '');

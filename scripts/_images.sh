@@ -26,15 +26,19 @@ need_image() {
     echo "Docker が起動していません。起動してから、もう一度実行してください。" >&2
     return 1
   fi
-  # 「名前:版@ダイジェスト」から、名前とダイジェストを取り出して、手元の一覧と突き合わせる
-  local repo=${1%%@*} digest=${1#*@}
-  repo=${repo%:*}
-  if ! docker image ls --digests --format '{{.Repository}}@{{.Digest}}' | grep -q -x -F -e "$repo@$digest"; then
+  if ! have_image "$1"; then
     {
       echo "使うイメージが手元にありません: $1"
-      echo "初めての時は、次のコマンドで取得してください（版とダイジェストで固定してあるので、取れるのはこの 1 つだけ）:"
-      echo "  docker pull $1"
+      echo "初めての時は、次のコマンドで取得してください（固定してある版だけを取ります）:"
+      if [ "$1" = "$PW_IMAGE" ]; then echo "  bash scripts/pull-images.sh --all"; else echo "  bash scripts/pull-images.sh"; fi
     } >&2
     return 1
   fi
+}
+
+# $1 のイメージが手元にあれば 0。「名前:版@ダイジェスト」から名前とダイジェストを取り出して、手元の一覧と突き合わせる
+have_image() {
+  local repo=${1%%@*} digest=${1#*@}
+  repo=${repo%:*}
+  docker image ls --digests --format '{{.Repository}}@{{.Digest}}' | grep -q -x -F -e "$repo@$digest"
 }

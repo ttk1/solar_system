@@ -161,6 +161,7 @@ NASA/JPL の実データを初期値に、太陽系の天体の運動を重力�
 | コミット前の検査を有効にする（クローンごとに 1 回。確認が出る） | `git config core.hooksPath .githooks` |
 | 秘密情報の検査を手で走らせる | `sh scripts/check-secrets.sh --staged` |
 | 手元のイメージを見る | `docker image ls --digests`（`docker inspect` は使わない） |
+| 固定したイメージを取得する（クローンした人が初回に実行する。Claude は、手元に無ければユーザーに伝えて、頼まれた時だけ実行する） | `bash scripts/pull-images.sh`（`--all` で Playwright も） |
 | 停止したまま残ったコンテナを見る | `docker ps -a --filter label=solar_system` |
 
 ## はまりどころ
