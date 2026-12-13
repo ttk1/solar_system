@@ -74,13 +74,51 @@ test('地球の入りと出: 月の裏で地球が隠れる区間が、最接近
 test('帰還: 再突入の時刻と速さ、着水の時刻と場所が実績と合う', () => {
   const miss = groundDistance(L.splash.lat, L.splash.lon, SPLASH.lat, SPLASH.lon) / 1000;
   console.log(`  再突入 ${iso(L.entry.t)}・${(L.entry.speed / 1000).toFixed(2)} km/s、着水 ${iso(L.splash.t)}・`
-    + `北緯 ${L.splash.lat.toFixed(2)}° 西経 ${(-L.splash.lon).toFixed(2)}°（実際の地点から ${miss.toFixed(0)} km）、最大 ${L.splash.peakG.toFixed(1)} G`);
+    + `北緯 ${L.splash.lat.toFixed(2)}° 西経 ${(-L.splash.lon).toFixed(2)}°（実際の地点から ${miss.toFixed(1)} km。`
+    + `進路に沿って ${(L.splash.alongMiss / 1000).toFixed(1)} km・横 ${(L.splash.crossMiss / 1000).toFixed(1)} km）、最大 ${L.splash.peakG.toFixed(2)} G`);
   near((L.entry.t - utc('2026-04-10T23:53:00Z')) / 60, 0, 1.5, '再突入の時刻の差 [分]（実績 23:53 UTC）');
   near(L.entry.speed / 1000, 11.0, 0.15, '再突入の速さ [km/s]（報道 約 11.0 km/s）');
   assert.ok(L.splash.ok, '再突入の誘導の求解が収束しない');
-  near(L.splash.t - SPLASH.t, 0, 20, '着水の時刻の差 [秒]（実績 00:07:27 UTC）');
-  assert.ok(miss < 80, `着水地点の差 ${miss} km`);
-  assert.ok(L.splash.peakG < 5, `再突入の最大加速度 ${L.splash.peakG} G`);
+  near(L.splash.t - SPLASH.t, 0, 5, '着水の時刻の差 [秒]（実績 00:07:27 UTC）');
+  // 実績の地点は 0.1° 刻み（約 10 km の升目）でしか分かっていないので、それより細かく合わせる意味は無い
+  assert.ok(miss < 3, `着水地点の差 ${miss} km`);
+  // NASA は、計画した再突入で乗員が受ける加速度を「最大 3.9 G」としている
+  assert.ok(L.splash.peakG < 3.9, `再突入の最大加速度 ${L.splash.peakG} G`);
+});
+
+test('帰還: パラシュートを開く時刻と着水の速さが、NASA の計画と合う', () => {
+  // 計画（NASA「NASA Answers Your Most Pressing Artemis II Questions」）: 減速用 8:03 p.m. EDT・主 8:04 p.m. EDT
+  // （分の単位。00:03・00:04 UTC）、着水は 20 mph（8.9 m/s）
+  const s = L.splash;
+  console.log(`  減速用 ${iso(s.drogueT)}、主パラシュート ${iso(s.mainT)}（着水まで ${((s.t - s.mainT) / 60).toFixed(1)} 分）、`
+    + `着水の速さ ${s.splashSpeed.toFixed(2)} m/s`);
+  near((s.drogueT - utc('2026-04-11T00:03:30Z')) / 60, 0, 1, '減速用パラシュートの時刻 [分]（計画 00:03 UTC 台）');
+  near((s.mainT - utc('2026-04-11T00:04:30Z')) / 60, 0, 1, '主パラシュートの時刻 [分]（計画 00:04 UTC 台）');
+  near(s.splashSpeed, 8.94, 0.3, '着水の速さ [m/s]（計画 20 mph）');
+  assert.equal(phaseAt(mission, s.drogueT - 5).name, '大気圏再突入');
+  assert.equal(phaseAt(mission, s.drogueT + 5).name, 'パラシュート降下');
+});
+
+test('帰還: 再突入の横方向の誘導 — バンクを左右に切り替え、大気の外へ跳ね上がらない', () => {
+  const g = L.splash.guide, tRev = L.entry.t + g.rev[0];
+  console.log(`  浅く上る ${g.until.toFixed(0)} 秒、後半の減速 ${g.g.toFixed(2)} G、初めは${g.side > 0 ? '右' : '左'}へ傾け、`
+    + `突入から ${g.rev[0].toFixed(0)} 秒で切り替え`);
+  // 切り替えの前後で、傾ける向きの左右が入れ替わる
+  const before = mission.entryBankAt(tRev - 10), after = mission.entryBankAt(tRev + 30);
+  assert.ok(before !== null && after !== null, '切り替えの前後でバンク角が引けない');
+  assert.ok(Math.sign(before) === g.side && Math.sign(after) === -g.side, `切り替えの前 ${before}・後 ${after} rad`);
+  assert.equal(mission.entryBankAt(L.entry.t - 10), null, '突入の前にバンク角がある');
+  assert.equal(mission.entryBankAt(L.splash.t - 60), null, 'パラシュートの降下中にバンク角がある');
+  // アルテミス II はスキップ（大気の外へいったん出る）をしなかった。突入から最初に深く潜った後も、大気の中（高度 80 km 未満）に留まる
+  let lowest = Infinity, maxAfter = 0, rising = false;
+  for (let t = L.entry.t; t < L.entry.t + 400; t += 2) {
+    const h = alt(t);
+    if (!rising && h < lowest) lowest = h;
+    else if (h > lowest + 500) rising = true;
+    if (rising) maxAfter = Math.max(maxAfter, h);
+  }
+  console.log(`  最初に潜った高度 ${(lowest / 1000).toFixed(1)} km、その後の最高 ${(maxAfter / 1000).toFixed(1)} km`);
+  assert.ok(maxAfter < 80e3, `再突入の途中で高度 ${maxAfter} m まで上がった`);
 });
 
 test('記録の連続性: 位置が飛ばない（噴射の瞬間を除き、10 秒ごとの移動が速さと合う）', () => {

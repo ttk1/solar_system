@@ -15,6 +15,7 @@
 | B-PRB | NASA のブログ（近地点上昇噴射の完了）— https://www.nasa.gov/blogs/missions/2026/04/02/artemis-ii-flight-update-perigee-raise-burn-complete/ |
 | B-TLI | NASA のブログ（月遷移噴射の完了）— https://www.nasa.gov/blogs/missions/2026/04/02/artemis-ii-flight-day-2-orion-completes-tli-burn-crew-begins-journey-to-the-moon/ |
 | B-FB | NASA のブログ（月フライバイ）— https://www.nasa.gov/blogs/missions/2026/04/06/artemis-ii-flight-day-6-crew-wraps-historic-lunar-flyby/ |
+| NA | NASA の記事「NASA Answers Your Most Pressing Artemis II Questions」（帰還の計画の時刻表）— https://www.nasa.gov/missions/nasa-answers-your-most-pressing-artemis-ii-questions/ |
 | REC | NASA の画像の説明（回収）— https://www.nasa.gov/image-detail/artemis-ii-recovery-113/ |
 | R-CS | NASA の Orion リファレンス「Crew Systems」— https://www.nasa.gov/reference/crew-systems/ |
 | R-CM | NASA の Orion リファレンス「Crew Module」— https://www.nasa.gov/reference/crew-module/ |
@@ -45,6 +46,7 @@
 | 帰りの軌道修正 | RTC-1 04-08 00:03（0.49 m/s）、RTC-2 04-10 02:53（1.62 m/s）、RTC-3 04-10 18:53（1.28 m/s） | H | `EV.rtc`（RTC-1 だけを再現） |
 | サービスモジュールの分離 | 04-10 23:33 | H | `EV.smSep` |
 | 大気圏再突入 | 04-10 23:53、高度 122 km | H | `EV.entry`、`TARGET.entry` |
+| パラシュート（計画） | 減速用 約 22,000 ft、主 約 6,000 ft、着水 20 mph（下の「再突入の誘導」） | NA | `CHUTE_DROGUE`、`CHUTE_MAIN`、`BETA_MAIN` |
 | 着水 | 04-11 00:07:27、北緯 32.3°・西経 117.8°（サンディエゴの南西沖）。回収船 USS John P. Murtha。全経過 9 日 1 時間 32 分 15 秒 | 時刻と位置は WP、回収船は REC | `SPLASH` |
 | 軌道の起点（状態ベクトル） | 04-02 02:04・07:00・13:00、04-03 00:00（いずれも TDB） | H | `ANCHOR` |
 
@@ -151,6 +153,53 @@
 - 機内（パイロットの視点）は、選んだ天体へ窓の正面を向ける作りのままで、上の姿勢とはつながっていない（月の観測の時間帯だけは、実際にも窓が月を向いていた）。
 - 太陽電池パドルは、実機でも 2 軸で太陽を追う（ESA「European Service Module: Power」 https://www.esa.int/Science_Exploration/Human_and_Robotic_Exploration/Orion/European_Service_Module_Power ）。
 - 月遷移噴射の長さは、NASA のブログが 5 分 50 秒、カナダ宇宙庁のまとめが 6 分 5 秒で、食い違っている（このアプリは HORIZONS のイベント表の時刻を使っている）。
+
+## 再突入の誘導（`flyEntry`）
+
+高度 122 km（400,000 ft）から着水までを、空気抵抗と揚力で計算している。誘導則そのもの（実機の PredGuid）は再現していない。実機と同じ「操り方の形」（揚力の向きを、機体を傾けて変える）を使い、実績の着水の時刻と地点に合うよう、その場で解いている。
+
+### 資料で確かめたこと
+
+| 事実 | 出典 |
+| --- | --- |
+| Orion の再突入の誘導は、カプセルの形が生む揚力と抗力で減速し、「揚力の向きを回して、左右・上下に進む」 | NASA の技術報告「Historical Retrospective on Orion GNC Design」（AAS 24-171）— https://ntrs.nasa.gov/citations/20240001457 |
+| 誘導は、進路に沿った距離（縦）と横のずれ（横）を分けて扱う。横は、バンクの切り替え（bank reversal）で横のずれと向きの誤差を抑える（Apollo の横の論理と同じで、許す幅の定義だけ変えたもの）。Orion の揚抗比は Apollo より小さい | NASA の技術報告「Orion Artemis I Entry Performance」（AAS 24-174）— https://ntrs.nasa.gov/citations/20240000024 |
+| アルテミス I では、切り替えは 6 回（突入から 115・390・713・793・827・864 秒に始まった）。切り替えの時の回る速さは ±15°/s。切り替えは、どれも近い側へ回った | 同上（AAS 24-174） |
+| アルテミス II は、スキップ（大気の外へいったん出る）をしない軌道に変えた（アルテミス I の耐熱シールドの損耗への対策。進路に沿って飛べる最大の距離を短くした） | NTRS の要旨「Under Pressure: The Artemis I Heatshield Char Loss Investigation and Artemis II's Successful Entry」— https://ntrs.nasa.gov/citations/20260006849 、NASA「Rigorous Analysis Confirms NASA's Artemis II Heat Shield Performance」— https://www.nasa.gov/missions/artemis/artemis-2/rigorous-analysis-confirms-nasas-artemis-ii-heat-shield-performance/ |
+| 計画した再突入で、乗員が受ける加速度は最大 3.9 G。突入は高度 400,000 ft・音速の約 35 倍 | NA |
+| パラシュートの計画: 8:03 p.m. EDT に「Around 22,000 feet in altitude, the drogue parachutes will deploy」、8:04 p.m. に「At around 6,000 feet, the drogues will release, and the three main parachutes will deploy, reducing Orion's speed to less than 136 mph」、8:07 p.m. に「Slowing to 20 mph, Orion will splash down」。突入は 7:53 p.m. | NA（2026-12-14 に開いて確かめた） |
+| 予定の着水地点から 0.59 マイル（約 0.95 km）の所に着水した | 上の「Rigorous Analysis …」 |
+
+### このアプリのモデル
+
+- **揚力**: 大きさは揚抗比 0.27 で一定。機体を速度のまわりに傾ける角（バンク角）で、上向きの分（cos）と横向きの分（sin）に分ける。上向きの分は、これまでの縦の誘導（前半は高度の変化を一定に保って浅く上り、後半は減速を一定に保つ）が決め、そこからバンク角の大きさが決まる。左右のどちらへ傾けるかは、縦とは別に選ぶ（実機と同じく、縦と横を分けて扱う）。
+- **横の誘導**: 初めに目標のある側へ傾けて突入し、途中で 1 回だけ左右を切り替える。切り替えは 15°/s で、近い側を回る（どちらもアルテミス I の実績に合わせた）。
+- **解き方**: 未知数 3 つ（浅く上る長さ・後半の減速・切り替えの時刻）を、条件 3 つ（着水の時刻、突入点から実際の着水地点へ向かう大円に沿った距離、そこからの横のずれ）からニュートン法で解く。出発点は、残差の地形を総当たりで見て決めた: 前の 2 つは、解の近く（`ENTRY_GUESS`）。初めに傾ける側は、切り替えずに右・左へ傾けたまま飛んだ 2 本の横のずれから、目標のある側。切り替えの時刻は、浅く上る間が終わった後を 30 秒ごとに試し、横のずれの符号が変わる所。浅く上る間に切り替えると、揚力が真上を通る間に大気の外へ跳ね上がる解があるので、そこは探さない。
+- **パラシュート**: NA の計画の高さで開く。減速用は 22,000 ft（6,706 m）、主パラシュートは 6,000 ft（1,829 m。同時に減速用を外す）。主パラシュートの下の弾道係数は、海面での終端速度が NA の 20 mph（8.94 m/s）になる値（5.0 kg/m²）にした。減速用の下の弾道係数（75 kg/m²）と、開ききるまでに降りる高さ（減速用 1,600 m、主 400 m）は推定。
+- **結果**（2026-12-14 に測った値）:
+
+  | | このアプリ | NASA |
+  | --- | --- | --- |
+  | 着水 | 00:07:27.0 UTC、北緯 32.30°・西経 117.80°（実際の地点から 0.1 km） | 00:07:27 UTC、北緯 32.3°・西経 117.8°（実績） |
+  | 最大の加速度 | 3.07 G | 最大 3.9 G（計画） |
+  | 減速用パラシュート | 00:03:01 UTC（突入から 9 分 27 秒）、その時の速さ 115 m/s | 8:03 p.m. EDT = 00:03 UTC 台（計画） |
+  | 主パラシュート | 00:04:37 UTC、その時の降下率 38 m/s（86 mph） | 8:04 p.m. EDT = 00:04 UTC 台、136 mph 未満へ（計画） |
+  | 主パラシュートの下の降下 | 2 分 50 秒 | 8:04 → 8:07 p.m.（約 3 分、計画） |
+  | 着水の速さ | 8.94 m/s（20.0 mph） | 20 mph（計画） |
+
+  誘導の解は、初めは右へ傾け、突入から 約 281 秒で左へ切り替える。飛行中の横のずれは最大 約 24 km。最初に高度 約 63 km まで潜った後、65 km まで浅く上ってから降りる（大気の外へは出ない。スキップをしなかった実績と矛盾しない）。NASA の計画の時刻は分の単位で、実際の時刻ではないので、分の中のどこかまでは比べられない。
+- **前の版との違い**: パラシュートを、根拠の分からない高さ（減速用 7.6 km・主 2.9 km、海面で 8.6 m/s）で開いていた時は、減速用が 00:02:29、主が 00:03:55 で、計画より 1 分ほど早く、最大の加速度は 3.71 G だった。パラシュートの区間が短くなったぶん、着水の時刻に合わせるには大気圏の中を長く飛ぶ必要があり、後半の減速の目標が 3.4 G から 2.7 G に下がった。
+- **積分の刻み**: 刻みを倍・半分・4 分の 1 にしても、着水地点は 0.5 km 以内しか動かない。浅く上る間から後半への移り変わりと、誘導の終わり（秒速 600 m）で揚力を抜く所は、刻みの途中で段がつかないよう、なめらかにつないである（段があると、未知数を少し動かした時に着水地点が刻みの幅でがたつき、解けなかった）。
+
+### 推定・簡略化した所
+
+- **揚抗比 0.27** の出典は確かめていない（AAS 24-174 は「Apollo より小さい」とだけ書き、値は載せていない）。
+- **切り替えの回数**: 実機は、横のずれが許す幅（速さとともに狭まる）の端に届くたびに切り替える（アルテミス I は 6 回）。このアプリは 1 回で、その時刻を解いて決める。そのため、途中の横のずれは実機より大きいかもしれない。アルテミス II の実際の切り替えの回数と時刻は、見つけた資料には無い。
+- **縦の誘導**は実機の段階（PredGuid の 6 つの段階）を再現していない。揚力を真上・真下へ向けきる時間が長い（突入から 約 2 分は真上、その後 約 2 分は真下）。その間は横へ揚力を使わない。
+- **誘導の終わり**: 実機は極超音速から亜音速まで傾けて誘導する（AAS 24-174）。このアプリは、大気に対して秒速 600 m より遅くなったら揚力を数えない。
+- **パラシュートの開き方**: 開く間は弾道係数を高さに対して直線で変えているだけで、段階的に開く（reefing）様子や、前方の覆い（forward bay cover）を外す手順は計算していない。減速用の下の降下率（主を開く時に 38 m/s）は、NA の「136 mph（61 m/s）未満」を満たすことだけを確かめた。
+- **最大の加速度**: パラシュートの時刻を計画に合わせた結果、3.07 G になった。NA の 3.9 G は計画の上限で、実際の最大値は見つけた資料には無い。
+- **着水地点の精度**: 実際の地点は 0.1° 刻み（WP）でしか分かっていないので、「0.1 km」は、その丸めた点に合わせた差。
 
 ## 機内の表示の単位
 

@@ -342,20 +342,58 @@ export function ascentVehicle(s) { return slsAt(s); }
 // ---------------------------------------------------------------------------
 /**
  * 高度 122 km から着水まで。カプセル（弾道係数 約 370 kg/m²、揚抗比 0.27）が、空気抵抗と揚力で減速し、
- * 高度 7.6 km で減速用、2.9 km で主パラシュートを開く。
+ * 高度 CHUTE_DROGUE で減速用、CHUTE_MAIN で主パラシュートを開く。
  *
- * 誘導: 揚力の向き（上か下か）を操る。突入してから guide.until 秒までは、高度の変化を ENTRY_CLIMB に保つ
- * （最初の減速のあと、高い所を浅く上りながら距離を稼ぐ。実機の「スキップ」に当たる）。そのあとは、減速を
- * guide.g [G] に保って降りる。揚力を上向きのままにすると大気の上へ跳ね返ったまま戻らず、下向きのままだと
- * 減速がきつすぎる。until と g の 2 つを、着水までの距離と時刻が実績に合うよう解く。
- * @returns {{t:number, lat:number, lon:number, peakG:number}}
+ * 誘導: 実機（Apollo・Orion）と同じく、揚力の大きさは変えられない（揚抗比は形と姿勢で決まる）ので、機体を
+ * 速度のまわりに傾けて（バンク角）、揚力のうち上向きの分を操る。残りは横向きの分になる。
+ * - 上下（進路に沿った距離）: 突入してから guide.until 秒までは、高度の変化を ENTRY_CLIMB に保つ
+ *   （最初の減速のあと、大気の中を浅く上りながら距離を稼ぐ。大気の外へは出ない）。そのあとは、減速を
+ *   guide.g [G] に保って降りる。揚力を上向きのままにすると大気の上へ跳ね返ったまま戻らず、下向きのままだと
+ *   減速がきつすぎる。上向きの分の大きさ ld から、バンク角の大きさ acos(ld / ENTRY_LD) が決まる。
+ * - 左右（横のずれ）: バンク角の左右は、上下の制御とは別に選べる。guide.side（+1 = 右、−1 = 左）の側へ傾けて
+ *   突入し、guide.rev の時刻（突入からの秒）ごとに左右を入れ替える（バンクの切り替え）。切り替えは、
+ *   ENTRY_ROLL_RATE で、近い側を回って傾け直す（アルテミス I の実績と同じ）。
+ * until・g・切り替えの時刻を、着水の時刻と地点（進路に沿った距離と、横のずれ）が実績に合うよう解く。
+ * @returns {{t:number, lat:number, lon:number, peakG:number, drogueT:number, mainT:number, splashSpeed:number, bank?:number[][]}}
+ *   drogueT・mainT は減速用・主パラシュートを開いた時刻、splashSpeed は着水の時の、海面に対する速さ [m/s]
+ *   bank は record を渡した時だけ: [時刻, バンク角 rad] の列（0 = 揚力が真上、正 = 大気に対する進行方向の右へ傾ける。
+ *   誘導していない間は NaN）
  */
 const ENTRY_CLIMB = 40;     // 前半に保つ高度の変化 [m/s]（浅く上る）
-export function flyEntry(eph, t0, y0, record, guide = { until: 135, g: 4 }) {
+const ENTRY_LD = 0.27;      // 揚抗比
+const ENTRY_ROLL_RATE = 15 * DEG;   // バンクの切り替えの速さ [rad/s]（アルテミス I の実績。docs/mission.md の「再突入の誘導」）
+const ENTRY_BLEND = 10;     // 前半から後半へ移る時間 [s]
+// パラシュート。NASA「NASA Answers Your Most Pressing Artemis II Questions」
+// （https://www.nasa.gov/missions/nasa-answers-your-most-pressing-artemis-ii-questions/）の計画:
+// 「Around 22,000 feet in altitude, the drogue parachutes will deploy」「At around 6,000 feet, the drogues will
+// release, and the three main parachutes will deploy, reducing Orion's speed to less than 136 mph」
+// 「Slowing to 20 mph, Orion will splash down」
+const CHUTE_DROGUE = 22000 * 0.3048;   // 減速用を開く高度 [m]
+const CHUTE_MAIN = 6000 * 0.3048;      // 減速用を外し、主パラシュートを開く高度 [m]
+// 弾道係数 [kg/m²]（質量 ÷ (抗力係数 × 面積)。空気抵抗の加速度 = 動圧 ÷ 弾道係数）
+const BETA_CAPSULE = 370;   // カプセルだけ（推定）
+const BETA_DROGUE = 75;     // 減速用パラシュートの下（推定。主パラシュートを開く時の降下率が 約 40 m/s = 時速 90 マイルになる値）
+const BETA_MAIN = 5.0;      // 主パラシュートの下。海面での終端速度が 20 mph（8.9 m/s）になる値
+const DROGUE_SPAN = 1600;   // 減速用が開ききるまでに降りる高さ [m]（推定）
+const MAIN_SPAN = 400;      // 主パラシュートが開ききるまでに降りる高さ [m]（推定。段階的に開く間の 約 15 秒）
+export function flyEntry(eph, t0, y0, record, guide = { until: 135, g: 4, side: 1, rev: [] }) {
   const y = Float64Array.from(y0);
   const pole = earthPole(t0, [0, 0, 0]), w = 7.2921159e-5;
-  const vRel = [0, 0, 0], up = [0, 0, 0], lift = [0, 0, 0];
-  let peakG = 0;
+  const vRel = [0, 0, 0], up = [0, 0, 0], lift = [0, 0, 0], side = [0, 0, 0];
+  const rev = guide.rev ?? [], side0 = guide.side ?? 1;
+  let peakG = 0, bankNow = 0;
+  // 時刻 tt で傾けている向き [rad、−π〜π]。cmd はバンク角の大きさ（0〜π）。切り替えの最中は、近い側
+  // （cmd が 90° より小さければ揚力が真上を向く側、大きければ真下を向く側）を回って反対の側へ移る
+  const bankAt = (tt, cmd) => {
+    const s = tt - t0;
+    let sgn = side0, last = -Infinity;
+    for (const r of rev) if (s >= r) { sgn = -sgn; last = r; }
+    const turned = ENTRY_ROLL_RATE * (s - last);
+    if (!(turned < 2 * Math.PI)) return sgn * cmd;
+    if (cmd <= Math.PI / 2) return -sgn * Math.max(cmd - turned, -cmd);
+    const a = Math.min(cmd + turned, 2 * Math.PI - cmd);
+    return -sgn * (a > Math.PI ? a - 2 * Math.PI : a);
+  };
   const lerp = (a, b, x) => a + (b - a) * Math.max(0, Math.min(1, x));
   const extra = (tt, yy, acc) => {
     const h = norm(yy) - R_EARTH;
@@ -363,45 +401,79 @@ export function flyEntry(eph, t0, y0, record, guide = { until: 135, g: 4 }) {
     vRel[1] = yy[4] - w * (pole[2] * yy[0] - pole[0] * yy[2]);
     vRel[2] = yy[5] - w * (pole[0] * yy[1] - pole[1] * yy[0]);
     const v = norm(vRel) || 1;
-    // 弾道係数 [kg/m²]: カプセル → 減速用パラシュート → 主パラシュート（終端速度 約 8 m/s）。開く間はなめらかに変える
-    // 減速用（時速 約 160 km まで）は高度 7.6 km から、主パラシュートは 2.9 km から段階的に開き、1.3 km で開ききる
-    const beta = h > 7600 ? 370 : h > 6000 ? lerp(75, 370, (h - 6000) / 1600) : h > 2900 ? 75 : lerp(4.6, 75, (h - 1300) / 1600);
+    // 弾道係数: カプセル → 減速用パラシュート → 主パラシュート。開く間はなめらかに変える
+    const beta = h > CHUTE_DROGUE ? BETA_CAPSULE
+      : h > CHUTE_MAIN ? lerp(BETA_DROGUE, BETA_CAPSULE, (h - (CHUTE_DROGUE - DROGUE_SPAN)) / DROGUE_SPAN)
+        : lerp(BETA_MAIN, BETA_DROGUE, (h - (CHUTE_MAIN - MAIN_SPAN)) / MAIN_SPAN);
     const q = 0.5 * airDensity(Math.max(h, 0)) * v * v;
     const drag = q / beta;
-    // 揚力: 速度に直交する、上向きの向き
+    // 揚力の基準の向き: 速度に直交する上向き（lift）と、進行方向の右（side = 速度 × 上）
     unit(yy, up);
     const d = dot(up, vRel) / v;
     for (let k = 0; k < 3; k++) lift[k] = up[k] - d * vRel[k] / v;
     unit(lift, lift);
+    cross(vRel, lift, side); unit(side, side);
     // 保ちたい減速 [m/s²]。減速が足りなければ揚力を下へ（濃い大気へ潜る）、強すぎれば上へ。
     // 第 2 項は揺れ止め: 減速を一定に保つのに要る降下率（速度が落ちるぶん、少しずつ潜る）からのずれを戻す
     const want = guide.g * G0;
     const sinkEq = -2 * 7000 * want / v;
     const hold = (sinkEq - d * v) / 150;
-    let ld = 0;
-    if (h > 7600 && v > 600) {
+    // 誘導は、極超音速の間だけ（減速用パラシュートを開く前）。それより後は揚力を数えない
+    let lv = 0, ll = 0;
+    bankNow = NaN;           // 誘導していない間
+    if (h > CHUTE_DROGUE && v > 600) {
       // 前半（guide.until 秒まで）: 高度の変化を ENTRY_CLIMB に保つ（引き起こして、浅く上る）
-      // 後半: 減速を guide.g に保つ
-      ld = tt - t0 < guide.until ? ((guide.climb ?? ENTRY_CLIMB) - d * v) / 150 : 1.5 * (drag / want - 1) + hold;
-      ld = Math.max(-0.27, Math.min(0.27, ld));
+      // 後半: 減速を guide.g に保つ。切り替えは ENTRY_BLEND 秒かけてなめらかに（積分の刻みの途中で
+      // 段がつくと、until を少し動かした時の着水地点が刻みの幅でがたつき、解けなくなる）
+      const wHold = Math.max(0, Math.min(1, (tt - t0 - guide.until) / ENTRY_BLEND + 0.5));
+      let ld = (1 - wHold) * ((guide.climb ?? ENTRY_CLIMB) - d * v) / 150 + wHold * (1.5 * (drag / want - 1) + hold);
+      ld = Math.max(-ENTRY_LD, Math.min(ENTRY_LD, ld));
+      bankNow = bankAt(tt, Math.acos(ld / ENTRY_LD));
+      // 誘導の終わり（秒速 600 m）へ向けて、揚力を 100 m/s かけて抜く（同じく、段をつけない）
+      const fade = Math.min(1, (v - 600) / 100);
+      lv = fade * ENTRY_LD * Math.cos(bankNow); ll = fade * ENTRY_LD * Math.sin(bankNow);
     }
-    for (let k = 0; k < 3; k++) acc[k] = -drag * vRel[k] / v + drag * ld * lift[k];
-    const g = drag * Math.hypot(1, ld) / G0;
+    for (let k = 0; k < 3; k++) acc[k] = -drag * vRel[k] / v + drag * (lv * lift[k] + ll * side[k]);
+    const g = drag * Math.hypot(1, lv, ll) / G0;
     if (g > peakG) peakG = g;
   };
   let t = t0;
+  const bank = record ? [] : null, tmp = [0, 0, 0];
+  const noteBank = () => { if (bank) { extra(t, y, tmp); bank.push([t, bankNow]); } };
   if (record) record.push([t, y[0], y[1], y[2], y[3], y[4], y[5]]);
+  noteBank();
+  let drogueT = NaN, mainT = NaN;
+  // 高度 level を下へ横切った時刻（刻みの間を線形に補う）
+  const crossed = (level, h0, h1, ta) => (h0 >= level && h1 < level ? ta + (t - ta) * (h0 - level) / (h0 - h1) : NaN);
   while (norm(y) > R_EARTH && t < t0 + 3600) {
-    const h = norm(y) - R_EARTH;
-    const dt = h > 60000 ? 1 : h > 3000 ? 0.5 : 0.25;
+    const h = norm(y) - R_EARTH, ta = t;
+    const dt = (h > 60000 ? 1 : h > 3000 ? 0.5 : 0.25) * (guide.stepScale ?? 1);
     rk4(eph, t, y, dt, extra);
     t += dt;
+    const h1 = norm(y) - R_EARTH;
+    if (Number.isNaN(drogueT)) drogueT = crossed(CHUTE_DROGUE, h, h1, ta);
+    if (Number.isNaN(mainT)) mainT = crossed(CHUTE_MAIN, h, h1, ta);
     if (record) record.push([t, y[0], y[1], y[2], y[3], y[4], y[5]]);
+    noteBank();
   }
   // 着水した地点（以後は地球と一緒に回る。Mission.stateAt が扱う）
   const M = earthMatrix(t, new Float64Array(9));
   const b = mulMTV(M, y, [0, 0, 0]), rr = Math.hypot(b[0], b[1], b[2]);
-  return { t, lat: Math.asin(b[2] / rr) / DEG, lon: Math.atan2(b[1], b[0]) / DEG, peakG };
+  extra(t, y, tmp);         // vRel を、着水の時の値にする
+  const out = { t, lat: Math.asin(b[2] / rr) / DEG, lon: Math.atan2(b[1], b[0]) / DEG, peakG, drogueT, mainT, splashSpeed: norm(vRel) };
+  if (bank) out.bank = bank;
+  return out;
+}
+
+/**
+ * 地表の点 p の、a から b へ向かう大円に対する位置: [a から大円に沿って進んだ距離, 横のずれ（進む向きの右が正）] [m]
+ */
+export function alongCross(a, b, p) {
+  const v = q => { const la = q.lat * DEG, lo = q.lon * DEG; return [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)]; };
+  const A = v(a), B = v(b), P = v(p);
+  const n = unit(cross(A, B, [0, 0, 0]));        // 大円の極（進む向きの左）
+  const fwd = cross(n, A, [0, 0, 0]);            // a での進む向き
+  return [Math.atan2(dot(P, fwd), dot(P, A)) * R_EARTH, -Math.asin(Math.max(-1, Math.min(1, dot(P, n)))) * R_EARTH];
 }
 
 /** 地表の 2 点（緯度・経度 [度]）の間の、大円に沿った距離 [m] */
@@ -444,7 +516,7 @@ export function phaseAt(mission, t) {
   else if (t < L.flyby.t - 12 * 3600) { id = 'outbound'; name = '月へ'; }
   else if (t < L.flyby.t + 12 * 3600) { id = 'flyby'; name = '月フライバイ'; }
   else if (t < L.entry.t) { id = 'return'; name = '地球へ'; }
-  else if (t < L.splash.t) { id = 'entry'; name = t < L.entry.t + 400 ? '大気圏再突入' : 'パラシュート降下'; }
+  else if (t < L.splash.t) { id = 'entry'; name = t < L.splash.drogueT ? '大気圏再突入' : 'パラシュート降下'; }
   else { id = 'splash'; name = '着水'; }
   return { id, name, config, thrust };
 }
@@ -740,25 +812,44 @@ export function* buildMission(sys) {
     rk4(eph, tEntry, yEntry, 1, null); tEntry += 1;
     recBack.push([tEntry, yEntry[0], yEntry[1], yEntry[2], yEntry[3], yEntry[4], yEntry[5]]);
   }
-  log.entry = { t: tEntry, speed: norm(yEntry.subarray(3)), alt: norm(yEntry) - R_EARTH };
+  log.entry = { t: tEntry, speed: norm(yEntry.subarray(3)), alt: norm(yEntry) - R_EARTH, y: Float64Array.from(yEntry) };
 
   // ---- 再突入〜着水: 空気抵抗と揚力で減速し、パラシュートで降りる ----
-  //      降下率の 2 つの値を、着水までの距離（突入点の直下から実際の着水地点まで）と時刻が実績に合うよう解く。
-  //      横方向（進路の左右）は操らないので、着水地点は進路に沿って合うだけ（左右のずれは結果として残る）
+  //      未知数 3 つ（浅く上る長さ until、後半の減速 g、バンクを左右に切り替える時刻）を、条件 3 つ（着水の時刻、
+  //      着水地点の、突入点から実際の着水地点へ向かう大円に沿った距離と、そこからの横のずれ）が実績に合うよう解く
   const entryPoint = (() => {
     const M = earthMatrix(tEntry, new Float64Array(9)), b = mulMTV(M, yEntry, [0, 0, 0]), rr = norm(b);
     return { lat: Math.asin(b[2] / rr) / DEG, lon: Math.atan2(b[1], b[0]) / DEG };
   })();
-  const realRange = groundDistance(entryPoint.lat, entryPoint.lon, SPLASH.lat, SPLASH.lon);
-  const guideSol = newton(g => {
-    const s = flyEntry(eph, tEntry, yEntry, null, { until: g[0], g: g[1] });
-    return [groundDistance(entryPoint.lat, entryPoint.lon, s.lat, s.lon) - realRange, s.t - SPLASH.t];
-  }, [135, 4], [3, 0.05], [5000, 5], 30, [25, 0.5]);
+  const realRange = alongCross(entryPoint, SPLASH, SPLASH)[0];
+  const fly = (x, side) => {
+    const s = flyEntry(eph, tEntry, yEntry, null, { until: x[0], g: x[1], side, rev: [x[2]] });
+    const [along, crossTrack] = alongCross(entryPoint, SPLASH, s);
+    return [along - realRange, crossTrack, s.t - SPLASH.t];
+  };
+  // 出発点（残差の地形を見て決めた。docs/mission.md の「再突入の誘導」）:
+  // 1) 初めに傾ける側: 切り替えずに右・左それぞれへ傾けたまま飛んだ時の横のずれの中ほど（揚力を横へ使わない時の
+  //    ずれ）を見て、目標のある側へ傾けて突入する（実機の誘導と同じ考え方）
+  const [gu, gg] = ENTRY_GUESS;
+  const noRev = s => fly([gu, gg, Infinity], s)[1];
+  const side = noRev(1) + noRev(-1) < 0 ? 1 : -1;
+  // 2) 切り替えの時刻: 前半（浅く上る間）が終わった後を粗く総当たりし、横のずれの符号が変わる所を線形に補う。
+  //    浅く上る間に切り替えると、揚力が真上を向く間に大気の外へ跳ね上がることがあるので、そこは探さない
+  let tRev = null;
+  for (let tr = gu + 30, prev = null; tr <= 600 && tRev === null; tr += 30) {
+    const r = fly([gu, gg, tr], side);
+    if (prev && Math.abs(r[2]) < 120 && Math.sign(r[1]) !== Math.sign(prev[1])) tRev = tr - 30 * r[1] / (r[1] - prev[1]);
+    prev = Math.abs(r[2]) < 120 ? r : null;
+  }
+  const guideSol = newton(x => fly(x, side), [gu, gg, tRev ?? 300], [3, 0.05, 3], [500, 500, 2], 30, [10, 0.3, 40]);
+  const guide = { until: guideSol.x[0], g: guideSol.x[1], side, rev: [guideSol.x[2]] };
   const recEntry = [];
-  log.splash = flyEntry(eph, tEntry, yEntry, recEntry, { until: guideSol.x[0], g: guideSol.x[1] });
-  log.splash.guide = guideSol.x; log.splash.ok = guideSol.ok;
+  log.splash = flyEntry(eph, tEntry, yEntry, recEntry, guide);
+  log.splash.guide = guide; log.splash.ok = guideSol.ok;
   log.splash.range = realRange;
   log.splash.miss = groundDistance(log.splash.lat, log.splash.lon, SPLASH.lat, SPLASH.lon);
+  [log.splash.alongMiss, log.splash.crossMiss] = alongCross(entryPoint, SPLASH, log.splash);
+  log.splash.alongMiss -= realRange;
 
   // ---- 見どころの値: 月最接近と、地球からの最大距離（記録の中から探す） ----
   {
@@ -799,6 +890,8 @@ export function* buildMission(sys) {
 // 打ち上げ〜高軌道の連立方程式の出発点（解は発射の条件で決まり、毎回ほぼ同じ所に収束する）:
 // [ARB の長さ s, 推力の傾き rad, PRM の ΔV m/s, kick rad, A, B]
 export const LAUNCH_GUESS = [1166, 0.572, 46.8, 0.0215, 0.467, -0.00075];
+// 再突入の誘導の出発点 [浅く上る長さ s, 後半の減速 G]（総当たりで見た残差の地形から。解はこの近くに収束する）
+export const ENTRY_GUESS = [120, 3.4];
 // 推力の較正: ここの簡単なモデル（SRB の推力曲線・操舵の損失）は実機より少し性能が高く出るので、3% 絞る。
 // SRB 分離の時の高度（約 50 km）と速度（約 1.3 km/s）が、公表されている実績に近くなる値
 const THRUST_CAL = 0.97;
@@ -857,6 +950,23 @@ export class Mission {
       out[3 + j] = d00 * (y[a + j] - y[b + j]) + d10 * y[a + 3 + j] + d11 * y[b + 3 + j];
     }
     return out;
+  }
+
+  /**
+   * 再突入の間の、時刻 t のバンク角 [rad]。0 = 揚力が真上（耐熱シールドの向きから見て、機体の頂部の側が上）、
+   * 正 = 大気に対する進行方向の右へ傾ける。誘導していない時（突入の前・秒速 600 m より遅い・着水の後）は null。
+   */
+  entryBankAt(t) {
+    const bank = this.log.splash?.bank;
+    if (!bank || t < bank[0][0] || t >= bank[bank.length - 1][0]) return null;
+    let lo = 0, hi = bank.length - 1;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (bank[mid][0] <= t) lo = mid; else hi = mid; }
+    const [t0, a] = bank[lo], [t1, b] = bank[hi];
+    if (Number.isNaN(a) || Number.isNaN(b)) return null;
+    // 真下（±π）をまたぐ時は、回った向きのまま補ってから −π〜π に戻す
+    const d = b - a - 2 * Math.PI * Math.round((b - a) / (2 * Math.PI));
+    const x = a + d * (t - t0) / (t1 - t0);
+    return x - 2 * Math.PI * Math.round(x / (2 * Math.PI));
   }
 }
 
