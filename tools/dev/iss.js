@@ -57,7 +57,7 @@ if (view.earth !== false) {
 }
 
 // ---- 近景の光と、モデル ----
-const lighting = createLocalLighting();
+const lighting = createLocalLighting({ earthHemisphere: true });
 localScene.add(lighting.group);
 if (qp.get('shadows') === '0') lighting.setShadows(false);
 const iss = createIss();
@@ -73,7 +73,7 @@ if (view.cupola) {
     new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0)));
   cupola.group.quaternion.copy(q);
   iss.group.position.copy(iss.cupola.eye).negate();
-  cupola.setOutside?.(iss);
+  cupola.setEarthLight(0.6, { earthLight: 0.6 * (6371 / 6791) ** 2, sunDir: new THREE.Vector3(sunDir.z, sunDir.x, sunDir.y) });
 }
 engine.localActive = true;
 
@@ -114,7 +114,7 @@ function frame() {
   time += dt;
   engine.resize();
   lighting.update({
-    sunDir, sunLight: 1, earthDir, earthLight: 0.6, ambient: 0,
+    sunDir, sunLight: 1, earthDir, earthLight: 0.6 * (6371 / 6791) ** 2, ambient: 0,
     center: view.cupola ? new THREE.Vector3(0, 0, 0) : iss.focus, radius: view.cupola ? 4 : iss.radius,
   });
   iss.update(dt, time);

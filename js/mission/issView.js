@@ -10,7 +10,9 @@ import { engine, sys, bodies, S, settings, labels } from '../app.js';
 import { createLocalLighting } from './lighting.js';
 import { THREE } from '../render/engine.js';
 import { vecToScene, M2U } from '../render/coords.js';
-import { EARTH, SUN } from '../sim/bodies.js';
+import { EARTH, MOON, SUN } from '../sim/bodies.js';
+import { moonlightRatio } from '../sim/moonlight.js';
+import { MOON_LIFT } from '../render/sky.js';
 import { YEAR, DAY, DEG, simToUnixMs, unixMsToSim } from '../sim/constants.js';
 import { earthMatrix, mulMTV, surfaceDirection } from '../sim/orientation.js';
 import { $, toast } from '../ui/dom.js';
@@ -35,6 +37,7 @@ let saved = null;            // 始める前の設定（終える時に戻す）
 let station = null, cupola = null, lighting = null;
 // 船内（js/mission/issModules.js）: モジュールの中のモデルと、目が動ける道筋（線分の集まり）、移動先の一覧
 let inner = null, rails = [], places = [];
+let cabinLamp = true, lampLevel = 1;
 const eyeM = new THREE.Vector3();              // 船内の目の位置（機体の座標）
 // 船内の移動: 道筋のどの線分の、どこにいるか。input は、進む（+1）・下がる（−1）の入力
 const walk = { seg: 0, s: 0, v: 0, input: 0, fast: false };
@@ -138,8 +141,25 @@ function setFov(f) {
 // ---------------------------------------------------------------------------
 // 毎フレーム: 機体・光・軌道の線・計器
 // ---------------------------------------------------------------------------
+function setLamp(on, instant = false) {
+  cabinLamp = on;
+  $('issLamp').checked = on;
+  if (instant) {
+    lampLevel = on ? 1 : 0;
+    inner.setCabinLight(lampLevel);
+    cupola.setCabinLight(lampLevel);
+  }
+}
+
 function update(realDt, time) {
   compute();
+  // 実時間で約 0.85 秒。途中で押し直したら、同じ明るさから引き返す。
+  if (lampLevel !== Number(cabinLamp)) {
+    lampLevel = THREE.MathUtils.clamp(lampLevel + (cabinLamp ? 1 : -1) * realDt / 0.85, 0, 1);
+    const level = THREE.MathUtils.smoothstep(lampLevel, 0, 1);
+    inner.setCabinLight(level);
+    cupola.setCabinLight(level);
+  }
   const inside = cam === 'inside', overview = cam === 'orbit';
   if (inside) stepWalk(realDt);
   engine.localActive = !overview;
@@ -163,16 +183,44 @@ function update(realDt, time) {
 
   // ---- 光: 太陽（地球の影に入ると消える）と、地球照 ----
   const sunLight = mod.sunlight(y, sunEcl);
-  const daySide = Math.max(0, upS.dot(sunDirS));                 // 真下の地球が、どれだけ昼か
+  const elevation = upS.dot(sunDirS);
   const r = altitude + R_EARTH;
-  const earthLight = Math.min(1, 1.2 * R_EARTH * R_EARTH / (r * r)) * (0.04 + 0.96 * daySide);
-  cupola.setEarthLight(daySide);
-  inner.update(realDt, time, { daySide, sunLight });
+  // ISS から太陽への光線が地球に最も近づく所の高度 [m]
+  const limbHeight = elevation < 0 ? r * Math.sqrt(Math.max(0, 1 - elevation * elevation)) - R_EARTH : altitude;
+  // 見える地表の端までの地心角の正弦が幅。真下と両端で日照が異なる範囲では、
+  // 太陽高度の正弦がこの幅で一様に分布すると近似し、正の部分の平均を取る。
+  const area = Math.min(1, R_EARTH * R_EARTH / (r * r)), width = Math.sqrt(Math.max(0, 1 - area));
+  const daySide = elevation >= width ? elevation : elevation <= -width ? 0 : (elevation + width) ** 2 / (4 * width);
+  const earthLight = area * daySide;
+  if (inside) {
+    const sunDir = _b.set(rightS.dot(sunDirS), fwdS.dot(sunDirS), elevation);
+    cupola.setEarthLight(daySide, { earthLight, sunDir, sunLight, limbHeight });
+    inner.update(realDt, time, { earthLight });
+  }
+  // 地球の夜側の街明かりと大気光。外から見る時だけ、機体の輪郭が読める強さに持ち上げる。
+  // 地球照が増すにつれて夜光を引く。合計は太陽高度に対して単調に増える。
+  const night = cam === 'chase' ? Math.max(0, 1 - daySide / 0.25) ** 2 : 0;
   // 影を作る範囲: キューポラの中は目のまわりだけ（窓枠の影）。モジュールの中からは、窓の外の機体が入る広さ
   lighting.update({
-    sunDir: sunDirS, sunLight, earthDir: earthDirS, earthLight, ambient: 0,
+    sunDir: sunDirS, sunLight, limbHeight, earthDir: earthDirS, earthLight: earthLight + 0.10 * area * night, ambient: 0,
     center: inside ? _a.set(0, 0, 0) : _a.copy(station.focus).applyQuaternion(attitude), radius: inCupola ? 4 : inside ? 14 : station.radius,
   });
+  // 食の中だけ太陽の平行光を月に回す。月の出入りは ISS から判定し、月明かりの影は省く。
+  if (cam === 'chase' && sunLight === 0) {
+    const moon = _b.subVectors(bodies.position(MOON), craftS);
+    const length = moon.length();
+    if (length > 0) {
+      moon.divideScalar(length);
+      const visible = THREE.MathUtils.smoothstep(moon.dot(upS) + Math.sqrt(Math.max(0, 1 - area)), 0, 0.01);
+      const fade = THREE.MathUtils.smoothstep(-limbHeight, 30000, 90000);
+      if (visible > 0) {
+        const { sun } = lighting;
+        sun.position.copy(sun.target.position).addScaledVector(moon, station.radius * 4);
+        sun.color.setRGB(0.85, 0.91, 1);
+        sun.intensity = 3 * moonlightRatio(sys.p, EARTH, MOON, SUN).ratio * MOON_LIFT * visible * fade;
+      }
+    }
+  }
 
   view.hideLabels = inside;
 
@@ -403,11 +451,11 @@ function build3d() {
   station = mod.createIss();
   cupola = mod.createCupola({ open: true });       // 背中の側は、トランクウィリティへ続く開口
   cupola.group.visible = false;
-  lighting = createLocalLighting();
+  lighting = createLocalLighting({ earthHemisphere: true });
   // タッチ端末（スマホ・タブレット）では影を切る（描画が倍近く重くなるため）
   if (coarse) lighting.setShadows(false);
   localScene.add(station.group, cupola.group, lighting.group);
-  // モジュールの中は、船内のシーンに置く（自分の灯りだけで照らす。js/render/engine.js の innerScene）
+  // モジュールの中には外の直射光を当てないので、船内のシーンに置く。
   inner = mod.createStationInterior();
   engine.innerScene.add(inner.group);
   rails = inner.rails.map(r => ({ a: r.a.clone(), b: r.b.clone(), len: r.a.distanceTo(r.b), dir: r.b.clone().sub(r.a).normalize() }));
@@ -522,6 +570,7 @@ function activate(o = {}) {
     app.cancelApproach();
     saved = { real: settings.real, speedLog: S.speedLog, fov: camera.fov };
     if (!station) build3d();
+    setLamp(o.lamp !== '0', true);
     active = true;
     haveState = false; lastT = NaN; shadowEvent = null;
     S.mission = view;
@@ -580,7 +629,7 @@ function close() {
   app.resetView(true);
 }
 
-/** データとモデルを読んでから（まだなら）、ISS の表示を始める。o: { t, cam, pause, go, keepTime } */
+/** データとモデルを読んでから（まだなら）、ISS の表示を始める。o: { t, cam, pause, go, keepTime, lamp } */
 async function start(o = {}) {
   if (!mod) {
     $('issStart').disabled = true;
@@ -635,6 +684,7 @@ const view = {
     else if (cam === 'inside') {
       qp.set('iaz', head.az.toFixed(2)); qp.set('iel', head.tilt.toFixed(2)); qp.set('izoom', head.fov.toFixed(0));
       qp.set('ieye', [eyeM.x, eyeM.y, eyeM.z].map(v => v.toFixed(2)).join(','));
+      if (!cabinLamp) qp.set('ilamp', '0');
     }
   },
   /** 右下の一言（いまの視点でできる操作。js/ui/panel.js が読む） */
@@ -652,6 +702,7 @@ const DIST_MIN = 25, DIST_MAX = 3e5;
 export function initIss() {
   $('issStart').addEventListener('click', () => start());
   $('issClose').addEventListener('click', close);
+  $('issLamp').addEventListener('change', e => setLamp(e.target.checked));
   for (const b of $('issCams').querySelectorAll('button')) b.addEventListener('click', () => setCam(b.dataset.cam));
   for (const b of $('issSteps').querySelectorAll('button')) b.addEventListener('click', () => start({ go: b.dataset.go, keepTime: true }));
 
@@ -732,14 +783,14 @@ export function initIss() {
   setCam('chase');
   // 共有リンク・確認用: iss=1 で、ISS の表示から始める。t=日時（無ければ現在）、icam=視点、iaz・iel・izoom=視点の向きと寄り、
   // ieye=x,y,z（船内の目の位置。機体の座標 [m]）か iplace=場所の名前、igo=rise / set / pass（その出来事へ移る）、
-  // play=1（止めずに進める）。値は、数・決まった候補としてだけ読む
+  // ilamp=0（船内灯を消す）、play=1（止めずに進める）。値は、数・決まった候補としてだけ読む
   const qp = new URLSearchParams(location.search);
   if (qp.get('iss') === '1') {
     const num = (k, lo, hi) => { const v = parseFloat(qp.get(k)); return qp.has(k) && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : null; };
     const tMs = qp.has('t') ? Date.parse(qp.get('t')) : NaN;
     const t = Number.isFinite(tMs) && Math.abs(unixMsToSim(tMs)) < 200 * YEAR ? unixMsToSim(tMs) : app.nowSim();
     const goTo = ['rise', 'set', 'pass'].includes(qp.get('igo')) ? qp.get('igo') : null;
-    start({ t, cam: qp.get('icam'), pause: qp.has('t') && qp.get('play') !== '1' && !goTo, go: goTo }).then(() => {
+    start({ t, cam: qp.get('icam'), lamp: qp.get('ilamp'), pause: qp.has('t') && qp.get('play') !== '1' && !goTo, go: goTo }).then(() => {
       if (!active) return;
       const az = num('iaz', -1e3, 1e3), el = num('iel', -1.45, TILT_MAX), z = num('izoom', 12, DIST_MAX);
       if (cam === 'chase') {

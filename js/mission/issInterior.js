@@ -13,6 +13,8 @@
 import * as THREE from '../../vendor/three/three.module.min.js';
 import { Builder, TRS, strut, canvasTexture, rng } from './kit.js';
 import { screenAtlas, buttonPanelTexture, SCREEN_KINDS, tube, sagPoints } from './issModules.js';
+import { keyboardTexture, softBox, surfaceGrain, threads } from './issCabinSurface.js';
+import { cupolaLight } from './issCupolaLight.js';
 
 // 外観のモデルのキューポラと同じ寸法 [m]（目から測った高さ。上 = 天頂の側）
 const Z_TOP = 0.7;                // トランクウィリティの外壁（ここから真下の窓の面まで 1.5 m = 公表の高さ。ESA の諸元）
@@ -34,6 +36,31 @@ function revealTexture() {
   });
 }
 
+const BOLT_ROWS = [[0.49, 40], [0.56, 44]];
+// 枠の地は暗い塗装。ガラスの押さえと継ぎ目で光を拾い、ボルトの根元に小さい陰を落とす。
+function frameMap(round) {
+  return canvasTexture(round ? 512 : 128, 512, (c, w, h) => {
+    if (round) {
+      c.translate(w / 2, h / 2);
+      const scale = w / (2 * (R_BOT - WALL));
+      c.scale(scale, scale);
+      const g = c.createRadialGradient(0, 0, 0.42, 0, 0, 0.73);
+      for (const [t, color] of [[0, '#202328'], [0.1, '#282a31'], [0.16, '#3c3e42'], [0.31, '#34363b'], [0.58, '#2d3036'], [0.64, '#26282e'], [0.66, '#36383d'], [0.84, '#34363b'], [1, '#202329']]) g.addColorStop(t, color);
+      c.fillStyle = g; c.fillRect(-1, -1, 2, 2);
+      for (const [r, n] of BOLT_ROWS) for (let i = 0; i < n; i++) {
+        const a = (i + 0.5) / n * 2 * Math.PI;
+        c.fillStyle = '#121418ae'; c.beginPath(); c.arc(r * Math.cos(a), r * Math.sin(a), 0.009, 0, 7); c.fill();
+      }
+    } else {
+      const g = c.createLinearGradient(0, 0, 0, h);
+      for (const [t, color] of [[0, '#282b30'], [0.22, '#393c40'], [0.54, '#303338'], [0.82, '#27292e'], [0.94, '#212429'], [1, '#323439']]) g.addColorStop(t, color);
+      c.fillStyle = g; c.fillRect(0, 0, w, h);
+      c.fillStyle = '#17191e'; c.fillRect(0, 38, w, 8);
+      c.fillStyle = '#494d53'; c.fillRect(0, 46, w, 4);
+    }
+  }, { repeat: false });
+}
+
 /** ボルトの頭: 底の半径 r の六角形から、高さ h の頂点へすぼまる低い錐（+Y 向き。三角形 6 枚。法線は丸みを帯びた頭に見えるよう傾ける） */
 function boltHead(r = 0.0042, h = 0.0035) {
   const pos = [0, h, 0], nor = [0, 1, 0], idx = [];
@@ -50,7 +77,7 @@ function boltHead(r = 0.0042, h = 0.0035) {
 }
 
 /** 角の丸い四角の輪郭（中心が原点、半分の幅 h、角の丸み r） */
-function roundedSquare(h, r, n = 5) {
+function roundedSquare(h, r, n = 9) {
   const out = [];
   for (let c = 0; c < 4; c++) {
     const cx = [1, -1, -1, 1][c] * (h - r), cy = [1, 1, -1, -1][c] * (h - r);
@@ -59,26 +86,68 @@ function roundedSquare(h, r, n = 5) {
   return out;
 }
 
+// 光を焼くための小分け。輪郭はそのままに、押さえの丸みと断面の銀色の層で法線を傾ける。
+// 各組は幅に沿った位置と傾き。断面はガラスの側ほど奥になる。
+const frameProfile = [[0, 0], [0.23, 0], [0.5, 0], [0.76, 0], [0.9, 0], [0.966, 0.09], [1, 0.86]];
+const revealProfile = [[0, -0.32], [0.28, 0], [0.36, -0.21], [0.45, 0.08], [0.57, 0], [0.67, -0.18], [0.74, 0.06], [0.8, 0], [1, 0]];
+function frameStrip(b, a, c, d, e, profile = frameProfile, cols = 7) {
+  const [p, q, r, s] = [a, c, d, e].map(x => new THREE.Vector3(...x));
+  const along = q.clone().sub(p).normalize();
+  const n = along.clone().cross(s.clone().sub(p)).normalize();
+  const bevel = n.clone().cross(along);
+  const start = b.p.length / 3;
+  for (const [j, [t, slope]] of profile.entries()) {
+    const left = p.clone().lerp(s, t), right = q.clone().lerp(r, t);
+    const normal = n.clone().addScaledVector(bevel, slope).normalize();
+    for (let i = 0; i <= cols; i++) {
+      const point = left.clone().lerp(right, i / cols);
+      b.p.push(point.x, point.y, point.z);
+      b.n.push(normal.x, normal.y, normal.z);
+      b.u.push(i / cols, t);
+      if (i && j) {
+        const k = start + j * (cols + 1) + i, prev = k - cols - 1;
+        b.i.push(prev - 1, prev, k, prev - 1, k, k - 1);
+      }
+    }
+  }
+}
+
 /**
  * キューポラの中を作る。
- * @returns {{ group: THREE.Group, update(dt: number, time: number): void, setEarthLight(x: number): void }}
+ * @returns {{ group: THREE.Group, update(dt: number, time: number): void, setEarthLight(x: number, light?: object): void, setCabinLight(level: number): void }}
  *   group は、目を原点にして置く（−Z を地球の向き、+Y を進行方向に合わせる）。外観のモデルは、
  *   createIss().cupola.eye が同じ点に来るように置く。
  */
 export function createCupola({ open = false } = {}) {
   const group = new THREE.Group();
   const std = o => new THREE.MeshStandardMaterial({ roughness: 0.75, metalness: 0, side: THREE.DoubleSide, ...o });
+  const light = cupolaLight(Z_BOT - 0.02, 0.42), grain = surfaceGrain(false);
+  const steel = { roughnessMap: grain };
+  const painted = round => std({ map: frameMap(round), roughnessMap: grain, metalness: 0.09, roughness: 0.74 });
+  const pouch = canvasTexture(256, 192, (c, w, h) => {
+    c.fillStyle = '#a68767'; c.fillRect(0, 0, w, h);
+    c.fillStyle = '#715c48'; c.fillRect(13, 77, w - 26, 9);
+    c.fillStyle = '#b09576'; c.fillRect(13, 68, w - 26, 12);
+    threads(c, w, h, true);
+    c.beginPath(); c.roundRect(10, 10, w - 20, h - 20, 12);
+    c.strokeStyle = '#806950'; c.lineWidth = 4; c.stroke();
+    c.beginPath(); c.roundRect(15, 15, w - 30, h - 30, 10);
+    c.setLineDash([4, 3]); c.strokeStyle = '#ceb89b'; c.lineWidth = 1.5; c.stroke();
+  });
   const mats = {
-    frame: std({ color: 0x2f3136, roughness: 0.6 }),                         // 窓の枠（黒に近い灰色）
-    band: std({ color: 0x45484e, roughness: 0.65 }),                         // 円筒の部分
-    top: std({ color: 0xb9bcc0, roughness: 0.7 }),                           // トランクウィリティの側の、口のまわり
-    reveal: std({ map: revealTexture(), roughness: 0.45, metalness: 0.2 }),  // 窓の縁の断面
-    bolt: std({ color: 0xb7babf, roughness: 0.35, metalness: 0.6 }),
-    trim: std({ color: 0x8d9198, roughness: 0.5, metalness: 0.3 }),
-    dark: std({ color: 0x15171a, roughness: 0.55 }),
-    rail: std({ color: 0x3a8fd6, roughness: 0.4 }),                          // 手すりは水色（写真の青いアルマイト）
+    frame: painted(false),
+    ring: painted(true),
+    glass: light.glass,
+    band: std({ color: 0x393c42, roughness: 0.76, roughnessMap: grain }),
+    top: std({ color: 0xa5a9ae, roughness: 0.78 }),
+    reveal: std({ map: revealTexture(), roughness: 0.36, metalness: 0.42 }),
+    bolt: std({ ...steel, color: 0xc3c6c9, roughness: 0.39, metalness: 0.71 }),
+    trim: std({ ...steel, color: 0x93979e, roughness: 0.46, metalness: 0.6 }),
+    dark: std({ color: 0x25272a, roughness: 0.71, roughnessMap: grain }),
+    rail: std({ ...steel, color: 0x449ace, roughness: 0.46, metalness: 0.34 }),
     cable: std({ color: 0xe2e1da, roughness: 0.7 }),
-    tan: std({ color: 0x8c7356, roughness: 0.95 }),                          // 留めてある布の袋（写真の茶色の袋）
+    tan: std({ map: pouch, roughness: 1 }),
+    keyboard: std({ map: keyboardTexture(), roughness: 0.65 }),
     buttons: std({ map: buttonPanelTexture(), roughness: 0.6 }),
     display: new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: screenAtlas(), emissiveIntensity: 0.6, roughness: 0.25, side: THREE.DoubleSide }),
   };
@@ -130,11 +199,15 @@ export function createCupola({ open = false } = {}) {
     // 面の四隅（上 = 境目、下 = 窓の面）と、窓の四隅（外観のモデルのガラスと同じ位置）
     const O = [face(a0, am, Z_MID), face(a1, am, Z_MID), face(a1, am, Z_BOT), face(a0, am, Z_BOT)];
     const I = [face(a0 + inset * 0.7, am, Z_MID - 0.1), face(a1 - inset * 0.7, am, Z_MID - 0.1), face(a1 - inset, am, Z_BOT + 0.1), face(a0 + inset, am, Z_BOT + 0.1)];
-    quad(B.frame, O[0], O[1], I[1], I[0]); quad(B.frame, O[1], O[2], I[2], I[1]);
-    quad(B.frame, O[2], O[3], I[3], I[2]); quad(B.frame, O[3], O[0], I[0], I[3]);
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4;
+      frameStrip(B.frame, O[i], O[j], I[j], I[i]);
+    }
     // 窓の縁の断面（縞の模様。内側 = v 0、外側 = v 1）: 窓の四隅を、壁の外側の面までつなぐ
     const X = [face(a0 + inset * 0.7, am, Z_MID - 0.1, -0.02), face(a1 - inset * 0.7, am, Z_MID - 0.1, -0.02), face(a1 - inset, am, Z_BOT + 0.1, -0.02), face(a0 + inset, am, Z_BOT + 0.1, -0.02)];
-    for (let i = 0; i < 4; i++) quad(B.reveal, I[i], I[(i + 1) % 4], X[(i + 1) % 4], X[i], [0, 0, 1, 0, 1, 1, 0, 1]);
+    light.aperture(I);
+    quad(B.glass, ...I.map((p, i) => V(...p).lerp(V(...X[i]), 0.61).toArray()));
+    for (let i = 0; i < 4; i++) frameStrip(B.reveal, I[i], I[(i + 1) % 4], X[(i + 1) % 4], X[i], revealProfile, 4);
     // 窓の縁に並ぶボルト（写真では、窓のまわりを 2 列で囲む）。面の内向きの法線の向きに、少しだけ出す
     const n = new THREE.Vector3().crossVectors(V(...O[1]).sub(V(...O[0])), V(...O[3]).sub(V(...O[0]))).normalize();
     if (n.dot(V(...O[0])) > 0) n.negate();
@@ -156,18 +229,19 @@ export function createCupola({ open = false } = {}) {
   }
   // 真下の丸い窓のまわり（六角形の底から、丸い窓の縁まで）と、縁のボルト 2 列
   {
-    const ring = new THREE.RingGeometry(0.42, R_BOT - WALL, 48, 1);
-    B.frame.add(ring, TRS(0, 0, Z_BOT + 0.01));
-    B.trim.add(new THREE.TorusGeometry(0.43, 0.022, 8, 40), TRS(0, 0, Z_BOT + 0.02));
+    B.glass.add(new THREE.CircleGeometry(0.42, 80), TRS(0, 0, Z_BOT - 0.012));
+    const ring = new THREE.RingGeometry(0.42, R_BOT - WALL, 80, 6);
+    B.ring.add(ring, TRS(0, 0, Z_BOT + 0.01));
+    B.trim.add(new THREE.TorusGeometry(0.43, 0.022, 8, 80), TRS(0, 0, Z_BOT + 0.02));
     // 丸い窓の縁の断面（縞）。円筒の v は高さに沿う（上 = 内側）
-    B.reveal.add(new THREE.CylinderGeometry(0.42, 0.42, 0.08, 40, 1, true), TRS(0, 0, Z_BOT - 0.03, -Math.PI / 2, 0, 0));
-    for (const [r, m] of [[0.49, 40], [0.56, 44]]) for (let j = 0; j < m; j++) {
+    B.reveal.add(new THREE.CylinderGeometry(0.42, 0.42, 0.08, 80, 1, true), TRS(0, 0, Z_BOT - 0.03, -Math.PI / 2, 0, 0));
+    for (const [r, m] of BOLT_ROWS) for (let j = 0; j < m; j++) {
       const a = (j + 0.5) / m * 2 * Math.PI;
       bolt(V(r * Math.cos(a), r * Math.sin(a), Z_BOT + 0.0105), V(0, 0, 1));
     }
   }
   // 円筒の部分（境目から、トランクウィリティの外壁まで）
-  B.band.add(new THREE.CylinderGeometry(R_MID - WALL, R_MID * Math.cos(Math.PI / 6), Z_TOP - Z_MID, 36, 1, true), TRS(0, 0, (Z_TOP + Z_MID) / 2, Math.PI / 2, 0, 0));
+  B.band.add(new THREE.CylinderGeometry(R_MID - WALL, R_MID * Math.cos(Math.PI / 6), Z_TOP - Z_MID, 36, 4, true), TRS(0, 0, (Z_TOP + Z_MID) / 2, Math.PI / 2, 0, 0));
   // 背中の側: トランクウィリティへ続く口。船内の通り道と同じ角の丸い四角に開け、短い筒と縁の金具でつなぐ
   // （丸い口と四角い通り道を、ここでそろえる）。open でなければ、暗い筒でふさぐ
   {
@@ -202,7 +276,7 @@ export function createCupola({ open = false } = {}) {
   // 平行に動かす操作桿（銀色の箱）、右に回す操作桿（握り）。どの面の前にあるかは推定（docs/iss.md）
   // 写真では、操作卓の「上」は地球の側（真下の丸い窓の側）: 表示器が窓の前の高い所に、その下（トランクウィリティの側）に
   // ノートパソコン、さらに下に、黒い机の板が操作卓の幅いっぱいに張り出し、その上に操作盤・操作桿・ノートパソコンの本体が載る。
-  // 机の下は、機器とケーブルの詰まった台で、円筒の壁へつながる（前の版は、ノートパソコンが黒い台ごと宙に浮いて見えた）
+  // 机の下は、機器とケーブルの詰まった台で、円筒の壁へつながる。
   {
     const A = -Math.PI / 2;
     for (const [i, da] of [-0.42, 0, 0.42].entries()) {
@@ -215,10 +289,11 @@ export function createCupola({ open = false } = {}) {
     const c0 = pol(A, 0.98, 0.1), { ex, ey, ez, q } = facingDown(c0);
     const at = (x, y, z) => c0.clone().addScaledVector(ex, x).addScaledVector(ey, y).addScaledVector(ez, z);
     // ノートパソコン（画面と、机の上の本体）
-    box(B.dark, c0, 0.34, 0.23, 0.014, q);
+    const basis = new THREE.Matrix4().makeBasis(ex, ey, ez);
+    B.dark.add(softBox(0.34, 0.23, 0.014, 0.006), basis.setPosition(c0));
     screen(at(0, 0, 0.008), ex, ey, 0.3, 0.19, 0);
-    box(B.dark, at(0, -0.125, 0.12), 0.34, 0.016, 0.24, q);
-    box(B.trim, at(0, -0.116, 0.13), 0.3, 0.003, 0.11, q);                    // キーボード
+    B.dark.add(softBox(0.34, 0.016, 0.24, 0.007), basis.setPosition(at(0, -0.125, 0.12)));
+    quad(B.keyboard, at(-0.15, -0.115, 0.22), at(0.15, -0.115, 0.22), at(0.15, -0.115, 0.02), at(-0.15, -0.115, 0.02));
     // 机の板（黒）と、前の縁の垂れ、縁に並ぶ白い面ファスナーの小片
     box(B.dark, at(0, -0.148, -0.02), 1.2, 0.03, 0.4, q);
     box(B.dark, at(0, -0.18, 0.175), 1.2, 0.06, 0.02, q);
@@ -258,8 +333,10 @@ export function createCupola({ open = false } = {}) {
   for (const [a, z] of [[Math.PI / 3 + 0.1, Z_BOT + 0.07], [4 * Math.PI / 3 - 0.08, Z_BOT + 0.07]]) {
     const am = (Math.floor(a / (Math.PI / 3)) + 0.5) * Math.PI / 3;           // a を含む面の、まん中の角度
     const c = V(...face(a, am, z, WALL + 0.03)), { q } = facing(c, V(0, 0, z + 0.05));
-    box(B.tan, c, 0.17, 0.12, 0.05, q);
-    box(B.tan, c.clone().add(V(0, 0, 0.07)).addScaledVector(c.clone().setZ(0).normalize(), -0.02), 0.14, 0.1, 0.045, q);
+    const m = new THREE.Matrix4().makeRotationFromQuaternion(q);
+    B.tan.add(softBox(0.17, 0.12, 0.05, 0.02), m.setPosition(c));
+    const flap = c.clone().add(V(0, 0, 0.07)).addScaledVector(c.clone().setZ(0).normalize(), -0.02);
+    B.tan.add(softBox(0.14, 0.1, 0.045, 0.017), m.setPosition(flap));
   }
   // カメラ（大きなレンズ）: 窓の 1 枚の前に、腕で留めてある
   {
@@ -270,20 +347,18 @@ export function createCupola({ open = false } = {}) {
     B.trim.add(...strut(c, V(...face(am + 0.35, am, -0.3, WALL)), 0.008, 6));
   }
 
-  for (const [k, b] of Object.entries(B)) if (b.p.length) group.add(b.mesh(mats[k]));
-  group.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-  // 地球からの照り返し（窓から入る青白い光）と、船内の弱い灯り
-  const earthGlow = new THREE.PointLight(0xa8c4ff, 0.5, 4, 2);
-  earthGlow.position.set(0, 0, Z_BOT + 0.15);
-  const cabin = new THREE.PointLight(0xfff1dc, 0.2, 3, 2);
-  cabin.position.set(0, 0, Z_TOP - 0.1);
-  group.add(earthGlow, cabin);
-
+  for (const [k, b] of Object.entries(B)) if (b.p.length) {
+    const mesh = b.mesh(mats[k]);
+    if (k !== 'glass') {
+      light.bake(mesh, k);
+      mesh.castShadow = mesh.receiveShadow = true;
+    }
+    group.add(mesh);
+  }
   return {
     group,
-    /** 毎フレーム呼ぶ（いまは動くものが無い） */
     update() {},
-    /** 地球からの照り返しの強さ（0〜1。夜の側では 0 に近づける） */
-    setEarthLight(x) { earthGlow.intensity = 0.5 * Math.max(0, Math.min(1, x)); },
+    setEarthLight: light.setEarthLight,
+    setCabinLight: light.setCabinLight,
   };
 }

@@ -173,6 +173,11 @@ const SCENES = [
       ? null : `ISS の表示 ${JSON.stringify(s.iss)}・位相角 ${s.moonPhase}`) },
   { name: 'iss-cupola', what: 'ISS: キューポラから見下ろす（窓枠・地表・雲の細部）', query: '?iss=1&t=2026-06-21T03:47:00Z&icam=cupola&iel=0.6', wait: 12000,
     check: s => (s.iss?.camera === 'inside' && s.iss.place === 'cupola' && s.view.kind === 'mission' ? null : `ISS の表示 ${JSON.stringify(s.iss)}・視点 ${JSON.stringify(s.view)}`) },
+  // 昼・日の出・夜で、枠に回る光の色と、外から見た機体の暗さが変わる（昼は iss-chase・iss-cupola）
+  { name: 'iss-cupola-dawn', what: 'ISS: 日の出のキューポラ（太陽の側の縁だけが橙に光る）', query: '?iss=1&t=2026-06-21T03:10:20Z&icam=cupola&iel=0.9', wait: 12000,
+    check: s => (s.iss?.place === 'cupola' && /日なた/.test(s.iss.telemetry) ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
+  { name: 'iss-cupola-dark', what: 'ISS: 夜のキューポラの消灯（星が主役。操作卓の光で、枠の輪郭だけが読める）', query: '?iss=1&ilamp=0&t=2026-06-21T03:00:00Z&icam=cupola&iel=0.9', wait: 12000,
+    check: s => (s.iss?.place === 'cupola' && /地球の影/.test(s.iss.telemetry) && /ilamp=0/.test(s.share) ? null : `ISS の表示 ${JSON.stringify(s.iss)}・リンク ${s.share}`) },
   { name: 'iss-sunrise', what: 'ISS:「次の日の出」→ 地球の影から出る 40 秒前へ移り、キューポラで太陽の出る向きを見る', query: '?iss=1&t=2026-06-21T03:00:00Z&igo=rise&ipause=1', wait: 12000,
     check: s => (s.iss?.place === 'cupola' && /地球の影 ・ 日の出まで 0:[0-4]\d/.test(s.iss.telemetry) && s.time > '2026-06-21T03:05'
       ? null : `ISS の表示 ${JSON.stringify(s.iss)}・日時 ${s.time}`) },
@@ -209,6 +214,14 @@ const SCENES = [
       ? null : `進んでいない・道筋から外れた: ${JSON.stringify(s.iss)}`) },
   { name: 'iss-kibo', what: 'ISS 船内: きぼう（奥の壁に、エアロックと 2 つの窓）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&iplace=jem', wait: 12000,
     check: s => (s.iss?.place === 'jem' ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
+  // 船内灯を消した姿（共有リンクの ilamp=0）。点灯へ戻すスイッチは、切り替えの後のリンクで確かめる
+  { name: 'iss-lab-dark', what: 'ISS 船内: デスティニーの消灯（画面・表示灯・奥のハーモニーの光だけが残る）', query: '?iss=1&ilamp=0&t=2026-06-21T03:44:00Z&icam=inside&iplace=lab', wait: 12000,
+    check: s => (s.iss?.place === 'lab' && /ilamp=0/.test(s.share) ? null : `ISS の表示 ${JSON.stringify(s.iss)}・リンク ${s.share}`) },
+  { name: 'iss-node3-dark', what: 'ISS 船内: トランクウィリティの消灯（昼の地球照が、キューポラの口から差し込む）', query: '?iss=1&ilamp=0&t=2026-06-21T03:44:00Z&icam=inside&ieye=-6.245,-5,-7.41&iaz=0&iel=0.2', wait: 12000,
+    check: s => (s.iss?.camera === 'inside' && /ilamp=0/.test(s.share) ? null : `ISS の表示 ${JSON.stringify(s.iss)}・リンク ${s.share}`) },
+  { name: 'iss-lamp', what: 'ISS 船内: ハーモニーで、消灯で開いてから「船内灯」を入れる → 点灯の絵になり、リンクから ilamp が消える', query: '?iss=1&ilamp=0&t=2026-06-21T03:44:00Z&icam=inside&iplace=node2', wait: 16000,
+    before: () => { const t = setInterval(() => { if (window.__app.iss.place === 'node2') { clearInterval(t); document.getElementById('issLamp').click(); } }, 200); },
+    check: s => (s.iss?.place === 'node2' && !/ilamp/.test(s.share) ? null : `ISS の表示 ${JSON.stringify(s.iss)}・リンク ${s.share}`) },
   { name: 'iss-orbit', what: 'ISS: 軌道（地球を見渡す。前後 半周ずつの道筋と、機体の印）', query: '?iss=1&t=2026-06-21T03:00:00Z&icam=orbit', wait: 12000,
     check: s => (s.iss?.camera === 'orbit' && s.focus?.type === 'body' && s.focus.i === 3 ? null : `ISS の表示 ${JSON.stringify(s.iss)}・注目 ${JSON.stringify(s.focus)}`) },
   { name: 'galaxy-trail', what: '銀河公転の軌跡（太陽系の縮尺のらせん）: 進む向きの矢印が出る', query: '?t=2026-12-13T00:00Z&jump=1&play=1', wait: 8000,

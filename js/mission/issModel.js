@@ -11,7 +11,9 @@
 // 原点は、中央のトラス（S0）の中心。与圧モジュールの列は、その下（地球の側）を前後に通る。
 
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { rng, canvasTexture, mottle, Builder, TRS, strut, revolve } from './kit.js';
+import { rng, TRS, strut, revolve } from './kit.js';
+import { outerMaterials } from './issOuterSurface.js';
+import { OuterBuilder, block, equipment, fittings, lattice, mastFrame, radiator, rim, sheet, tube } from './issOuterParts.js';
 import { unixMsToSim } from '../sim/constants.js';
 
 // ---------------------------------------------------------------------------
@@ -88,102 +90,6 @@ export const ISS_LAYOUT = {
 };
 
 // ---------------------------------------------------------------------------
-// 材質
-// ---------------------------------------------------------------------------
-function materials() {
-  const std = o => new THREE.MeshStandardMaterial({ roughness: 0.8, metalness: 0, ...o });
-  // 白い断熱材（多層断熱材の布）: かすかなむらと、継ぎ目
-  const blanket = canvasTexture(256, 256, (ctx, w, h) => {
-    const r = rng(41);
-    ctx.fillStyle = '#d8d7d1'; ctx.fillRect(0, 0, w, h);
-    mottle(ctx, w, h, r, 160, q => [205 + q() * 40, 205 + q() * 40, 198 + q() * 40], 0.16, 10, 50);
-    ctx.strokeStyle = 'rgba(70,70,66,0.35)'; ctx.lineWidth = 1;
-    for (let k = 0; k <= 2; k++) {
-      ctx.beginPath(); ctx.moveTo(k * w / 2 + 0.5, 0); ctx.lineTo(k * w / 2 + 0.5, h); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, k * h / 2 + 0.5); ctx.lineTo(w, k * h / 2 + 0.5); ctx.stroke();
-    }
-  });
-  // 金属の外板（デブリよけの板）: 縦横のパネルと留め具
-  const panel = canvasTexture(256, 256, (ctx, w, h) => {
-    const r = rng(43);
-    ctx.fillStyle = '#b9bbbd'; ctx.fillRect(0, 0, w, h);
-    mottle(ctx, w, h, r, 140, q => [170 + q() * 50, 172 + q() * 50, 176 + q() * 50], 0.18, 8, 40);
-    ctx.strokeStyle = 'rgba(40,42,46,0.5)'; ctx.lineWidth = 1.5;
-    for (let k = 0; k <= 4; k++) { ctx.beginPath(); ctx.moveTo(k * w / 4, 0); ctx.lineTo(k * w / 4, h); ctx.stroke(); }
-    for (let k = 0; k <= 2; k++) { ctx.beginPath(); ctx.moveTo(0, k * h / 2); ctx.lineTo(w, k * h / 2); ctx.stroke(); }
-    ctx.fillStyle = 'rgba(30,30,34,0.5)';
-    for (let x = 8; x < w; x += 16) for (let y = 6; y < h; y += h / 2) ctx.fillRect(x, y, 2, 2);
-  });
-  // 太陽電池パドル: 左半分 = 表（濃い青のセル）、右半分 = 裏（橙色の基板）
-  const solar = canvasTexture(256, 256, (ctx, w, h) => {
-    const r = rng(47), half = w / 2;
-    // 先に裏（全体に塗ってむらを付ける）、その上から表を塗る
-    ctx.fillStyle = '#b4641c'; ctx.fillRect(0, 0, w, h);
-    mottle(ctx, w, h, r, 60, q => [190 + q() * 40, 105 + q() * 30, 30 + q() * 20], 0.18, 8, 30);
-    ctx.strokeStyle = 'rgba(70,32,6,0.55)'; ctx.lineWidth = 1;
-    for (let x = half; x <= w; x += 8) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, h); ctx.stroke(); }
-    for (let y = 0; y <= h; y += 32) { ctx.beginPath(); ctx.moveTo(half, y + 0.5); ctx.lineTo(w, y + 0.5); ctx.stroke(); }
-    ctx.fillStyle = '#0c1a3a'; ctx.fillRect(0, 0, half, h);
-    for (let y = 0; y < h; y += 16) for (let x = 0; x < half; x += 16) {
-      ctx.fillStyle = `rgba(${20 + r() * 25 | 0},${40 + r() * 35 | 0},${95 + r() * 50 | 0},0.55)`;
-      ctx.fillRect(x + 1, y + 1, 14, 14);
-    }
-    ctx.strokeStyle = 'rgba(190,200,220,0.35)';
-    for (let x = 0; x <= half; x += 16) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, h); ctx.stroke(); }
-    for (let y = 0; y <= h; y += 16) { ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(half, y + 0.5); ctx.stroke(); }
-  });
-  // 新しい太陽電池（iROSA）: 表 = 黒に近いセル、裏 = 白っぽい布
-  const rosa = canvasTexture(256, 256, (ctx, w, h) => {
-    const half = w / 2;
-    ctx.fillStyle = '#07090f'; ctx.fillRect(0, 0, half, h);
-    ctx.strokeStyle = 'rgba(120,130,150,0.4)'; ctx.lineWidth = 1;
-    for (let x = 0; x <= half; x += 12) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, h); ctx.stroke(); }
-    for (let y = 0; y <= h; y += 24) { ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(half, y + 0.5); ctx.stroke(); }
-    ctx.fillStyle = '#c9c8c2'; ctx.fillRect(half, 0, half, h);
-    ctx.strokeStyle = 'rgba(80,80,76,0.4)';
-    for (let y = 0; y <= h; y += 32) { ctx.beginPath(); ctx.moveTo(half, y + 0.5); ctx.lineTo(w, y + 0.5); ctx.stroke(); }
-  });
-  // ロシア側の太陽電池: 表 = 青、裏 = 淡い金色の格子
-  const solarRu = canvasTexture(256, 256, (ctx, w, h) => {
-    const half = w / 2;
-    ctx.fillStyle = '#13295a'; ctx.fillRect(0, 0, half, h);
-    ctx.strokeStyle = 'rgba(200,210,230,0.4)'; ctx.lineWidth = 1;
-    for (let x = 0; x <= half; x += 16) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, h); ctx.stroke(); }
-    for (let y = 0; y <= h; y += 16) { ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(half, y + 0.5); ctx.stroke(); }
-    ctx.fillStyle = '#b79a5a'; ctx.fillRect(half, 0, half, h);
-    ctx.strokeStyle = 'rgba(90,70,30,0.5)';
-    for (let x = half; x <= w; x += 16) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, h); ctx.stroke(); }
-    for (let y = 0; y <= h; y += 16) { ctx.beginPath(); ctx.moveTo(half, y + 0.5); ctx.lineTo(w, y + 0.5); ctx.stroke(); }
-  });
-  // 放熱板（ラジエーター）: 白い板に、細い区切り
-  const radiator = canvasTexture(128, 128, (ctx, w, h) => {
-    ctx.fillStyle = '#e9e9e4'; ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = 'rgba(90,92,96,0.45)'; ctx.lineWidth = 1;
-    for (let x = 0; x <= w; x += 16) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, h); ctx.stroke(); }
-    ctx.strokeStyle = 'rgba(60,62,66,0.7)'; ctx.lineWidth = 2;
-    ctx.strokeRect(1, 1, w - 2, h - 2);
-  });
-  return {
-    white: std({ map: blanket, roughness: 0.85 }),
-    // 影は、外板の両面で落とす。既定（裏の面だけ）だと、太陽の側の壁は影を落とさず、反対の側の壁が落とす。
-    // 結合部の口（キューポラの上など）は反対の側の壁に開いているので、そこから太陽の光が中へ素通りしてしまう
-    panel: std({ map: panel, color: 0xb8b8b8, roughness: 0.5, metalness: 0.3, shadowSide: THREE.DoubleSide }),
-    russian: std({ map: blanket, color: 0xdad8d1, roughness: 0.8 }),   // ロシア側の断熱材は、米国側よりわずかに黄みのある白
-    fabric: std({ color: 0xe8e6de, roughness: 0.95 }),            // 膨らませたモジュール（BEAM）の布
-    truss: std({ color: 0x6e7176, roughness: 0.6, metalness: 0.3 }),
-    box: std({ color: 0xcfcfca, roughness: 0.8 }),
-    dark: std({ color: 0x15171b, roughness: 0.5, metalness: 0.3 }),
-    glass: std({ color: 0x05070c, roughness: 0.08, metalness: 0.6 }),
-    gold: std({ color: 0xb08a3a, roughness: 0.5, metalness: 0.25 }),
-    // つやを強くすると、太陽の照り返しで全体が白く飛ぶ（セルの色が見えなくなる）ので、控えめに
-    solar: std({ map: solar, roughness: 0.68, metalness: 0.05 }),
-    rosa: std({ map: rosa, roughness: 0.7, metalness: 0.05 }),
-    solarRu: std({ map: solarRu, roughness: 0.68, metalness: 0.05 }),
-    radiator: std({ map: radiator, roughness: 0.7, side: THREE.DoubleSide }),
-  };
-}
-
-// ---------------------------------------------------------------------------
 // 形の道具
 // ---------------------------------------------------------------------------
 const H = Math.PI / 2;
@@ -199,22 +105,33 @@ function axisMatrix(axis, c1, c2) {
 //   holes:      胴の横の口（結合部の、横向きに付くモジュールへの口）。[{ h: 軸に沿った位置, th: 向き [rad] }]。
 //               向きは、軸が X のモジュールでは 0 = 地球の側、π/2 = 右舷、π = 天頂、3π/2 = 左舷。
 //               軸が Z のモジュールでは 0 = 前、π/2 = 地球の側、π = 後ろ、3π/2 = 天頂
-function pod(b, axis, a0, a1, r, c1, c2, { end0 = 1.1, end1 = 1.1, cone = 0.7, tile = 2.4, cap0 = true, cap1 = true, holes = null } = {}) {
+function pod(b, axis, a0, a1, r, c1, c2, { end0 = 1.1, end1 = 1.1, cone = 0.7, tile = 4, cap0 = true, cap1 = true, holes = null } = {}) {
   const m = axisMatrix(axis, c1, c2), seg = holes ? 56 : 28;
+  const start = b.p.length;
   if (cap0) b.add(revolve([[0, a0], [end0, a0]], { seg }), m);
-  if (!holes) b.add(revolve([[end0, a0], [r, a0 + cone], [r, a1 - cone], [end1, a1]], { seg, tile }), m);
-  else {
-    b.add(revolve([[end0, a0], [r, a0 + cone]], { seg, tile }), m);
-    b.add(holedCylinder(r, a0 + cone, a1 - cone, seg, tile, holes), m);
-    b.add(revolve([[r, a1 - cone], [end1, a1]], { seg, tile }), m);
-  }
+  b.add(revolve([[end0, a0], [r, a0 + cone]], { seg, tile }), m);
+  b.add(holedCylinder(r, a0 + cone, a1 - cone, seg, tile, holes), m);
+  b.add(revolve([[r, a1 - cone], [end1, a1]], { seg, tile }), m);
   if (cap1) b.add(revolve([[end1, a1], [0, a1]], { seg }), m);
+  // 結合部の奥と横の口の付け根で、まわりから届く光が遮られる分を焼き込む。
+  const local = new THREE.Vector3(), inverse = m.clone().invert();
+  b.paint(start, 0xffffff, (x, y, z) => {
+    local.set(x, y, z).applyMatrix4(inverse);
+    const d = Math.min(local.y - a0, a1 - local.y);
+    let light = 0.51 + 0.49 * Math.min(1, Math.max(0, d / (cone + 0.4)));
+    if (holes) for (const o of holes) {
+      const dx = local.x - r * Math.cos(o.th), dz = local.z - r * Math.sin(o.th);
+      const dist = Math.hypot(dx, dz, local.y - o.h);
+      light *= 0.37 + 0.63 * Math.min(1, Math.max(0, (dist - 1.03) / 0.86));
+    }
+    return light;
+  });
 }
 /** 口の半径 [m]。ハッチの通り道（角までの距離 約 0.8 m）より大きく、付いているモジュールの端（半径 1.1 m）より小さい */
 const HOLE_R = 0.93;
 /** 横に口の開いた円筒（軸は Y）。細かい格子で作り、口の中に入る面を抜く（縁のぎざぎざは、内外とも隠れる） */
 function holedCylinder(r, y0, y1, seg, tile, holes) {
-  const rows = Math.max(1, Math.ceil((y1 - y0) / 0.12)), uRep = Math.max(1, Math.round(r * 2 * Math.PI / tile));
+  const rows = Math.max(1, Math.ceil((y1 - y0) / (holes ? 0.12 : 0.85))), uRep = Math.max(1, Math.round(r * 2 * Math.PI / tile));
   const pos = [], nor = [], uv = [], idx = [];
   for (let i = 0; i <= rows; i++) {
     const y = y0 + (y1 - y0) * i / rows;
@@ -227,7 +144,7 @@ function holedCylinder(r, y0, y1, seg, tile, holes) {
     const y = y0 + (y1 - y0) * (i + 0.5) / rows;
     for (let j = 0; j < seg; j++) {
       const th = 2 * Math.PI * (j + 0.5) / seg;
-      const inHole = holes.some(o => {
+      const inHole = holes?.some(o => {
         const d = Math.atan2(Math.sin(th - o.th), Math.cos(th - o.th));
         return Math.abs(d) < Math.PI / 2 && Math.hypot(y - o.h, r * Math.sin(d)) < HOLE_R;
       });
@@ -245,40 +162,13 @@ function holedCylinder(r, y0, y1, seg, tile, holes) {
 }
 /** モジュールのまわりの輪（結合部のフランジ・補強の帯） */
 function band(b, axis, a, r, c1, c2, t = 0.07) {
-  const g = new THREE.TorusGeometry(r, t, 6, 28);
+  const g = new THREE.TorusGeometry(r, t, 4, 28);
   if (axis === 'x') b.add(g, TRS(a, c1, c2, 0, H, 0));
   else if (axis === 'z') b.add(g, TRS(c1, c2, a));
   else b.add(g, TRS(c1, a, c2, H, 0, 0));
 }
 const box = (b, x, y, z, sx, sy, sz, rx = 0, ry = 0, rz = 0) => b.add(new THREE.BoxGeometry(sx, sy, sz), TRS(x, y, z, rx, ry, rz));
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
-/** 表（+X の面。模様の左半分）と裏（−X の面。右半分）のある、薄い板。y0〜y1（長さ）× z0〜z1（幅）。tile は模様 1 枚の長さ */
-function sheet(b, y0, y1, z0, z1, tile, x = 0) {
-  const g = new THREE.BufferGeometry(), v0 = y0 / tile, v1 = y1 / tile, t = 0.01;
-  g.setAttribute('position', new THREE.Float32BufferAttribute([
-    x + t, y0, z0, x + t, y0, z1, x + t, y1, z1, x + t, y1, z0,
-    x - t, y0, z0, x - t, y0, z1, x - t, y1, z1, x - t, y1, z0], 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute([1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0], 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute([0, v0, 0.5, v0, 0.5, v1, 0, v1, 0.5, v0, 1, v0, 1, v1, 0.5, v1], 2));
-  g.setIndex([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7]);
-  b.add(g);
-}
-/** Z 軸に沿った格子のトラス（4 本の縦通材と、区画ごとの枠・筋交い）。hx・hy は半分の幅と高さ */
-function lattice(b, z0, z1, hx, hy, bay = 2.8, r = 0.07) {
-  const s = Math.sign(z1 - z0) || 1, n = Math.max(1, Math.round(Math.abs(z1 - z0) / bay)), dz = (z1 - z0) / n;
-  for (const sx of [-1, 1]) for (const sy of [-1, 1]) b.add(...strut(V(sx * hx, sy * hy, z0), V(sx * hx, sy * hy, z1), r * 1.3, 6));
-  for (let k = 0; k <= n; k++) {
-    const z = z0 + k * dz;
-    b.add(...strut(V(-hx, -hy, z), V(hx, -hy, z), r, 5)); b.add(...strut(V(-hx, hy, z), V(hx, hy, z), r, 5));
-    b.add(...strut(V(-hx, -hy, z), V(-hx, hy, z), r, 5)); b.add(...strut(V(hx, -hy, z), V(hx, hy, z), r, 5));
-    if (k === n) break;
-    const f = k % 2 ? 1 : -1, zn = z + dz;
-    b.add(...strut(V(-hx, -f * hy, z), V(-hx, f * hy, zn), r, 5)); b.add(...strut(V(hx, f * hy, z), V(hx, -f * hy, zn), r, 5));
-    b.add(...strut(V(-f * hx, hy, z), V(f * hx, hy, zn), r, 5)); b.add(...strut(V(f * hx, -hy, z), V(-f * hx, -hy, zn), r, 5));
-  }
-  return s;
-}
-
 // ---------------------------------------------------------------------------
 // 組み立て
 // ---------------------------------------------------------------------------
@@ -296,14 +186,14 @@ function lattice(b, z0, z1, hx, hy, bay = 2.8, r = 0.07) {
  *   setDate に、シミュレーションの時刻 [s] を渡すと、その日時の構成（取り付け済みの要素）に切り替わる。
  */
 export function createIss() {
-  const M = materials();
+  const M = outerMaterials();
   const group = new THREE.Group();
   // 材質ごとの部品の入れ物。いつもある部品は base に、日時で出し入れする部品は part(…) に入れる
   const kinds = { W: M.white, P: M.panel, RU: M.russian, T: M.truss, BX: M.box, DK: M.dark, GD: M.gold, GL: M.glass,
-    FB: M.fabric, RAD: M.radiator, SRU: M.solarRu };
-  const newSet = () => Object.fromEntries(Object.keys(kinds).map(k => [k, new Builder()]));
+    FB: M.fabric, RAD: M.radiator, SRU: M.solarRu, D: M.detail, PL: M.plain, ARM: M.arm };
+  const newSet = () => Object.fromEntries(Object.keys(kinds).map(k => [k, new OuterBuilder()]));
   const base = newSet();
-  const { W, P, RU, T, BX, DK, GD, GL, FB, RAD, SRU } = base;
+  const { W, P, RU, T, BX, DK, GD, GL, D, PL, RAD } = base;
   /** 日時で出し入れする部品。[from, to) の間だけ見える */
   const parts = [];
   const part = (from, to = Infinity) => { const s = newSet(); parts.push({ s, from, to }); return s; };
@@ -313,10 +203,19 @@ export function createIss() {
   // （隣とつながる端はふたを付けず、横に付くモジュールへの口を開ける。船内から、ハッチの向こうが見えるように）
   const PORT = 1.5 * Math.PI, STBD = 0.5 * Math.PI;
   pod(P, 'x', ...X.destiny, 2.135, Y0, 0, { cap0: false, cap1: false });     // デスティニー（直径 14 ft = 4.27 m）
-  pod(P, 'x', ...X.harmony, 2.135, Y0, 0, { cap0: false, holes: [{ h: HARMONY_X, th: PORT }, { h: HARMONY_X, th: STBD }] });   // ハーモニー（14 ft）
-  pod(P, 'x', ...X.unity, 2.135, Y0, 0, { cone: 0.6, cap1: false, holes: [{ h: UNITY_X, th: PORT }] });                       // ユニティ（14 ft）
-  for (const x of [X.destiny[0], X.destiny[1], X.harmony[0], X.harmony[1], X.unity[0], X.unity[1]]) band(DK, 'x', x, 1.12, Y0, 0, 0.1);
+  pod(P, 'x', ...X.harmony, 2.135, Y0, 0, { tile: 3.55, cap0: false, holes: [{ h: HARMONY_X, th: PORT }, { h: HARMONY_X, th: STBD }] });   // ハーモニー（14 ft）
+  pod(P, 'x', ...X.unity, 2.135, Y0, 0, { tile: 4.45, cone: 0.6, cap1: false, holes: [{ h: UNITY_X, th: PORT }] });                       // ユニティ（14 ft）
+  for (const x of [X.unity[0], ...X.destiny, X.harmony[1]]) band(DK, 'x', x, 1.12, Y0, 0, 0.1);
   for (const x of [-1.2, 2.7]) band(T, 'x', x, 2.15, Y0, 0, 0.04);
+  const along = axisMatrix('x', Y0, 0), diagonal = [0.79, 2.36, 3.93, 5.50];
+  // 床の窓、四方の口、きぼうの端の窓とキューポラのまわりには張り出さない。
+  fittings(D, along, -2.76, 4.29, 2.135, diagonal);
+  fittings(D, along, 5.8, 8.43, 2.135, diagonal);
+  fittings(D, along, -8.24, -4.25, 2.135, diagonal);
+  for (const [lo, hi] of [X.destiny, X.harmony, X.unity]) {
+    const inset = lo === X.unity[0] ? 0.6 : 0.7;
+    for (const x of [lo + inset, hi - inset]) rim(D, along, x, 2.135);
+  }
   // 結合アダプター（PMA。黒い円錐）
   DK.add(revolve([[1.0, X.pma1[0]], [0.75, X.pma1[0] + 0.5], [1.1, X.pma1[1]]], { seg: 20 }), axisMatrix('x', Y0, 0));
   DK.add(revolve([[1.1, X.pma2[0]], [0.75, X.pma2[1] - 0.5], [0.85, X.pma2[1]]], { seg: 20 }), axisMatrix('x', Y0 + 0.2, 0));
@@ -326,14 +225,17 @@ export function createIss() {
     const a1 = a0 + dir * 1.1, m = axisMatrix(axis, c1, c2), lo = Math.min(a0, a1), hi = Math.max(a0, a1);
     const rr = dir > 0 ? [[0.85, lo], [0.8, lo + 0.25], [0.8, hi - 0.25], [0.7, hi]] : [[0.7, lo], [0.8, lo + 0.25], [0.8, hi - 0.25], [0.85, hi]];
     S.W.add(revolve(rr, { seg: 24 }), m);
-    S.DK.add(revolve(dir > 0 ? [[0.7, hi], [0.5, hi]] : [[0.5, lo], [0.7, lo]], { seg: 24 }), m);
+    // IDA の黒い縁は輪とまとめ、PMA の黒い円錐には移設の前後で同じ材質を使う。
+    const start = S.T.p.length;
+    S.T.add(revolve(dir > 0 ? [[0.7, hi], [0.5, hi]] : [[0.5, lo], [0.7, lo]], { seg: 24 }), m);
+    S.T.paint(start, 0x202328);
     band(S.T, axis, a0 + dir * 0.85, 0.82, c1, c2, 0.06);
     band(S.T, axis, a1, 0.72, c1, c2, 0.05);
     // 手前の小さな箱（機器）と、ドッキングの目印の棒
     for (const k of [0, 1, 2, 3]) {
       const th = k * Math.PI / 2 + Math.PI / 4, u = Math.cos(th) * 0.86, v = Math.sin(th) * 0.86, h = a0 + dir * 0.5;
-      if (axis === 'x') box(S.BX, h, c1 + u, c2 + v, 0.5, 0.18, 0.18);
-      else box(S.BX, c1 + u, h, c2 + v, 0.18, 0.5, 0.18);
+      if (axis === 'x') box(S.W, h, c1 + u, c2 + v, 0.5, 0.18, 0.18);
+      else box(S.W, c1 + u, h, c2 + v, 0.18, 0.5, 0.18);
     }
   };
   { const S = part(DATES.ida2); ida(S, 'x', X.pma2[1], 1, Y0 + 0.2, 0); }
@@ -349,17 +251,31 @@ export function createIss() {
   }
 
   // ---- 日本の実験棟「きぼう」（ハーモニーの左舷）----
-  pod(P, 'z', ...Z.kibo, 2.2, HARMONY_X, Y0, { cone: 0.6, cap1: false });    // 船内実験室（長さ 11.2 m、外径 4.4 m。JAXA）
+  pod(P, 'z', ...Z.kibo, 2.2, HARMONY_X, Y0, { tile: 3.55, cone: 0.6, cap1: false });    // 船内実験室（長さ 11.2 m、外径 4.4 m。JAXA）
   band(DK, 'z', -2.4, 1.12, HARMONY_X, Y0, 0.1);
   pod(P, 'y', Y0 + 2.2, Y0 + 6.4, 2.2, HARMONY_X, -ELM_S, { cone: 0.5 });    // 船内保管室（天頂の側。長さ 4.2 m、外径 4.4 m。JAXA）
   // 船外実験プラットフォーム（幅 5.0 m・長さ 5.2 m。JAXA）と、その上の実験装置の箱
-  box(BX, HARMONY_X + 0.4, Y0 - 0.3, -16.5, 5.0, 1.0, 5.2);
+  box(P, HARMONY_X + 0.4, Y0 - 0.3, -16.5, 5.0, 1.0, 5.2);
   box(T, HARMONY_X + 0.4, Y0 - 0.3, -13.75, 1.4, 1.4, 0.5);
+  const across = axisMatrix('z', HARMONY_X, Y0);
+  fittings(D, across, -12.93, -3.1, 2.2, [0.55, 2.44, 3.57, 5.83]);
+  fittings(D, across, 3.36, 8.27, 2.24, diagonal);
+  fittings(D, axisMatrix('y', HARMONY_X, -ELM_S), Y0 + 2.77, Y0 + 5.83, 2.2, diagonal);
+  for (const z of [-13, -3]) rim(D, across, z, 2.2);
+  for (const z of [3.3, 8.39]) rim(D, across, z, 2.24);
+  for (const s of [-1, 1]) {
+    block(D, 0x858d96, TRS(HARMONY_X + 0.4 + s * 2.49, Y0 - 0.3, -16.5), 0.12, 0.23, 5.16);
+  }
   {
     const r = rng(7);
     for (let i = 0; i < 9; i++) {
       const bx = HARMONY_X - 1.6 + (i % 3) * 1.9, bz = -14.8 - Math.floor(i / 3) * 1.7, up = i % 2 ? 1 : -1;
-      box(i % 4 === 0 ? GD : BX, bx, Y0 - 0.3 + up * (0.9 + r() * 0.3), bz, 1.3, 0.9 + r() * 0.5, 1.2);
+      const y = Y0 - 0.3 + up * (0.9 + r() * 0.3), h = 0.9 + r() * 0.5;
+      equipment(i % 4 === 0 ? GD : BX, D, TRS(bx, y, bz, up < 0 ? Math.PI : 0), 1.3, h, 1.2);
+      // 手前の中央は左右の窓からの視線を空ける。
+      for (const sx of i === 1 ? [0] : [-0.42, 0.42]) {
+        block(D, 0x727982, TRS(bx + sx, Y0 - 0.3 + up * 0.58, bz), 0.14, 0.42, 0.84);
+      }
     }
   }
   // 「きぼう」のロボットアーム（10 m）
@@ -367,10 +283,14 @@ export function createIss() {
   T.add(...strut(V(HARMONY_X + 2.6, Y0 + 2.4, -16.5), V(HARMONY_X + 1.2, Y0 + 1.3, -19.6), 0.1, 8));
 
   // ---- 欧州の実験棟「コロンバス」（ハーモニーの右舷。長さ 22.6 ft = 6.89 m、直径 14.7 ft = 4.48 m）----
-  pod(P, 'z', ...Z.columbus, 2.24, HARMONY_X, Y0, { cone: 0.9, end1: 1.5, cap0: false });
+  pod(P, 'z', ...Z.columbus, 2.24, HARMONY_X, Y0, { tile: 4.5, cone: 0.9, end1: 1.5, cap0: false });
   band(DK, 'z', 2.4, 1.12, HARMONY_X, Y0, 0.1);
-  for (const sx of [-1, 1]) box(BX, HARMONY_X + sx * 1.1, Y0 + 1.6, 10.1, 1.1, 1.5, 1.3);   // 船外の実験装置
-  box(BX, HARMONY_X, Y0 - 2.5, 8.2, 1.4, 1.2, 1.6);
+  for (const sx of [-1, 1]) {
+    const x = HARMONY_X + sx * 1.1;
+    block(T, 0xd6d9da, TRS(x, Y0 + 1.06, 9.18), 0.56, 0.54, 1.13);
+    equipment(BX, D, TRS(x, Y0 + 1.6, 10.1), 1.1, 1.5, 1.3);
+  }
+  equipment(BX, D, TRS(HARMONY_X, Y0 - 2.5, 8.2, Math.PI), 1.4, 1.2, 1.6);
 
   // ---- トランクウィリティ（ユニティの左舷。22 ft = 6.71 m、直径 14 ft）と、そこに付くもの ----
   pod(P, 'z', ...Z.node3, 2.135, UNITY_X, Y0, { cone: 0.6, cap1: false, holes: [{ h: NODE3_Z, th: 0.5 * Math.PI }] });   // 地球の側の口 = キューポラ
@@ -431,7 +351,7 @@ export function createIss() {
         // 厚み 3 cm の板（縁は明るい灰色の金属）: 窓に向いていた面（ez の側）は、縁を残して黒に近い紺の板、
         // 裏は白い断熱材。形は、蝶番を y = 0 にした 2 次元の輪郭
         const shape = new THREE.Shape(pts.map(p => new THREE.Vector2(p[0], p[1])));
-        BX.add(new THREE.ExtrudeGeometry(shape, { depth: 0.03, bevelEnabled: false }), new THREE.Matrix4().makeBasis(ex, ey, ez).setPosition(o.clone().addScaledVector(ez, -0.03)));
+        PL.add(new THREE.ExtrudeGeometry(shape, { depth: 0.03, bevelEnabled: false }), new THREE.Matrix4().makeBasis(ex, ey, ez).setPosition(o.clone().addScaledVector(ez, -0.03)));
         const cy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
         const inset = new THREE.Shape(pts.map(p => new THREE.Vector2(p[0] * 0.86, cy + (p[1] - cy) * 0.84)));
         DK.add(new THREE.ShapeGeometry(inset), new THREE.Matrix4().makeBasis(ex, ey, ez).setPosition(o.clone().addScaledVector(ez, 0.002)));
@@ -459,7 +379,7 @@ export function createIss() {
         const e = up.clone().multiplyScalar(-Math.cos(beta)).addScaledVector(dir, Math.sin(beta));       // 蝶番から、戸の中心へ
         const n = new THREE.Vector3().crossVectors(t, e);
         const c = hinge.clone().addScaledVector(e, 0.47);
-        BX.add(new THREE.CylinderGeometry(0.47, 0.47, 0.06, 28), new THREE.Matrix4().makeBasis(t, n, e.clone().negate()).setPosition(c));
+        PL.add(new THREE.CylinderGeometry(0.47, 0.47, 0.06, 28), new THREE.Matrix4().makeBasis(t, n, e.clone().negate()).setPosition(c));
         box(T, ...hinge.toArray(), 0.08, 0.08, 0.3);
       }
     }
@@ -471,7 +391,14 @@ export function createIss() {
   for (const [dx, dy] of [[1.3, 1.3], [-1.3, 1.3], [1.3, -1.3], [-1.3, -1.3]]) W.add(new THREE.SphereGeometry(0.55, 14, 10), TRS(UNITY_X + dx, Y0 + dy, 6.3));
 
   // ---- Z1 トラス（ユニティの天頂）と、通信アンテナ ----
-  box(BX, UNITY_X, Y0 + 3.6, 0, 3.2, 2.6, 3.4);
+  box(T, UNITY_X, Y0 + 2.16, 0, 1.76, 0.42, 1.76);
+  equipment(BX, D, TRS(UNITY_X, Y0 + 3.6, 0), 3.2, 2.6, 3.4);
+  for (const s of [-1, 1]) {
+    const z = s * 1.73;
+    for (const dx of [-1.54, 1.54]) tube(D, V(UNITY_X + dx, -2.7, z), V(UNITY_X + dx, -0.1, z), 0.095);
+    tube(D, V(UNITY_X - 1.54, -2.65, z), V(UNITY_X + 1.54, -0.15, z), 0.08);
+    equipment(BX, D, TRS(UNITY_X - 0.5, 0.18, s * 1.02), 1.35, 0.59, 0.8);
+  }
   T.add(...strut(V(UNITY_X - 1.0, Y0 + 4.9, 0), V(UNITY_X - 1.4, Y0 + 7.2, 0.6), 0.08, 6));
   W.add(new THREE.SphereGeometry(0.9, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), TRS(UNITY_X - 1.4, Y0 + 7.2, 0.6, -0.5, 0, 0.4));
 
@@ -488,24 +415,43 @@ export function createIss() {
   band(DK, 'x', zv + 0.2, 0.68, Y0, 0, 0.07);
   RU.add(new THREE.SphereGeometry(1.1, 20, 14), TRS(ZV_NODE, Y0, 0));
   for (const d of [2.5, 4.4, 6.3]) band(T, 'x', zv + d, 2.09, Y0, 0, 0.04);
+  fittings(D, along, zv + 1.1, zv + 6.9, 2.07, diagonal, true);
+  fittings(D, along, zv + 7.67, zv + 11, 1.45, [0.53, 2.53, 3.76, 5.78], true);
+  fittings(D, along, X.zarya[0] + 0.9, X.zarya[1] - 3.28, 2.055, diagonal, true);
+  for (const x of [zv + 1, zv + 7, X.zarya[0] + 0.8, X.zarya[1] - 3.2]) rim(D, along, x, 2.064, 0x919399);
+  // 後端のアンテナ。支柱と斜材の先に浅い皿と受けを置く（個数・形・向きは推定）。
+  for (const s of [-1, 1]) {
+    const pole = V(zv + 1.45, Y0 + 1.84, s * 2.03);
+    tube(D, V(zv + 1.48, Y0 + 1.28, s * 1.47), pole, 0.067);
+    tube(D, V(zv + 2.27, Y0 + 1.4, s * 1.45), pole, 0.044);
+    const m = TRS(pole.x, pole.y, pole.z, s * 0.65, 0, 0.86);
+    for (const flip of [true, false]) D.add(revolve([[0, 0], [0.23, 0.05], [0.43, 0.18]], { seg: 16, flip }), m);
+    tube(D, pole, V(0, 0.39, 0).applyMatrix4(m), 0.036, 0x62676b);
+    block(D, 0x81878b, m.multiply(TRS(0, 0.39, 0)), 0.12, 0.14, 0.12);
+  }
   // ラスヴェット（ザーリャの地球の側。長さ 19.7 ft = 6.0 m、直径 7.7 ft = 2.35 m）
-  pod(RU, 'y', Y0 - 7.4, Y0 - 1.4, 1.175, X.zarya[1] - 1.4, 0, { cone: 0.5, end0: 0.7, end1: 0.8 });
+  pod(RU, 'y', Y0 - 7.4, Y0 - 1.4, 1.175, X.zarya[1] - 1.4, 0, { tile: 2.4, cone: 0.5, end0: 0.7, end1: 0.8 });
   // ポイスク（ズヴェズダの天頂。長さ 16 ft = 4.88 m、直径 8.4 ft = 2.56 m）
-  pod(RU, 'y', Y0 + 1.0, Y0 + 5.88, 1.28, ZV_NODE, 0, { cone: 0.5, end0: 0.8, end1: 0.7 });
+  pod(RU, 'y', Y0 + 1.0, Y0 + 5.88, 1.28, ZV_NODE, 0, { tile: 2.4, cone: 0.5, end0: 0.8, end1: 0.7 });
   band(DK, 'y', Y0 + 5.88, 0.7, ZV_NODE, 0, 0.07);
+  fittings(D, axisMatrix('y', ZV_NODE, 0), Y0 + 1.54, Y0 + 5.33, 1.28, [0.85, 3.99], true);
+  fittings(D, axisMatrix('y', X.zarya[1] - 1.4, 0), Y0 - 6.84, Y0 - 2, 1.175, [1.35, 4.49], true);
   // ピアース（ズヴェズダの地球の側。2021-07-26 まで。長さ 16 ft、直径 8.4 ft）。先に、宇宙船の着く口
   {
     const S = part(-Infinity, DATES.pirsOff);
-    pod(S.RU, 'y', Y0 - 5.88, Y0 - 1.0, 1.28, ZV_NODE, 0, { cone: 0.5, end0: 0.7, end1: 0.8 });
+    pod(S.RU, 'y', Y0 - 5.88, Y0 - 1.0, 1.28, ZV_NODE, 0, { tile: 2.4, cone: 0.5, end0: 0.7, end1: 0.8 });
     band(S.DK, 'y', Y0 - 5.88, 0.7, ZV_NODE, 0, 0.07);
   }
   // ロシア側の太陽電池（向きは固定）
   const ruWing = (S, x, y, len, w, tilt, root = 2.2) => {
     for (const s of [-1, 1]) {
-      const g = new Builder();
-      sheet(g, root, root + len, -w / 2, w / 2, 3.2);
+      const g = new OuterBuilder();
+      sheet(g, root, root + len, -w / 2, w / 2, 20, 0.024);
       // 板の長さ方向（板の Y）を ±Z へ向け、長軸まわりに tilt だけ傾ける（左右の板の面が同じ向きになるよう、符号をそろえる）
-      S.SRU.add(g.build(), TRS(x, y, 0, s * H, 0, 0).multiply(TRS(0, 0, 0, 0, s * tilt, 0)));
+      const m = TRS(x, y, 0, s * H, 0, 0).multiply(TRS(0, 0, 0, 0, s * tilt, 0));
+      S.SRU.add(g.build(), m);
+      for (let i = 0; i <= 5; i++) block(S.D, 0xb4b6b6, m.clone().multiply(TRS(0, root + 0.05 + (len - 0.1) * i / 5, 0)), 0.13, 0.1, w);
+      for (const edge of [-1, 1]) block(S.D, 0x999ea2, m.clone().multiply(TRS(0, root + len / 2, edge * w / 2)), 0.105, len, 0.08);
       S.T.add(...strut(V(x, y, s * 1.2), V(x, y, s * (root + 0.2)), 0.07, 6));
     }
   };
@@ -520,8 +466,11 @@ export function createIss() {
     const S = part(DATES.nauka), NX = ZV_NODE;
     S.RU.add(revolve([[0.8, Y0 - 14.2], [2.05, Y0 - 13.4], [2.05, Y0 - 7.4], [1.45, Y0 - 6.6], [1.45, Y0 - 2.2], [1.0, Y0 - 1.1]], { seg: 24, tile: 2.4 }), axisMatrix('y', NX, 0));
     for (const d of [8.6, 10.6, 12.4]) band(S.T, 'y', Y0 - d, 2.07, NX, 0, 0.04);
+    const down = axisMatrix('y', NX, 0);
+    fittings(S.D, down, Y0 - 13.35, Y0 - 7.48, 2.05, diagonal, true);
+    fittings(S.D, down, Y0 - 6.55, Y0 - 2.28, 1.45, [1.23, 4.37], true);
     // ナウカの実験用エアロックと、欧州のロボットアーム（ERA）
-    pod(S.RU, 'x', NX + 1.4, NX + 3.3, 0.6, Y0 - 12.4, 0, { cone: 0.2, end0: 0.5, end1: 0.5 });
+    pod(S.RU, 'x', NX + 1.4, NX + 3.3, 0.6, Y0 - 12.4, 0, { tile: 2.4, cone: 0.2, end0: 0.5, end1: 0.5 });
     S.T.add(...strut(V(NX - 1.6, Y0 - 5.0, 1.2), V(NX - 2.6, Y0 - 10.2, 1.6), 0.1, 8));
     S.T.add(...strut(V(NX - 2.6, Y0 - 10.2, 1.6), V(NX - 1.7, Y0 - 14.6, 1.3), 0.1, 8));
     ruWing(S, NX, Y0 - 9.2, 9.5, 2.4, 1.2, 2.4);
@@ -538,22 +487,44 @@ export function createIss() {
 
   // ---- 中央のトラス（S0・S1・P1。外板と機器の箱で覆われている）----
   {
-    const hull = new THREE.CylinderGeometry(2.45, 2.45, SARJ_Z * 2 - 1.2, 6, 1, false).toNonIndexed();
-    hull.computeVertexNormals();
-    T.add(hull, TRS(0, 0, 0, H, 0, 0));
-    lattice(T, -SARJ_Z + 0.6, SARJ_Z - 0.6, 2.35, 2.2, 2.75, 0.09);
+    const edge = SARJ_Z - 0.6, bays = 18, dz = 2 * edge / bays;
+    lattice(T, D, -edge, edge, 2.35, 2.2, bays, 0.105);
+    // 格子の内側に保温材で覆った区画と機器の列を置く。奥は暗く、桁のすぐ下には配管が通るだけの間を取る。
     const r = rng(19);
-    for (let i = 0; i < 34; i++) {
-      const z = -SARJ_Z + 1.5 + r() * (SARJ_Z * 2 - 3), a = Math.floor(r() * 6) * Math.PI / 3 + Math.PI / 6;
-      const sx = 0.9 + r() * 1.3, sy = 0.5 + r() * 0.6, sz = 0.9 + r() * 1.6;
-      BX.add(new THREE.BoxGeometry(sx, sy, sz), TRS(Math.cos(a) * 2.35, Math.sin(a) * 2.35, z, 0, 0, a - H));
+    for (let i = 0; i < bays; i++) {
+      const z = -edge + (i + 0.5) * dz, w = 2.55 + 0.32 * r();
+      const start = W.p.length;
+      box(W, 0, 0, z, w, 2.72, dz - 0.12);
+      W.paint(start, i % 3 ? 0x777e86 : 0x989b9f);
+      for (const s of [-1, 1]) {
+        const x = s * (w / 2 + 0.23), height = 1.42 + r() * 0.82;
+        const shell = (i + s) % 4 ? BX : W;
+        equipment(shell, D, TRS(x, 0.19, z, 0, 0, -s * H), height, 0.5, dz - 0.45, i % 4 ? 0xd6d9db : 0xacb0b5);
+        if ((i + s) % 3) block(W, 0xcaced0, TRS(0.31 * s, 1.59 * s, z), 2.3, 0.52, dz - 0.25);
+      }
     }
-    // デスティニーの上へ載せる支柱
-    for (const sx of [-1.6, 1.6]) for (const sz of [-3, 3]) T.add(...strut(V(sx, -2.0, sz), V(sx * 0.9 + 0.75, Y0 + 2.0, sz * 0.5), 0.09, 6));
+    for (const s of [-1, 1]) {
+      for (const y of [-1.65, -1.39, 1.67]) {
+        tube(D, V(1.94 * s, y, -edge), V(1.94 * s, y, edge), 0.104, y < -1.5 ? 0x71777d : 0xd4d6d4, 6);
+      }
+      for (const y of [-1.86, 1.86]) tube(D, V(s, y, -edge), V(s, y, edge), 0.102, 0x92989a);
+      for (let i = 0; i <= bays; i++) {
+        const z = -edge + i * dz;
+        block(D, 0x7f868a, TRS(1.94 * s, -1.52, z), 0.28, 0.56, 0.14);
+      }
+      // 固定側の桁の端から SARJ の輪へ
+      for (const x of [-1.84, 1.84]) for (const y of [-1.84, 1.84]) {
+        tube(T, V(x, Math.sign(y) * 2.2, s * edge), V(x, y, s * SARJ_Z), 0.17, 0xffffff, 6);
+      }
+    }
+    // デスティニーの上へ載せる支柱。外板の円弧に沿わせ、下端の断面まで板に収める。
+    const foot = Y0 + Math.sqrt(Math.max(0, 2.135 ** 2 - (dz * 0.5) ** 2)) - 0.13;
+    for (const sx of [-1.6, 1.6]) for (const sz of [-dz, dz]) T.add(...strut(V(sx, -2.2, sz), V(sx * 0.9 + 0.75, foot, sz * 0.5), 0.09, 6));
     // 移動式の台車と、ロボットアーム「カナダアーム 2」（17 m）
-    box(BX, 2.9, 0.2, 3.5, 1.2, 2.6, 4.2);
+    equipment(BX, D, TRS(2.9, 0.2, 3.5, 0, 0, -H), 2.6, 1.2, 4.2);
+    for (const y of [-1.04, 1.39]) block(D, 0xadb3b7, TRS(2.47, y, 0), 0.16, 0.16, 37.5);
     const arm = [V(3.6, 0.6, 3.5), V(7.4, 4.2, 4.6), V(12.6, 0.8, 6.8), V(13.4, -1.2, 7.4)];
-    for (let i = 0; i < arm.length - 1; i++) W.add(...strut(arm[i], arm[i + 1], 0.18, 10));
+    for (let i = 0; i < arm.length - 1; i++) base.ARM.add(...strut(arm[i], arm[i + 1], 0.18, 10));
     for (const p of arm) T.add(new THREE.SphereGeometry(0.26, 10, 8), TRS(p.x, p.y, p.z));
     // 船外の物資置き場・実験装置の台（ELC・ESP。S3・P3 の上下に張り出した台。ESP-3 が P3 にあるのは AE。
     // ほかの台の数と位置は、写真の見た目からの推定）。台の大きさは ESP-3 の 13 × 7 ft（AE）に寄せた
@@ -561,48 +532,86 @@ export function createIss() {
       const r2 = rng(23);
       for (const [z, y] of [[-22.6, 3.3], [-22.6, -3.3], [23.4, 3.3], [22.6, -3.3]]) {
         box(T, 0.2, y, z, 4.0, 0.25, 2.2);
+        for (const x of [-1.42, 1.48]) for (const side of [-1, 1]) {
+          tube(T, V(x, y, z + side * 0.88), V(x, Math.sign(y) * 2.16, z + side * 1.18), 0.098, 0xffffff);
+        }
         for (let i = 0; i < 6; i++) {
           const h = 0.6 + r2() * 0.8;
-          box(i === 2 ? GD : BX, -1.3 + (i % 3) * 1.3, y + Math.sign(y) * (0.12 + h / 2), z - 0.5 + Math.floor(i / 3) * 1.0, 1.1, h, 0.9);
+          const m = TRS(-1.3 + (i % 3) * 1.3, y + Math.sign(y) * (0.12 + h / 2), z - 0.5 + Math.floor(i / 3), y < 0 ? Math.PI : 0);
+          equipment(i === 2 ? GD : BX, D, m, 1.1, h, 0.9);
         }
       }
       // アルファ磁気分光器（AMS-02。S3 の天頂の側、内寄り。2011-05 から）: 大きな枠と、円筒の磁石の部分。大きさは写真からの推定
       const ax = 0.2, ay = 4.6, az = 20.9;
       box(T, ax, 3.0, az, 3.0, 0.3, 2.6);
       W.add(new THREE.CylinderGeometry(1.25, 1.25, 1.6, 24, 1, false), TRS(ax, ay, az));
+      for (const y of [3.48, 5.57]) T.add(new THREE.CylinderGeometry(0.96, 0.96, y < ay ? 0.71 : 0.41, 20, 1, true), TRS(ax, y, az));
       for (const [dx, dz] of [[-1.4, -1.1], [1.4, -1.1], [-1.4, 1.1], [1.4, 1.1]]) T.add(...strut(V(ax + dx, 3.1, az + dz), V(ax + dx, 6.0, az + dz), 0.08, 6));
-      box(BX, ax, 6.0, az, 3.2, 0.5, 2.6);
-      box(GD, ax + 1.75, 4.6, az, 0.4, 1.8, 2.0);
+      equipment(BX, D, TRS(ax, 6, az), 3.2, 0.5, 2.6);
+      equipment(GD, D, TRS(ax + 1.75, ay, az, 0, 0, -H), 1.8, 0.4, 2);
+      for (const h of [3.84, 5.36]) rim(D, axisMatrix('y', ax, az), h, 1.25, 0x7a8086);
+      for (const s of [-1, 1]) {
+        equipment(BX, D, TRS(ax - 1.35, ay, az + 0.55 * s, 0, 0, H), 1.56, 0.52, 0.93);
+        for (const dx of [-1.4, 1.4]) {
+          tube(T, V(ax + dx, 2.12, az + s), V(ax + dx, 3.02, az + s), 0.12, 0xffffff);
+          tube(D, V(ax + dx, 3.13, az + s * 1.1), V(ax + dx, 5.8, az - s * 1.1), 0.056);
+        }
+      }
     }
   }
   // ---- 放熱板（S1・P1 の上。3 枚ずつ、後ろ斜め上へ伸びる。長さ 約 23 m）----
   for (const s of [-1, 1]) {
     const tilt = 0.42, zc = s * 13.5;
     for (let k = -1; k <= 1; k++) {
-      const g = new THREE.PlaneGeometry(23, 3.3, 8, 1);
-      // 板を水平に寝かせて（法線が Y）、後ろへ伸ばし、根元を軸に持ち上げる
-      const m = TRS(-2.0, 2.3, zc + k * 3.9, 0, 0, -tilt).multiply(TRS(-11.5, 0, 0, -H, 0, 0));
-      RAD.add(g, m);
+      radiator(RAD, D, TRS(-2, 2.3, zc + k * 3.9, 0, 0, -tilt), 23, 8);
     }
     box(T, -1.6, 2.4, zc, 1.6, 1.2, 11.6);
+    tube(D, V(-1.6, 3.05, zc - 5.78), V(-1.6, 3.05, zc + 5.78), 0.136, 0xd9dad5, 6);
   }
 
   // ---- 太陽を追って回る部分（SARJ より外側）----
   const rotors = [], wings = [], rosas = [];
+  // 8 枚とも同じ形状を共用し、向きと表示だけを個別に変える。
+  const sb = new OuterBuilder(), mast = new OuterBuilder(), rb = new OuterBuilder(), rf = new OuterBuilder();
+  const lo = WING_ROOT + 0.6, end = WING_ROOT + WING_LEN;
+  sheet(sb, lo, end, -WING_W, -0.55, 64, 0.034);
+  sheet(sb, lo, end, 0.55, WING_W, 64, 0.034);
+  mastFrame(mast, WING_ROOT, end, WING_W);
+  sheet(rb, 0, 18.3, -3, 3, 24, 0.019);
+  for (const z of [-3, 3]) {
+    tube(rf, V(0, 0, z), V(0, 18.3, z), 0.09, 0x92969a, 6);
+    tube(rf, V(-0.77, -0.64, 0), V(0, 0, z), 0.082);
+  }
+  block(rf, 0xbdbebd, TRS(0, 0, 0), 0.34, 0.31, 6.17);
+  block(rf, 0x93989b, TRS(0, 18.23, 0), 0.16, 0.14, 6.12);
+  const panelMesh = sb.mesh(M.solar), mastMesh = mast.mesh(M.detail);
+  const rollMesh = rb.mesh(M.rosa), rimMesh = rf.mesh(M.detail);
   // 右舷（s = +1）と左舷（s = −1）を、同じ作りで 1 つずつ
   const buildSide = s => {
     const rotor = new THREE.Group();
     rotor.position.set(0, 0, s * SARJ_Z);
-    const fr = new Builder(), bxs = new Builder(), gear = new Builder(), rad = new Builder();
-    lattice(fr, 0.4 * s, (TRUSS_HALF - SARJ_Z) * s, 2.0, 1.9, 2.8, 0.08);
+    const fr = new OuterBuilder(), bxs = new OuterBuilder(), gear = new OuterBuilder(), rad = new OuterBuilder(), trim = new OuterBuilder();
+    lattice(fr, trim, 0.4 * s, (TRUSS_HALF - SARJ_Z) * s, 2, 1.9, 8, 0.086);
     gear.add(new THREE.TorusGeometry(2.6, 0.22, 8, 40), TRS(0, 0, 0.1 * s));
+    for (const x of [-2, 2]) for (const y of [-1.9, 1.9]) {
+      tube(fr, V(x, y, 0.42 * s), V(x * 0.94, y * 0.94, 0.1 * s), 0.14, 0xffffff, 6);
+    }
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI / 4;
+      block(trim, 0x999ea3, TRS(2.61 * Math.cos(a), 2.61 * Math.sin(a), 0.1 * s, 0, 0, a), 0.47, 0.36, 0.54);
+    }
     for (const wz of WING_Z) {
       const z = (wz - SARJ_Z) * s;
-      box(bxs, 0, 0, z, 3.6, 3.4, 4.4);                                           // 電池と電力の機器
-      // 太陽電池の放熱板（1 枚。パドルと直角に伸びる）
-      rad.add(new THREE.PlaneGeometry(13, 3.3, 6, 1), TRS(-8.5, 0, z + 3.3 * s, 0, 0, 0).multiply(TRS(0, 0, 0, -H, 0, 0)));
+      // 電池と電力の機器。上下の列の間に暗い架台をのぞかせる。
+      block(fr, 0x8f979d, TRS(0, 0, z), 3.43, 3.22, 4.23);
+      for (const side of [-1, 1]) for (const d of [-1, 1]) {
+        equipment(bxs, trim, TRS(0, side * 0.87, z + d * 1.12, side < 0 ? Math.PI : 0), 3.6, 1.66, 2.16);
+      }
+      // 太陽電池の放熱板（パドルと直角に伸びる）
+      radiator(rad, trim, TRS(-2, 0, z + 3.3 * s), 13, 6);
+      block(fr, 0xcacfd2, TRS(-1.86, 0, z + 2.72 * s), 0.56, 0.57, 2.2);
     }
-    for (const [b, m] of [[fr, M.truss], [bxs, M.box], [gear, M.gold], [rad, M.radiator]]) rotor.add(b.mesh(m));
+    for (const [b, m] of [[fr, M.truss], [bxs, M.box], [gear, M.gold], [rad, M.radiator], [trim, M.detail]]) rotor.add(b.mesh(m));
     // パドル（各取り付け位置に、上下へ 1 枚ずつ）
     WING_Z.forEach((wz, idx) => {
       for (const dir of [1, -1]) {
@@ -611,25 +620,13 @@ export function createIss() {
         if (dir < 0) root.rotation.x = Math.PI;
         const blanket = new THREE.Group();
         root.add(blanket);
-        const sb = new Builder(), mast = new Builder();
-        sheet(sb, WING_ROOT + 0.6, WING_ROOT + WING_LEN, -WING_W, -0.55, 2.3);
-        sheet(sb, WING_ROOT + 0.6, WING_ROOT + WING_LEN, 0.55, WING_W, 2.3);
-        // 伸ばしたマスト（細い格子の柱）と、根元の箱、先端の横棒
-        mast.add(...strut(V(0, 0.3, 0), V(0, WING_ROOT + WING_LEN, 0), 0.16, 8));
-        box(mast, 0, WING_ROOT, 0, 0.9, 1.2, 1.0);
-        mast.add(...strut(V(0, WING_ROOT + WING_LEN, -WING_W), V(0, WING_ROOT + WING_LEN, WING_W), 0.07, 6));
-        mast.add(...strut(V(0, WING_ROOT + 0.6, -WING_W), V(0, WING_ROOT + 0.6, WING_W), 0.09, 6));
-        blanket.add(sb.mesh(M.solar), mast.mesh(M.truss));
+        blanket.add(panelMesh.clone(), mastMesh.clone());
         {
           // iROSA（18.3 m × 6 m）: 古いパドルの根元の手前に、少し傾けて重ねてある。取り付けの日は系統ごと（ROSA）
-          const rb = new Builder(), rf = new Builder();
-          sheet(rb, 0, 18.3, -3, 3, 2.4);
-          for (const z of [-3, 3]) rf.add(...strut(V(0, 0, z), V(0, 18.3, z), 0.09, 6));
-          rf.add(...strut(V(0, 0, -3), V(0, 0, 3), 0.16, 8));
           const holder = new THREE.Group();
           holder.position.set(0.9, WING_ROOT + 1.4, 0);
           holder.rotation.z = -0.17;
-          holder.add(rb.mesh(M.rosa), rf.mesh(M.truss));
+          holder.add(rollMesh.clone(), rimMesh.clone());
           blanket.add(holder);
           rosas.push({ obj: holder, from: ROSA[CHANNEL[s][idx][dir > 0 ? 0 : 1]] });
         }
@@ -654,8 +651,8 @@ export function createIss() {
     return { obj: g, from, to };
   });
   for (const r of rosas) timed.push({ obj: r.obj, from: r.from, to: Infinity });
-  // 影: 不透明な部品は、影を落とし、影を受ける
-  group.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  // 細い手すり、配管、マストや留め具は影を受けるだけにして、影の地図に描かない。
+  group.traverse(o => { if (o.isMesh) { o.castShadow = o.material !== M.detail; o.receiveShadow = true; } });
 
   /**
    * 構成を、シミュレーションの時刻 t [s] の時のものにする（取り付け日の表 DATES・ROSA による）。
