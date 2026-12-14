@@ -73,7 +73,7 @@ index.html（CSP: 同じオリジンだけ）            ホスト: docker・git
 
 | 対策 | 場所 |
 | --- | --- |
-| コミット前のフックが、鍵・トークンの形、ホームディレクトリのパス、メールアドレス、管理外のファイル（`.env`・`HANDOFF.md`・`shots/`・`node_modules/`・`settings.local.json`）、大きすぎるファイルを止める（コミットメッセージも見る） | `.githooks/`、`scripts/check-secrets.sh` |
+| コミット前のフックが、鍵・トークンの形、ホームディレクトリのパス、メールアドレス、管理外のファイル（`.env`・`HANDOFF.md`・`shots/`・`node_modules/`・`settings.local.json`）、大きすぎるファイルを止める（コミットメッセージも見る。検査そのものに失敗した時も、合格にせずに止める） | `.githooks/`、`scripts/check-secrets.sh` |
 | 形では分からない実値（ホスト名など）は、クローンごとの禁止語のファイルに書くと同じフックが止める。このファイルは `.git` の中にあり、コミットされない | `.git/info/private-terms` |
 | フックで拾えないもの（会話の経緯、個人的な事情、スクリーンショットに写ったもの）は、コミットの前に目で見る | `commit-check` スキル |
 | フックを飛ばす操作（`--no-verify`・`core.hooksPath` の書き換え）と force push を Claude Code に拒否させ、push には確認を経る | `.claude/settings.json` |

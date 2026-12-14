@@ -10,7 +10,11 @@ set -u
 
 # 外側: 自分をもう一度呼び、結果の行（OK / NG / 見出し）だけを出して、NG の有無を終了コードにする
 if [ "${TEST_HOOKS_INNER:-}" != 1 ]; then
-  out=$(TEST_HOOKS_INNER=1 bash "$0" 2>&1 | grep -E '^(OK|NG|==)')
+  out=$(TEST_HOOKS_INNER=1 bash "$0" 2>&1)
+  # 途中で落ちたら、NG が 1 つも出ていなくても合格にしない
+  printf '%s\n' "$out" | grep -q -x '== 最後まで動いた' || out="$out
+NG   テストが途中で止まった: $(printf '%s\n' "$out" | tail -n 1)"
+  out=$(printf '%s\n' "$out" | grep -E '^(OK|NG|==)')
   printf '%s\n' "$out"
   n=$(printf '%s\n' "$out" | grep -c '^NG')
   echo "合計: NG ${n} 件"
@@ -36,10 +40,21 @@ echo "# doc" > CLAUDE.md
 echo "# impl" > docs/implementation.md
 printf 'shots/\n' > .gitignore
 
-expect() { # $1 = 期待 (pass|block), $2 = 説明。直前にステージしたものでフックを走らせる
+judge() { # $1 = 期待 (pass|block), $2 = 説明, $3 = 止めた規則の名前（block の時。別の理由で止まったものを合格にしない）。$out・$rc を見る
+  if { [ "$1" = pass ] && [ $rc = 0 ]; } || { [ "$1" = block ] && [ $rc = 1 ] && [ -n "${3:-}" ] && [[ "$out" == *": $3"* ]]; }; then
+    echo "OK   [$1] $2"
+  else
+    echo "NG   [$1 のはずが rc=$rc] $2"; printf '%s\n' "$out" | head -8
+  fi
+}
+expect() { # 引数は judge と同じ。直前にステージしたものでフックを走らせる
   out=$(sh scripts/check-secrets.sh --staged 2>&1); rc=$?
-  if { [ "$1" = pass ] && [ $rc = 0 ]; } || { [ "$1" = block ] && [ $rc = 1 ]; }; then echo "OK   [$1] $2"; else echo "NG   [$1 のはずが rc=$rc] $2"; printf '%s\n' "$out" | head -8; fi
+  judge "$@"
   git reset -q; rm -f probe.txt
+}
+expect_msg() { # 引数は judge と同じ。msg.txt をコミットメッセージとして検査する
+  out=$(sh scripts/check-secrets.sh --message msg.txt 2>&1); rc=$?
+  judge "$@"
 }
 probe() { printf '%s\n' "$1" > probe.txt; git add probe.txt; }
 
@@ -64,40 +79,52 @@ probe 'ok'; head -c 4600000 /dev/zero > textures/8k_x.jpg; git add textures/8k_x
 probe 'ok'; head -c 700000 /dev/zero | tr '\0' 'a' > vendor/three/x.min.js; git add vendor/three/x.min.js; expect pass "0.7 MB のファイル"; rm -f vendor/three/x.min.js
 
 echo "== pre-commit: 止めるもの"
-probe 'path: C:/Users/'"alice/git/x"; expect block "Windows のホーム"
-probe 'path: C:\Users\'"alice"'\git'; expect block "Windows のホーム（バックスラッシュ）"
-probe 'cd /c/Users/'"alice/git"; expect block "Git Bash のホーム"
-probe 'log: /home/'"alice/run.log"; expect block "Linux のホーム"
-probe 'log: /home/'"nodex/run.log"; expect block "node で始まる別のユーザーのホーム"
-probe 'contact: someone'"@"'gmail.com'; expect block "メールアドレス"
-probe 'key: sk-ant-'"api03-abcdefgh12345678"; expect block "Anthropic の API キーの形"
-probe 'gh''p_'"abcdefghijklmnopqrstuvwxyz0123456789"; expect block "GitHub のトークンの形"
-probe 'password = "'"hunter2hunter2hunter2"'"'; expect block "キーの代入"
-probe 'fetch("https://example.com/api?api_'"key=abcdef1234567890"'")'; expect block "URL に付けたキー"
-probe '-----BEGIN OPENSSH PRIVATE'" KEY-----"; expect block "秘密鍵"
-probe 'ok'; printf 'x\n' > HANDOFF.md; git add -f HANDOFF.md; expect block "HANDOFF.md"; rm -f HANDOFF.md
-probe 'ok'; printf 'A=1\n' > .env; git add -f .env; expect block ".env"; rm -f .env
-probe 'ok'; printf 'x\n' > shots/a.png; git add -f shots/a.png; expect block "shots/ の中身"; rm -f shots/a.png
-probe 'ok'; mkdir -p node_modules/x; printf 'x\n' > node_modules/x/index.js; git add -f node_modules/x/index.js; expect block "node_modules/ の中身"; rm -rf node_modules
-probe 'ok'; printf '{}\n' > .claude/settings.local.json; git add -f .claude/settings.local.json; expect block "settings.local.json"; rm -f .claude/settings.local.json
-probe 'ok'; head -c 1000001 /dev/zero | tr '\0' 'a' > js/big.js; git add js/big.js; expect block "1 MB を超えるファイル"; rm -f js/big.js
-probe 'ok'; head -c 16000001 /dev/zero > textures/16k_x.jpg; git add textures/16k_x.jpg; expect block "textures/ の 16 MB を超える画像"; rm -f textures/16k_x.jpg
-probe 'ok'; head -c 1000001 /dev/zero | tr '\0' 'a' > textures/big.txt; git add textures/big.txt; expect block "textures/ の画像でない 1 MB 超のファイル"; rm -f textures/big.txt
+HOME_RULE='ホームディレクトリの絶対パス'; PATH_RULE='追跡してはいけないパス'; SIZE_RULE='大きすぎるファイル'
+probe 'path: C:/Users/'"alice/git/x"; expect block "Windows のホーム" "$HOME_RULE"
+probe 'path: C:\Users\'"alice"'\git'; expect block "Windows のホーム（バックスラッシュ）" "$HOME_RULE"
+probe 'cd /c/Users/'"alice/git"; expect block "Git Bash のホーム" "$HOME_RULE"
+probe 'log: /home/'"alice/run.log"; expect block "Linux のホーム" "$HOME_RULE"
+probe 'log: /home/'"nodex/run.log"; expect block "node で始まる別のユーザーのホーム" "$HOME_RULE"
+probe 'contact: someone'"@"'gmail.com'; expect block "メールアドレス" 'メールアドレス'
+probe 'key: sk-ant-'"api03-abcdefgh12345678"; expect block "Anthropic の API キーの形" 'API キー（sk- 形式）'
+probe 'gh''p_'"abcdefghijklmnopqrstuvwxyz0123456789"; expect block "GitHub のトークンの形" 'GitHub のトークン'
+probe 'np''m_'"abcdefghijklmnopqrstuvwxyz0123456789"; expect block "npm のトークンの形" 'npm のトークン'
+probe 'AIza''Sy'"abcdefghijklmnopqrstuvwxyz0123456"; expect block "Google の API キーの形" 'Google の API キー'
+probe 'xo''xb-'"123456789012-abcdefghijkl"; expect block "Slack のトークンの形" 'Slack のトークン'
+probe 'password = "'"hunter2hunter2hunter2"'"'; expect block "キーの代入" 'キーの代入'
+probe 'fetch("https://example.com/api?api_'"key=abcdef1234567890"'")'; expect block "URL に付けたキー" 'URL に付けたキー'
+probe '-----BEGIN OPENSSH PRIVATE'" KEY-----"; expect block "秘密鍵" '秘密鍵'
+probe 'ok'; printf 'x\n' > HANDOFF.md; git add -f HANDOFF.md; expect block "HANDOFF.md" "$PATH_RULE"; rm -f HANDOFF.md
+probe 'ok'; printf 'A=1\n' > .env; git add -f .env; expect block ".env" "$PATH_RULE"; rm -f .env
+probe 'ok'; printf 'x\n' > shots/a.png; git add -f shots/a.png; expect block "shots/ の中身" "$PATH_RULE"; rm -f shots/a.png
+probe 'ok'; mkdir -p node_modules/x; printf 'x\n' > node_modules/x/index.js; git add -f node_modules/x/index.js; expect block "node_modules/ の中身" "$PATH_RULE"; rm -rf node_modules
+probe 'ok'; printf '{}\n' > .claude/settings.local.json; git add -f .claude/settings.local.json; expect block "settings.local.json" "$PATH_RULE"; rm -f .claude/settings.local.json
+probe 'ok'; head -c 1000001 /dev/zero | tr '\0' 'a' > js/big.js; git add js/big.js; expect block "1 MB を超えるファイル" "$SIZE_RULE"; rm -f js/big.js
+probe 'ok'; head -c 16000001 /dev/zero > textures/16k_x.jpg; git add textures/16k_x.jpg; expect block "textures/ の 16 MB を超える画像" "$SIZE_RULE"; rm -f textures/16k_x.jpg
+probe 'ok'; head -c 1000001 /dev/zero | tr '\0' 'a' > textures/big.txt; git add textures/big.txt; expect block "textures/ の画像でない 1 MB 超のファイル" "$SIZE_RULE"; rm -f textures/big.txt
 
 echo "== このクローンだけの禁止語 (.git/info/private-terms)"
 probe 'host my''-desk''top-42 で確かめた'; expect pass "禁止語のファイルが無ければ通る"
 mkdir -p .git/info; printf '# この PC のホスト名\n\nmy''-desk''top-42\n' > .git/info/private-terms
-probe 'host my''-desk''top-42 で確かめた'; expect block "禁止語に書いた文字列"
+probe 'host my''-desk''top-42 で確かめた'; expect block "禁止語に書いた文字列" 'このクローンの禁止語'
 probe 'host other で確かめた'; expect pass "禁止語に無い文字列"
+printf '# この PC のホスト名\r\n\r\nmy''-desk''top-42\r\n' > .git/info/private-terms
+probe 'host my''-desk''top-42 で確かめた'; expect block "禁止語のファイルが Windows の改行でも拾う" 'このクローンの禁止語'
+probe 'host other で確かめた'; expect pass "Windows の改行の空行が、全部の行に当たらない"
 rm -f .git/info/private-terms
 
 echo "== commit-msg"
+printf 'UI: 速度プリセットを足す\n\n# 見出しの行\n' > msg.txt
+expect_msg pass "ふつうのメッセージ"
+# # で始まる行は、git commit -F では消えずに残るので、見る
 printf 'UI: 速度プリセットを足す\n\n# comment C:/Users/'"alice"'\n' > msg.txt
-sh scripts/check-secrets.sh --message msg.txt >/dev/null 2>&1 && echo "OK   [pass] ふつうのメッセージ（コメント行は見ない）" || echo "NG   ふつうのメッセージが止まった"
+expect_msg block "# の行に入ったホームのパス" "$HOME_RULE"
+out=$(sh scripts/check-secrets.sh --message no-such-file 2>&1); rc=$?
+[ $rc = 2 ] && [[ "$out" == *"メッセージが読めない"* ]] && echo "OK   検査できない時は合格にしない（2 で終わる）" || echo "NG   検査できないのに、2 で終わらない（rc=$rc）"
 printf 'ミッション: アルテミス II の再現を足す\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n' > msg.txt
-sh scripts/check-secrets.sh --message msg.txt >/dev/null 2>&1 && echo "OK   [pass] Co-Authored-By の付いたメッセージ" || echo "NG   Co-Authored-By の付いたメッセージが止まった"
+expect_msg pass "Co-Authored-By の付いたメッセージ"
 printf 'fix: C:/Users/'"alice"'/git に合わせる\n' > msg.txt
-sh scripts/check-secrets.sh --message msg.txt >/dev/null 2>&1 && echo "NG   ホームのパスの入ったメッセージが通った" || echo "OK   [block] ホームのパスの入ったメッセージ"
+expect_msg block "ホームのパスの入ったメッセージ" "$HOME_RULE"
 rm -f msg.txt
 
 echo "== docker_guard (PreToolUse)"
@@ -170,6 +197,14 @@ echo 'export const a = 4;' > js/x.js
 hook stop | grep -q '"block"' && echo "OK   止めた直後に文書を直した後、コードだけ変えたら止める" || echo "NG   止めた直後に文書を直した後、コードだけ変えたのに素通りした"
 out=$(hook stop false; echo 'export const a = 5;' > js/x.js; hook stop)
 printf '%s' "$out" | sed -n 's/.*"reason": *"\(.*\)"}$/\1/p' | grep -q '"' && echo "NG   止める理由の JSON が壊れている" || echo "OK   止める理由が JSON の文字列に収まっている"
+# 文書だけを先に直したターンの後で、コードだけを変えたら止める
+git add -A && git commit -q -m "ここまで"
+[ -z "$(git status --porcelain)" ] || echo "NG   準備: 変更の無い所から始められない（コミットが止まった?）"
+hook2() { printf '{"session_id":"s4"}' | bash .claude/hooks/doc_reminder.sh "$1"; }
+hook2 start >/dev/null; echo '- 文書だけ' >> docs/implementation.md
+[ -z "$(hook2 stop)" ] && echo "OK   文書だけを変えたら止めない" || echo "NG   文書だけを変えたのに止めた"
+echo 'export const a = 6;' > js/x.js
+hook2 stop | grep -q '"block"' && echo "OK   文書を先に直していても、後のコードの変更で止める" || echo "NG   文書を先に直したら、後のコードの変更を素通りした"
 # 変更が多くても時間内に終わる（ファイルごとに git を起動していた頃は 60 個で 5〜6 秒）
 for i in $(seq 1 200); do echo "x$i" > "js/many_$i.js"; done
 t0=$(date +%s); hook stop >/dev/null; t1=$(date +%s)
@@ -183,6 +218,10 @@ git config core.hooksPath .other
 out=$(printf '{"session_id":"s3"}' | bash .claude/hooks/doc_reminder.sh start)
 printf '%s' "$out" | grep -q 'core.hooksPath' && echo "OK   フックが無効なら警告する" || echo "NG   フックが無効なのに警告しない"
 git config core.hooksPath .githooks
+mv .githooks .githooks-off
+out=$(printf '{"session_id":"s5"}' | bash .claude/hooks/doc_reminder.sh start)
+printf '%s' "$out" | grep -q '.githooks/pre-commit が無い' && echo "OK   フックのファイルが無ければ警告する" || echo "NG   フックのファイルが無いのに警告しない"
+mv .githooks-off .githooks
 out=$(printf '{"session_id":"../x"}' | bash .claude/hooks/doc_reminder.sh start; ls .git/claude-hooks | grep -c -v -E '^s[0-9]\.')
 [ "$(printf '%s' "$out" | tail -n 1)" = 0 ] && echo "OK   形の合わない session_id では何も書かない" || echo "NG   形の合わない session_id で状態を書いた"
 
@@ -238,10 +277,13 @@ fi
 echo "== doc_reminder (署名の無いコミット)"
 out=$(bash .claude/hooks/doc_reminder.sh remind </dev/null)
 printf '%s' "$out" | grep -q '署名がありません' && echo "NG   署名しない設定なのに知らせた" || echo "OK   署名しない設定なら知らせない"
+# 本文に gpgsig の行があるだけのコミットを、署名つきと数えないこと（件数まで見る）
+git commit -q --allow-empty -m "署名の話" -m "gpgsig という行"
+n=$(git rev-list --count HEAD)
 # 設定だけを「署名する」に見せる（この後、この使い捨てのリポジトリではコミットしない）
 git config commit.gpgsign true
 out=$(bash .claude/hooks/doc_reminder.sh remind </dev/null)
-printf '%s' "$out" | grep -q '署名がありません' && echo "OK   署名する設定で、署名の無い未 push のコミットを知らせる" || echo "NG   署名の無い未 push のコミットを知らせない"
+printf '%s' "$out" | grep -q "うち ${n} 件に署名がありません" && echo "OK   署名する設定で、署名の無い未 push のコミットを知らせる" || echo "NG   署名の無い未 push のコミットを知らせない"
 git config commit.gpgsign false
 
 # scripts/*.sh がコンテナを起動する形（オプションが抜けたら NG。隔離を弱める変更に気付くため）
@@ -266,3 +308,4 @@ done
 grep -q -x "DOCKER_LABEL='solar_system=1'" "$REPO/scripts/_images.sh" && echo "OK   ラベルは solar_system=1" || echo "NG   scripts/_images.sh のラベルが変わっている（doc_reminder.sh の CONTAINER_LABEL と揃える）"
 bad=$(grep -E '^[A-Z_]+_IMAGE=' "$REPO/scripts/_images.sh" | grep -c -v -E "@sha256:[0-9a-f]{64}'$")
 [ "$bad" = 0 ] && echo "OK   イメージはダイジェストで固定してある" || echo "NG   ダイジェストで固定していないイメージが ${bad} 個ある"
+echo "== 最後まで動いた"

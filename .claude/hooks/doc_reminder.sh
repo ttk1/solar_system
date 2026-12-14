@@ -17,7 +17,8 @@
 # 状態は .git/claude-hooks/ に置く（コミットされない）。jq が無い環境（Git Bash）でも動くよう、入力の JSON は sed / grep で読む。
 set -u
 
-# 定期の見直しの間隔（日）。変えたら CLAUDE.md の「改善の進め方」も直す
+# --- リポジトリごとに決める所（ここから）
+# 定期の見直しの間隔（日）。変えたら CLAUDE.md も直す。そのスキルが無いリポジトリでは、知らせは出ない
 DEPS_DAYS=30
 REVIEW_DAYS=90
 # ISS の軌道データ（js/mission/issData.js）を取り直す間隔（日）。データを作った日（ファイルの中の revisedJd）から数える。
@@ -27,6 +28,12 @@ ISS_DATA_DAYS=14
 ISS_DATA=js/mission/issData.js
 # scripts/*.sh がコンテナに付けるラベル（docker run --label solar_system=1）。変えたら scripts/ と test-hooks.sh も直す
 CONTAINER_LABEL=solar_system
+# 管理している文書（CLAUDE.md の「文書の役割」の表と揃える）と、促す対象から外すもの（管理外のもの・生成物）
+docs_re='^(CLAUDE\.md|README\.md|TODO\.md|docs/.*\.md|\.claude/skills/.*)$'
+skip_re='^(HANDOFF\.md|\.claude/settings\.local\.json|\.claude/worktrees/.*|shots/.*)$'
+# 促す時の案内（何が変わったら、どの文書か）。JSON に入れるので、" と \ と改行を使わない
+DOC_GUIDE='使い方・機能・操作・クレジットは README.md、構成・確かめ方・設計判断・精度の検証結果は docs/implementation.md、対策と残るリスク・取り込む元は docs/security.md、今後も効く方針・はまりどころは CLAUDE.md、手順はスキル、残った作業は TODO.md、この PC の状態は HANDOFF.md（管理外）'
+# --- リポジトリごとに決める所（ここまで。固有の知らせは remind の最後に足す）
 
 input=$(cat)
 # session_id はファイル名に使うので、英数字と - _ 以外を含む場合は何もしない
@@ -35,11 +42,6 @@ sid=$(printf '%s' "$input" | sed -n 's/.*"session_id" *: *"\([A-Za-z0-9_-]*\)".*
 cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null || exit 0
 gitdir=$(git rev-parse --git-dir 2>/dev/null) || exit 0
 state="$gitdir/claude-hooks"
-
-# 管理している文書（CLAUDE.md の「文書の役割」の表と揃えること）
-docs_re='^(CLAUDE\.md|README\.md|TODO\.md|docs/.*\.md|\.claude/skills/.*)$'
-# 促す対象から外すもの: 管理外のメモ、個人の設定、作業用の worktree、画面の確認のスクリーンショット
-skip_re='^(HANDOFF\.md|\.claude/settings\.local\.json|\.claude/worktrees/.*|shots/.*)$'
 
 # まだ 1 つもコミットが無いリポジトリでは、空のツリーを基準にする
 empty_tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904
@@ -68,7 +70,11 @@ digest_of() {
     fi | tr '\n' '\0' | xargs -0 -r git diff "$base" --
     if [ -n "$untracked" ]; then
       printf '%s\n' "$list" | grep -x -F -e "$untracked" | while IFS= read -r f; do
-        [ -f "$f" ] && cat -- "$f"
+        # 鍵らしいファイルとリンクは中身を読まず、大きさと時刻だけを見る
+        case "$f" in
+        .env* | */.env* | *.pem | *.key | *credential* | *secret*) stat -c '%n %s %Y' -- "$f" ;;
+        *) if [ -L "$f" ]; then echo "$f"; elif [ -f "$f" ]; then cat -- "$f"; fi ;;
+        esac
       done
     fi
   } 2>/dev/null | git hash-object --stdin
@@ -82,6 +88,7 @@ subject_time() {
 }
 # $1 のファイルを最初に足したコミットの時刻（秒）。無ければ空
 added_time() {
+  [ -f "$1" ] || return 0
   git log --diff-filter=A --format=%ct -- "$1" 2>/dev/null | tail -n 1
 }
 
@@ -93,16 +100,42 @@ remind() {
   local now last left
   now=${REMIND_NOW:-$(date +%s)}
 
-  last=$(subject_time '^deps: ')
+  last=
+  [ ! -f .claude/skills/update-dependencies/SKILL.md ] || last=$(subject_time '^deps: ')
   [ -n "$last" ] || last=$(added_time .claude/skills/update-dependencies/SKILL.md)
   if [ -n "$last" ] && [ $(((now - last) / 86400)) -ge "$DEPS_DAYS" ]; then
-    echo "お知らせ: 固定している版（同梱の Three.js・Docker イメージ）を最後に見直してから ${DEPS_DAYS} 日以上たっています。update-dependencies スキルで見直してください（上げない時も、見直したことをコミットに残す）。"
+    echo "お知らせ: 固定している版を最後に見直してから ${DEPS_DAYS} 日以上たっています。update-dependencies スキルで見直してください（上げない時も、見直したことをコミットに残す）。"
   fi
 
-  last=$(subject_time '^review: ')
+  last=
+  [ ! -f .claude/skills/repo-review/SKILL.md ] || last=$(subject_time '^review: ')
   [ -n "$last" ] || last=$(added_time .claude/skills/repo-review/SKILL.md)
   if [ -n "$last" ] && [ $(((now - last) / 86400)) -ge "$REVIEW_DAYS" ]; then
-    echo "お知らせ: 最後の定期レビューから ${REVIEW_DAYS} 日以上たっています。repo-review スキルで、サプライチェーン・個人情報・文書と実体のずれ・クレジットとライセンスを見直してください。"
+    echo "お知らせ: 最後の定期レビューから ${REVIEW_DAYS} 日以上たっています。repo-review スキルで見直してください。"
+  fi
+
+  # 署名する設定なのに署名の無い、まだどのリモートにも無いコミット（署名の認証で止まった時に、署名なしで作ったもの。
+  # push の前に、ユーザーがいる時に署名し直す。CLAUDE.md の「コミット・push」）。
+  # git は 2 回だけ呼ぶ（コミットごとに呼ぶと、数が多い時に hook の時間切れになる）
+  if [ "$(git config --get commit.gpgsign 2>/dev/null)" = true ]; then
+    local raw total signed
+    raw=$(git rev-list --max-count=100 HEAD --not --remotes 2>/dev/null | git cat-file --batch 2>/dev/null)
+    # コミットのヘッダーだけを見る（本文に gpgsig の文字があっても数えない）
+    total=$(printf '%s\n' "$raw" | awk '/^[0-9a-f]+ commit [0-9]+$/ && length($1) >= 40 { n++ } END { print n + 0 }')
+    signed=$(printf '%s\n' "$raw" | awk '/^[0-9a-f]+ commit [0-9]+$/ && length($1) >= 40 { h = 1; next } /^$/ { h = 0 } h && /^gpgsig(-sha256)? / { n++ } END { print n + 0 }')
+    if [ "$total" -gt "$signed" ]; then
+      echo "お知らせ: まだ push していないコミットのうち $((total - signed)) 件に署名がありません。push の前に、ユーザーがいる時に署名し直してください（CLAUDE.md の「コミット・push」）。"
+    fi
+  fi
+
+  # 停止したまま残ったコンテナ（ラベルで見分ける）。docker が無い・動いていない時は黙る
+  if [ -n "$CONTAINER_LABEL" ] && command -v docker >/dev/null 2>&1; then
+    left=$(timeout 5 docker ps -a --filter "label=${CONTAINER_LABEL}" \
+      --filter status=exited --filter status=created --filter status=dead \
+      --format '{{.Names}}' 2>/dev/null | head -n 10 | tr '\n' ' ' | sed 's/ *$//')
+    if [ -n "$left" ]; then
+      echo "お知らせ: このリポジトリの停止済みのコンテナが残っています（${left}）。docker rm で消し、報告してください。今後は scripts/*.sh か docker run --rm --pull never で動かす。"
+    fi
   fi
 
   # ISS の軌道データの古さ。コミットの日ではなく、データそのものが持つ「作った日」（ユリウス日）から数える
@@ -114,29 +147,6 @@ remind() {
     case "$days" in ''|*[!0-9-]*) days= ;; esac
     if [ -n "$days" ] && [ "$days" -ge "$ISS_DATA_DAYS" ]; then
       echo "お知らせ: ISS の軌道データ（${ISS_DATA}）は、作られた日から ${days} 日たっています（${ISS_DATA_DAYS} 日以上）。update-iss-data スキルで取り直してください（取得元が持つのは作った日の 約 4 週間先までの予報で、それを過ぎると「いまの ISS」の位置が目安になる）。"
-    fi
-  fi
-
-  # 署名する設定なのに署名の無い、まだどのリモートにも無いコミット（署名の認証で止まった時に、署名なしで作ったもの。
-  # push の前に、ユーザーがいる時に署名し直す。CLAUDE.md の「コミット・push」）。
-  # git は 2 回だけ呼ぶ（コミットごとに呼ぶと、数が多い時に hook の時間切れになる）
-  if [ "$(git config --get commit.gpgsign 2>/dev/null)" = true ]; then
-    local raw total signed
-    raw=$(git rev-list --max-count=100 HEAD --not --remotes 2>/dev/null | git cat-file --batch 2>/dev/null)
-    total=$(printf '%s\n' "$raw" | grep -c -E '^[0-9a-f]{40,64} commit [0-9]+$')
-    signed=$(printf '%s\n' "$raw" | grep -c -E '^gpgsig(-sha256)? ')
-    if [ "$total" -gt "$signed" ]; then
-      echo "お知らせ: まだ push していないコミットのうち $((total - signed)) 件に署名がありません。push の前に、ユーザーがいる時に署名し直してください（CLAUDE.md の「コミット・push」）。"
-    fi
-  fi
-
-  # 停止したまま残ったコンテナ（scripts/*.sh が付けるラベルで見分ける）。docker が無い・動いていない時は黙る
-  if command -v docker >/dev/null 2>&1; then
-    left=$(timeout 5 docker ps -a --filter "label=${CONTAINER_LABEL}" \
-      --filter status=exited --filter status=created --filter status=dead \
-      --format '{{.Names}}' 2>/dev/null | head -n 10 | tr '\n' ' ' | sed 's/ *$//')
-    if [ -n "$left" ]; then
-      echo "お知らせ: このリポジトリの停止済みのコンテナが残っています（${left}）。docker rm で消し、報告してください。今後は scripts/*.sh か docker run --rm --pull never で動かす。"
     fi
   fi
 }
@@ -161,8 +171,11 @@ start)
   # 古いセッションの記録を掃除する
   find "$state" -type f -mtime +30 -delete 2>/dev/null
 
-  if [ "$(git config core.hooksPath 2>/dev/null)" != ".githooks" ]; then
-    echo "警告: core.hooksPath が .githooks ではないので、コミット前の検査（秘密情報・絶対パス・個人情報・大きいファイル）が動きません。このリポジトリは公開しています。コミットの前に、ユーザーに確認してから git config core.hooksPath .githooks を実行してください（CLAUDE.md の「コミット・push」）。"
+  # 検査のあるリポジトリで、設定が違うか、フックのファイルが無い時
+  if { [ -d .githooks ] || [ -f scripts/check-secrets.sh ]; } && [ ! -f .githooks/pre-commit ]; then
+    echo "警告: .githooks/pre-commit が無いので、コミット前の検査が動きません。消えた理由を git log で確かめ、戻してください。"
+  elif [ -d .githooks ] && [ "$(git config core.hooksPath 2>/dev/null)" != ".githooks" ]; then
+    echo "警告: core.hooksPath が .githooks ではないので、コミット前の検査（秘密情報・絶対パス・個人情報・大きいファイル）が動きません。コミットの前に、ユーザーに確認してから git config core.hooksPath .githooks を実行してください（CLAUDE.md の「コミット・push」）。"
   fi
   remind
   exit 0
@@ -175,11 +188,15 @@ stop)
 
   # 記録が無い（hook を入れる前に始まったセッション）か壊れている時は、未コミットの変更だけを見る
   base=$(grep -E -x '[0-9a-f]{40,64}' "$state/$sid.start" 2>/dev/null)
-  [ -n "$base" ] || base=$(head_or_empty)
+  git cat-file -e "$base" 2>/dev/null || base=$(head_or_empty)   # 履歴の書き換えで、基準が無くなった時も
 
   all=$(changed_files "$base")
   code=$(printf '%s\n' "$all" | code_files)
-  [ -n "$code" ] || exit 0
+  if [ -z "$code" ]; then
+    # 文書だけが変わった。後でコードが変わった時に「文書も直した」と数えないよう、いまの文書を覚える
+    printf '%s\n' "$all" | grep -E "$docs_re" | digest_of "$base" >"$state/$sid.docs"
+    exit 0
+  fi
 
   code_digest=$(printf '%s\n' "$code" | digest_of "$base")
   docs_digest=$(printf '%s\n' "$all" | grep -E "$docs_re" | digest_of "$base")
@@ -208,7 +225,7 @@ stop)
   # JSON の文字列に埋め込むので、" \ と制御文字を落とす
   files=$(printf '%s\n' "$code" | head -n 20 | tr '\n' ' ' | tr -d '"\\[:cntrl:]' | sed 's/ *$//')
   cat <<JSON
-{"decision": "block", "reason": "このセッションでコード・設定が変わりました (${files}) が、その後に文書 (CLAUDE.md / README.md / TODO.md / docs/ / スキル) は更新されていません。CLAUDE.md の「文書の役割」の表に照らして見直してください: (1) 使い方・機能・操作・クレジットが変わったなら README.md、(2) 構成・確かめ方・設計判断・精度の検証結果は docs/implementation.md、(3) 対策を足した・やめた・取り込む元が増えたなら docs/security.md、(4) 今後も効く方針・はまりどころは CLAUDE.md、手順はスキル、(5) 残った作業・見つけた候補は TODO.md に、この PC の状態は HANDOFF.md (管理外) に。見直した結果、直すものが無ければ、その旨を一言伝えて終了して構いません。"}
+{"decision": "block", "reason": "このセッションでコード・設定が変わりました (${files}) が、その後に文書は更新されていません。CLAUDE.md の「文書の役割」に照らして見直してください: ${DOC_GUIDE}。見直した結果、直すものが無ければ、その旨を一言伝えて終了して構いません。"}
 JSON
   exit 0
   ;;
