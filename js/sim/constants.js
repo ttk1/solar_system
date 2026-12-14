@@ -14,8 +14,9 @@ const EPOCH_AS_UTC_MS = Date.UTC(2000, 0, 1, 0, 0, 0);
 // ---------------------------------------------------------------------------
 // 一様に進む時刻（TDB ≒ TT）と、地球の自転で決まる時刻（世界時）の差
 // ---------------------------------------------------------------------------
-// 画面の時計と地球の自転は、世界時（1972 年からは UTC）で動く。地球の自転は、潮汐の摩擦で少しずつ遅くなって
+// 画面の時計と地球の自転は、世界時（1972 年〜うるう秒の表の期限は UTC）で動く。地球の自転は、潮汐の摩擦で少しずつ遅くなって
 // いるので、一様に進む時刻との差（ΔT = TT − UT）は、時代によって違う（西暦 1000 年で 約 26 分、いまは 約 69 秒）。
+// うるう秒の前後 12 時間だけは、自転の側で 1 秒をならすので、時計と自転の時刻が少し違う（simToUt）。
 // 差は、時代ごとに次のもので決める（どれも、計算では出せない、測られた事実と予測）:
 //
 //  - 1972 年〜表の期限: うるう秒の表（TT − UTC = 32.184 + (TAI − UTC)）。画面の時計は UTC そのものになる。
@@ -77,7 +78,7 @@ export function ttMinusUt(ms) {
   return LEAP_SECONDS[0][1];
 }
 
-/** シミュレーション秒 → Unix 時刻 [ms]（世界時。1972 年からは UTC） */
+/** シミュレーション秒 → Unix 時刻 [ms]（世界時。1972 年〜うるう秒の表の期限は UTC、その先は予測による目安） */
 export function simToUnixMs(t) {
   const base = EPOCH_AS_UTC_MS + t * 1000;
   // うるう秒の表の区間: 新しい区間から順に、その区間の差で直した時刻が区間に入るものを採る
@@ -96,12 +97,24 @@ export function simToUnixMs(t) {
   for (let k = 0; k < 4; k++) ms = base - ttMinusUt(ms) * 1000;
   return ms;
 }
-/** Unix 時刻 [ms]（世界時。1972 年からは UTC）→ シミュレーション秒 */
+/** Unix 時刻 [ms]（世界時。1972 年〜うるう秒の表の期限は UTC、その先は予測による目安）→ シミュレーション秒 */
 export function unixMsToSim(ms) {
   return (ms - EPOCH_AS_UTC_MS) / 1000 + ttMinusUt(ms);
 }
-/** シミュレーション秒 → 2000-01-01 00:00 UT からの世界時の秒（地球の自転の角度に使う） */
+// うるう秒をならす幅の半分 [s]（前後 12 時間ずつ、合わせて 1 日）
+const LEAP_SMEAR_HALF = DAY / 2;
+// [うるう秒の 1 秒間の真ん中（シミュレーション秒）, その前の TT − UTC [s]]
+const LEAP_SMEARS = LEAP_SECONDS.slice(1).map(([ms], i) => [unixMsToSim(ms) - 0.5, LEAP_SECONDS[i][1]]);
+/**
+ * シミュレーション秒 → 2000-01-01 00:00 UT からの世界時の秒（地球の自転の角度に使う）。
+ * 画面の時計（simToUnixMs）は、うるう秒の 1 秒間が次の 1 秒に重なって戻る。本物の自転は戻らないので、
+ * こちらはその 1 秒を前後 12 時間に分けて、途切れなく進める（その間の UTC との差は最大で約 0.5 秒）。
+ */
 export function simToUt(t) {
+  for (const [mid, before] of LEAP_SMEARS) {
+    const d = t - mid;
+    if (Math.abs(d) < LEAP_SMEAR_HALF) return t - before - (d / (2 * LEAP_SMEAR_HALF) + 0.5);
+  }
   return (simToUnixMs(t) - EPOCH_AS_UTC_MS) / 1000;
 }
 /** シミュレーション秒 → J2000.0（JD 2451545.0 TDB）からの日数 */

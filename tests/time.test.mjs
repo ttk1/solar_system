@@ -9,7 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DAY, EPOCH_JD, deltaT, ttMinusUt, simToUnixMs, unixMsToSim } from '../js/sim/constants.js';
+import { DAY, EPOCH_JD, deltaT, ttMinusUt, simToUnixMs, simToUt, unixMsToSim } from '../js/sim/constants.js';
 import { PHYS_DT } from '../js/sim/nbody.js';
 import { EARTH, MOON } from '../js/sim/bodies.js';
 import { runSync, searchSolarEclipse } from '../js/sim/events.js';
@@ -52,6 +52,40 @@ test('時刻の換算: 行って戻ると元の時刻。時刻の前後は入れ
       prev = t;
     }
   }
+});
+
+test('地球の自転に使う世界時: うるう秒の前後でも、途切れず逆戻りせずに進む', () => {
+  let leaps = 0;
+  for (let y = 1972; y <= 2027; y++) {
+    for (const mo of [0, 6]) {
+      const ms = Date.UTC(y, mo, 1);
+      if (ttMinusUt(ms) - ttMinusUt(ms - 1) < 0.5) continue;   // うるう秒の無い月初め
+      leaps++;
+      const t0 = unixMsToSim(ms);
+      const utc = t => (simToUnixMs(t) - Date.UTC(2000, 0, 1)) / 1000;
+      // うるう秒の近くは 0.1 秒ごと、ならす幅の端から端までは 10 分ごと。進む速さは、いつも 1 秒に 1 秒（差は 10 万分の 2 未満）
+      const times = [];
+      for (let d = -13 * 3600; d <= 13 * 3600; d += 600) times.push(d);
+      for (let d = -3; d <= 3; d += 0.1) times.push(d);
+      for (const edge of [-43200.5, 43199.5]) for (let d = -1; d <= 1; d += 0.25) times.push(edge + d);
+      times.sort((a, b) => a - b);
+      for (let k = 1; k < times.length; k++) {
+        const dt = times[k] - times[k - 1];
+        if (dt < 1e-3) continue;
+        const du = simToUt(t0 + times[k]) - simToUt(t0 + times[k - 1]);
+        assert.ok(Math.abs(du - dt) < 2e-5 * dt + 1e-5, `${new Date(ms).toISOString()} の ${times[k]} 秒: ${dt} 秒で ${du} 秒進む`);
+      }
+      for (const d of times) assert.ok(Math.abs(simToUt(t0 + d) - utc(t0 + d)) < 0.501, `${new Date(ms).toISOString()} の ${d} 秒: UTC との差`);
+      // ならす幅と中心: うるう秒の真ん中から前後 6 時間で、UTC との差がちょうど −0.25 秒・+0.25 秒
+      for (const s of [-1, 1]) {
+        const t = t0 - 0.5 + s * 21600;
+        assert.ok(Math.abs(simToUt(t) - utc(t) - s * 0.25) < 2e-6, `${new Date(ms).toISOString()} の前後 6 時間（${s}）`);
+      }
+      // ならす幅の外は、UTC そのもの
+      for (const d of [-13 * 3600, 13 * 3600]) assert.ok(Math.abs(simToUt(t0 + d) - utc(t0 + d)) < 1e-5);
+    }
+  }
+  assert.equal(leaps, 27);
 });
 
 test('100 年前の月（1899-12-31、HORIZONS）: 月の形の引力と潮汐を入れると、軌道の上のずれが 10 分の 1 になる', () => {
