@@ -11,7 +11,7 @@ git のフック（`.githooks/` → `scripts/check-secrets.sh`）は、形で分
 
 ## 手順
 
-1. フックが有効か確かめる: `git config core.hooksPath` が `.githooks` を返すこと。返さなければ、ユーザーに確認してから `git config core.hooksPath .githooks`（確認が取れない時は、手で `sh scripts/check-secrets.sh --staged` を通し、メッセージも `sh scripts/check-secrets.sh --message <ファイル>` で見る）。このクローンだけの禁止語（`.git/info/private-terms`）は、置いてあれば検査が使う。無くてもよい（ホスト名と OS のユーザー名は、下の 4 で見る）。中身は報告に書かない。
+1. フックが有効かは、セッションの始めの hook の警告で分かる。**警告が無ければ、`git config core.hooksPath` は打たない**（読むだけでもユーザーに許可の確認が出る。ユーザーの指示、2026-12-15）。警告があった時は、ユーザーに確認してから `git config core.hooksPath .githooks`。どちらの時も、下の 4 で `sh scripts/check-secrets.sh --staged` を、6 の前に `sh scripts/check-secrets.sh --message <ファイル>` を手で通す（フックが動いていなくても、同じ検査が効くように）。このクローンだけの禁止語（`.git/info/private-terms`）は、置いてあれば検査が使う。無くてもよい（ホスト名と OS のユーザー名は、下の 4 で見る）。中身は報告に書かない。
 2. 物差しを通す（`CLAUDE.md` の「改善の進め方」）: `bash scripts/test.sh`、`bash scripts/e2e.sh`。フック・hook・`.claude/settings.json` を変えた時は `bash scripts/test-hooks.sh`。見た目を変えた時は `visual-check` スキル。結果を読んでから、別のコマンドでコミットする（つなげると、落ちたままコミットしてしまう）。文書とスキルだけの変更なら、`test.sh`・`e2e.sh` は省いてよい。中以上の変更は、別のモデルのレビューも済ませる（`CLAUDE.md` の「モデルと effort の選び方」）。
 3. ステージする。`git add -f` は使わない。新しいスクリプト（`scripts/*.sh`・`.githooks/*`・`.claude/hooks/*.sh`）には実行ビットを付ける。
 
