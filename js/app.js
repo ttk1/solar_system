@@ -339,8 +339,10 @@ export function setFocus(type, i, o = {}) {
   }
   if (dir.lengthSq() < 1e-12) dir.set(0, 0.5, 1);
   dir.normalize();
-  // 地球は、降下帯の上の端までを OrbitControls が受け持つ（その内側は、ホイールで降下帯を昇り降りする）
-  const minDist = type !== 'body' ? 0.05 : bodies.radius[i] * (i === EARTH ? AP_TOP * 0.99 : 1.15);
+  // 地球は、降下帯の上の端までを OrbitControls が受け持つ（その内側は、ホイールで降下帯を昇り降りする）。
+  // ミッションの間は降下帯へ入らない（ホイールの処理）ので、ほかの天体と同じく表面のすぐ外まで寄れる
+  // （ISS の「外から」を引ききった所は地球から 7,000 km ほどで、降下帯の上の端 約 14,000 km より内側）
+  const minDist = type !== 'body' ? 0.05 : bodies.radius[i] * (i === EARTH && !S.mission ? AP_TOP * 0.99 : 1.15);
   if (o.glide) {
     controls.target.copy(o.glide.target);           // 移る前の構図（カメラの位置と注視点）から始める
     const d = Math.max(dist, minDist * 1.1);

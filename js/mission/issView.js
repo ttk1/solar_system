@@ -9,7 +9,8 @@ import * as app from '../app.js';
 import { engine, sys, bodies, S, settings, labels } from '../app.js';
 import { createLocalLighting } from './lighting.js';
 import { THREE } from '../render/engine.js';
-import { vecToScene, M2U } from '../render/coords.js';
+import { vecToScene, M2U, U2M } from '../render/coords.js';
+import { createGlideIn, watchPointAndZoom } from './glideIn.js';
 import { track } from '../render/busy.js';
 import { EARTH, MOON, SUN } from '../sim/bodies.js';
 import { YEAR, DAY, DEG, simToUnixMs, unixMsToSim } from '../sim/constants.js';
@@ -111,7 +112,7 @@ function compute(force = false) {
 // ---------------------------------------------------------------------------
 // カメラ
 // ---------------------------------------------------------------------------
-function updateCamera() {
+function updateCamera(realDt = 0) {
   compute();
   if (cam === 'chase') {
     const ce = Math.cos(chase.el);
@@ -122,6 +123,11 @@ function updateCamera() {
     camera.position.copy(craftS).addScaledVector(localCamera.position, M2U);
     camera.up.copy(upS);
     camera.lookAt(_c.copy(craftS).addScaledVector(focus, M2U));
+    // 「軌道全体」から寄ってきた途中: 今の構図から、ここで置いた構図へ補間する（js/mission/glideIn.js）
+    if (glideIn.apply(off, camera, realDt)) {
+      localCamera.position.copy(focus).add(off);
+      camera.position.copy(craftS).addScaledVector(localCamera.position, M2U);
+    }
     setFov(50);
   } else if (cam === 'inside') {
     baseQ.setFromRotationMatrix(_m4.makeBasis(rightS, fwdS, upS));
@@ -136,6 +142,24 @@ function updateCamera() {
 }
 function setFov(f) {
   if (camera.fov !== f) { camera.fov = f; camera.updateProjectionMatrix(); }
+}
+const glideIn = createGlideIn();
+/**
+ * 「軌道全体」から、今の絵のまま続けて「外から」へ寄る（「軌道全体」で ISS を指して寄った時、ISS の名前を押した時）。
+ * 着く所は、今のカメラの向きから見て、今の距離の 1 / GLIDE_OUT（「外から」の距離の上限より遠くても）
+ */
+function enterFromOverview() {
+  compute(true);
+  const aim = _c.copy(craftS).addScaledVector(_b.copy(station.focus).applyQuaternion(attitude), M2U);
+  const rel = camera.position.clone().sub(aim).multiplyScalar(U2M);
+  const q = camera.quaternion.clone();
+  setCam('chase');
+  const l = rel.clone().applyQuaternion(_q.copy(attitude).invert()).normalize();
+  chase.el = Math.max(-1.45, Math.min(1.45, Math.asin(Math.max(-1, Math.min(1, l.y)))));
+  chase.az = Math.atan2(l.x, l.z);
+  // 上限より遠くても、そこで止める（縮尺を一気に変えない）。その先は、ホイールで寄る（上限より外では、寄る向きにだけ動く）
+  chase.dist = Math.max(DIST_MIN, rel.length() / GLIDE_OUT);
+  glideIn.start(rel, q);
 }
 
 // ---------------------------------------------------------------------------
@@ -534,7 +558,7 @@ function build3d() {
   marker.frustumCulled = false;
   marker.visible = false;
   engine.scene.add(marker);
-  craftLabel = labels.add('ISS', 'craft', () => setCam('chase'));
+  craftLabel = labels.add('ISS', 'craft', () => (cam === 'orbit' ? enterFromOverview() : setCam('chase')));
   placeLabel = labels.add(placeName(), 'compass', null);
 }
 
@@ -549,6 +573,7 @@ function setCam(name, o = {}) {
   $('iss').classList.toggle('inside', name === 'inside');      // 狭い画面では、船内の間は外の位置の数値を隠す（css）
   stopWalk();
   if (!active) return;
+  glideIn.cancel();
   view.controlsCamera = name !== 'orbit';
   controls.enabled = name === 'orbit';
   if (name === 'orbit') {
@@ -561,9 +586,14 @@ function setCam(name, o = {}) {
     camera.near = 0.001; camera.updateProjectionMatrix();
     bodies.place(sys);
     compute(true);
-    const from = _a.copy(upS).addScaledVector(rightS, -0.55).addScaledVector(fwdS, -0.25);
-    if (o.glide) app.setFocus('body', EARTH, { from, dist: bodies.radius[EARTH] * 4.4, dur: 1.6, glide: { target } });
-    else app.setFocus('body', EARTH, { from, dist: bodies.radius[EARTH] * 4.4, quick: true });
+    if (o.glide) {
+      // 着く所: 今のカメラの方位のまま、地球の中心からの距離を GLIDE_OUT 倍に（縮尺を一気に変えない。その先は、ホイールで引く）
+      const from = camera.position.clone().sub(bodies.position(EARTH));
+      app.setFocus('body', EARTH, { from: from.clone().normalize(), dist: from.length() * GLIDE_OUT, dur: 1.6, glide: { target } });
+    } else {
+      const from = _a.copy(upS).addScaledVector(rightS, -0.55).addScaledVector(fwdS, -0.25);
+      app.setFocus('body', EARTH, { from, dist: bodies.radius[EARTH] * 4.4, quick: true });
+    }
   } else {
     S.focus = null; app.cancelFly();      // 軌道へ移る途中で戻った時、移動の演出を残さない
     app.hooks.onFocus();
@@ -572,6 +602,7 @@ function setCam(name, o = {}) {
 
 /** 出来事へ移る: 'now'（現在）・'rise'（次の日の出）・'set'（次の日の入り）・'pass'（観測地点の上空） */
 function go(what) {
+  glideIn.cancel();      // 寄る途中で時刻を飛ばしたら、前の構図からの補間を残さない
   if (what === 'now') {
     const now = app.nowSim(), R = mod.ISS_RANGE;
     app.jumpTo(now, { instant: true });
@@ -749,6 +780,10 @@ const view = {
 /** 船内で、真下から見上げられる角度の上限（真上の少し手前まで） */
 const TILT_MAX = Math.PI - 0.12;
 const DIST_MIN = 25, DIST_MAX = 3e5;
+// 引ききった所からさらに引いて「軌道全体」へ移る時に止まる距離（地球の中心からのカメラの距離の倍率）。縮尺を一気に変えない
+const GLIDE_OUT = 1.3;
+// 共有リンクから戻す「外から」の距離の上限 [m]。「軌道」から寄ってきた途中は、操作の上限 DIST_MAX より遠いことがある
+const DIST_SHARE_MAX = 1e8;
 
 // ---------------------------------------------------------------------------
 // 画面の部品とのつなぎ
@@ -783,6 +818,13 @@ export function initIss() {
 
   // 視点の操作（外から: ドラッグで回す・ホイールで距離。船内: ドラッグで見回す・ホイールで画角）
   const cv = engine.renderer.domElement;
+  // 「軌道全体」で、ISS を指して寄ったら「外から」へ（js/mission/glideIn.js）
+  // 2 本指で寄った時は、置いている指を、下の「外から」の操作へ引き継ぐ（指を離さずに、続けて寄れる）
+  watchPointAndZoom(cv, () => active && cam === 'orbit', () => craftS, camera, touches => {
+    enterFromOverview();
+    for (const t of touches) pointers.set(t.id, { x: t.x, y: t.y });
+    if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); }
+  });
   const pointers = new Map();
   let lastX = 0, lastY = 0, pinch = 0;
   // 船内で、動かさずに短く押した時（クリック・タップ）だけ、そこへ進む（判定は次のコマの update で）
@@ -800,7 +842,7 @@ export function initIss() {
     if (cam === 'chase') {
       // 引ききった所からさらに引いたら、軌道全体へ続けて移る
       if (f > 1 && chase.dist >= DIST_MAX * 0.999) { setCam('orbit', { glide: true }); return; }
-      chase.dist = Math.max(DIST_MIN, Math.min(DIST_MAX, chase.dist * f));
+      chase.dist = Math.max(DIST_MIN, Math.min(Math.max(DIST_MAX, chase.dist), chase.dist * f));
     } else head.fov = Math.max(12, Math.min(95, head.fov * f));
   };
   cv.addEventListener('pointermove', e => {
@@ -861,7 +903,7 @@ export function initIss() {
     // 速さ（speed）は js/ui/panel.js が範囲を切って S.speedLog に入れてある
     start({ t, speedLog: qp.has('speed') ? S.speedLog : null, cam: qp.get('icam'), lamp: qp.get('ilamp'), pause: qp.has('t') && qp.get('play') !== '1' && !goTo, go: goTo }).then(() => {
       if (!active) return;
-      const az = num('iaz', -1e3, 1e3), el = num('iel', -1.45, TILT_MAX), z = num('izoom', 12, DIST_MAX);
+      const az = num('iaz', -1e3, 1e3), el = num('iel', -1.45, TILT_MAX), z = num('izoom', 12, DIST_SHARE_MAX);
       if (cam === 'chase') {
         if (az != null) chase.az = az;
         if (el != null) chase.el = Math.min(1.45, el);
@@ -885,6 +927,8 @@ export function initIss() {
   return {
     start, close, setCam, go, goPlace,
     get active() { return active; }, get camera() { return cam; },
+    /** 確認用: 機体の位置（宇宙のシーンの座標） */
+    get craftPosition() { return craftS; },
     /** 船内の、いまいる場所の名前と、目の位置（機体の座標 [m]）。確認用 */
     get place() { return inner && cam === 'inside' ? currentPlace().id : null; },
     get eye() { return [eyeM.x, eyeM.y, eyeM.z].map(v => Math.round(v * 100) / 100); },

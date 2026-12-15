@@ -13,6 +13,7 @@ import { vecToScene, M2U, U2M } from '../render/coords.js';
 import { airShell } from '../render/planets.js';
 import { track } from '../render/busy.js';
 import { Plasma, plasmaLevel, entryHeat, EsmGlow, descentTime } from './plasma.js';
+import { createGlideIn, watchPointAndZoom } from './glideIn.js';
 import { EARTH, MOON, SUN, BODIES } from '../sim/bodies.js';
 import { YEAR, unixMsToSim } from '../sim/constants.js';
 import { earthMatrix, earthPole, localFrame } from '../sim/orientation.js';
@@ -79,8 +80,10 @@ const _M = new Float64Array(9), _u = [0, 0, 0], _e = [0, 0, 0], _n = [0, 0, 0], 
 
 const CHASE_DIST = { stack: 300, core: 260, coreNoLas: 240, upper: 90, orion: 34, cm: 18 };
 // 「外から」の距離の上限 [m]。引ききってさらに引くと、今の絵のまま軌道全体の視点へ移り、地球からのカメラの距離の
-// GLIDE_OUT 倍（月の軌道が収まる距離より近ければ、そこ）で止まる。見下ろす角は GLIDE_EL 以上（そこから先は、地球を中心にしたズーム）
-const CHASE_MAX = 2e7, GLIDE_OUT = 1.3, GLIDE_EL = 50 * Math.PI / 180;
+// GLIDE_OUT 倍で止まる（縮尺を一気に変えない）。見下ろす角は GLIDE_EL 以上（そこから先は、地球を中心にしたズーム）。
+const CHASE_MAX = 2e7, GLIDE_OUT = 1.3, GLIDE_EL = 20 * Math.PI / 180;
+// 共有リンクから戻す「外から」の距離の上限 [m]。「軌道全体」から寄ってきた途中は、操作の上限 CHASE_MAX より遠いことがある
+const CHASE_SHARE_MAX = 2e9;
 
 // ---------------------------------------------------------------------------
 // 機体の状態（位置・姿勢・光の向き）を、いまの時刻で計算する
@@ -237,14 +240,8 @@ function updateCamera(realDt, time = performance.now() / 1000) {
   noseS.set(0, 1, 0).applyQuaternion(attitude);
 
   if (cam === 'chase') {
-    // 基準の向き: 地球の近くでは局所水平（上 = 地心の反対）、遠くでは黄道の系
-    // 2 つの基準は、高度に応じて少しずつ混ぜる（nearWeight）。1 つの高度で切り替えると、そこを通る時に
-    // カメラが機体のまわりを一気に回り込み、機体が進行方向の軸で回ったように見える
     const near = altitude < 3.0e6;
-    // （slerpQuaternions は、受け手を先に 1 つ目の引数で上書きする。受け手と 2 つ目の引数を同じ入れ物にすると、
-    // いつも 1 つ目の向きになる: 以前はそうなっていて、地球の近くでもカメラの上が黄道の北のままで、絵が倒れていた）
-    _qNear.setFromRotationMatrix(_m4.makeBasis(eastS, upS, _a.copy(northS).multiplyScalar(-1)));
-    _q.slerpQuaternions(_qId, _qNear, nearWeight(altitude));
+    chaseFrame(_q);
     if (jumped) frameQ.copy(_q); else followQ(frameQ, _q, Math.min(1, realDt * 0.8));
     // 形態に合った距離へ（ユーザーが自分で変えていない間だけ）
     const want = CHASE_DIST[phase.config] ?? 100;
@@ -262,6 +259,12 @@ function updateCamera(realDt, time = performance.now() / 1000) {
     camera.position.copy(craftS).addScaledVector(localCamera.position, M2U);
     camera.up.set(0, 1, 0).applyQuaternion(frameQ);
     camera.lookAt(_b.copy(craftS).addScaledVector(noseS, focus * M2U));
+    // 「軌道全体」から寄ってきた途中: 今の構図から、ここで置いた構図へ補間する（js/mission/glideIn.js。時刻を飛ばしたらやめる）
+    if (jumped) glideIn.cancel();
+    if (glideIn.apply(off, camera, realDt)) {
+      localCamera.position.copy(noseS).multiplyScalar(focus).add(off);
+      camera.position.copy(craftS).addScaledVector(localCamera.position, M2U);
+    }
     setFov(50);
   } else if (cam === 'pilot') {
     // 窓の正面をどこへ向けるか
@@ -346,6 +349,37 @@ function windowTilt() {
   return n ? Math.acos(Math.max(-1, Math.min(1, -n.z))) : 0.84;
 }
 const _qId = new THREE.Quaternion(), _qNear = new THREE.Quaternion();
+/**
+ * 「外から」のカメラの基準の向き（の目標）: 地球の近くでは局所水平（上 = 地心の反対）、遠くでは黄道の系。
+ * 2 つの基準は、高度に応じて少しずつ混ぜる（nearWeight）。1 つの高度で切り替えると、そこを通る時に
+ * カメラが機体のまわりを一気に回り込み、機体が進行方向の軸で回ったように見える
+ * （slerpQuaternions は、受け手を先に 1 つ目の引数で上書きする。受け手と 2 つ目の引数を同じ入れ物にすると、
+ * いつも 1 つ目の向きになる: 以前はそうなっていて、地球の近くでもカメラの上が黄道の北のままで、絵が倒れていた）
+ */
+function chaseFrame(out) {
+  _qNear.setFromRotationMatrix(_m4.makeBasis(eastS, upS, _e1.copy(northS).multiplyScalar(-1)));
+  return out.slerpQuaternions(_qId, _qNear, nearWeight(altitude));
+}
+const glideIn = createGlideIn();
+/**
+ * 「軌道全体」から、今の絵のまま続けて「外から」へ寄る（「軌道全体」で機体を指して寄った時、機体の名前を押した時）。
+ * 着く所は、今のカメラの向きから見て、今の距離の 1 / GLIDE_OUT（「外から」の距離の上限より遠くても）
+ */
+function enterFromOverview() {
+  const focus = vehicle ? vehicle.focusY(phase.config) : 40;
+  const aim = _e2.copy(craftS).addScaledVector(noseS, focus * M2U);
+  const rel = camera.position.clone().sub(aim).multiplyScalar(U2M);
+  const q = camera.quaternion.clone();
+  setCam('chase');
+  chaseFrame(frameQ);
+  const l = rel.clone().applyQuaternion(_q.copy(frameQ).invert()).normalize();
+  chase.el = Math.max(-1.45, Math.min(1.45, Math.asin(Math.max(-1, Math.min(1, l.y)))));
+  chase.az = Math.atan2(l.x, l.z);
+  // 上限より遠くても、そこで止める（縮尺を一気に変えない）。その先は、ホイールで寄る（上限より外では、寄る向きにだけ動く）
+  chase.dist = Math.max(6, rel.length() / GLIDE_OUT);
+  chase.userDist = true;
+  glideIn.start(rel, q);
+}
 /** 地球の近さ（1 = 近い、0 = 遠い）: 高度 3,000 km より下で 1、4 万 km より上で 0。間は、高度の対数でなめらかに移る */
 function nearWeight(alt) {
   return 1 - smoothstep(Math.log(3.0e6), Math.log(4.0e7), Math.log(Math.max(alt, 1)));
@@ -791,7 +825,7 @@ function build3d() {
     new THREE.PointsMaterial({ color: new THREE.Color(3, 2.2, 1.2), size: 7, sizeAttenuation: false, depthTest: false, transparent: true }));
   marker.frustumCulled = false;
   engine.scene.add(marker);
-  craftLabel = labels.add('オリオン', 'craft', () => setCam('chase'));
+  craftLabel = labels.add('オリオン', 'craft', () => (cam === 'orbit' ? enterFromOverview() : setCam('chase')));
 }
 
 // 機体のそばで軌道の線を細かく打ち直す時刻の並び: 機体の時刻から ± DENSE_OFFS[j] 秒（0.05 秒から、4% ずつ間隔を広げて
@@ -864,6 +898,7 @@ function setCam(name, o = {}) {
   $('missionLook').classList.toggle('hidden', name !== 'pilot');
   $('missionLampRow').classList.toggle('hidden', name !== 'pilot');
   if (!active) return;
+  glideIn.cancel();
   view.controlsCamera = name !== 'orbit';
   controls.enabled = name === 'orbit';
   if (name === 'orbit' && o.glide) {
@@ -873,10 +908,10 @@ function setCam(name, o = {}) {
     const target = new THREE.Vector3().copy(craftS).addScaledVector(noseS, focus * M2U);
     camera.near = 0.001; camera.updateProjectionMatrix();
     bodies.place(sys);
-    // 着く所: 「軌道全体」のボタンと同じく、月の軌道が収まる距離。向きは今のカメラの方位のまま、
-    // 黄道面から GLIDE_EL 以上は見下ろす（月の近くから引くと、横から見た軌道が線に潰れるため）
+    // 着く所: 地球の中心からの距離が、今の GLIDE_OUT 倍（縮尺を一気に変えない。その先は、ホイールを回したぶんだけ引く）。
+    // 向きは今のカメラの方位のまま、黄道面から GLIDE_EL 以上は見下ろす（月の近くから引くと、横から見た軌道が線に潰れるため）
     const from = camera.position.clone().sub(bodies.position(EARTH));
-    const dist = Math.max(from.length() * GLIDE_OUT, bodies.position(MOON).distanceTo(bodies.position(EARTH)) * 2.7);
+    const dist = from.length() * GLIDE_OUT;
     const dir = from.clone().normalize(), flat = Math.hypot(dir.x, dir.z);
     if (dir.y < Math.sin(GLIDE_EL) && flat > 1e-6) dir.set(dir.x / flat * Math.cos(GLIDE_EL), Math.sin(GLIDE_EL), dir.z / flat * Math.cos(GLIDE_EL));
     app.setFocus('body', EARTH, { from: dir, dist, dur: 1.6, glide: { target } });
@@ -987,7 +1022,7 @@ function activate(eventId) {
     if (cam === 'chase') {
       if (o.az != null) chase.az = o.az;
       if (o.el != null) chase.el = Math.max(-1.45, Math.min(1.45, o.el));
-      if (o.zoom != null) { chase.dist = Math.max(6, Math.min(CHASE_MAX, o.zoom)); chase.userDist = true; }
+      if (o.zoom != null) { chase.dist = Math.max(6, Math.min(CHASE_SHARE_MAX, o.zoom)); chase.userDist = true; }
     } else if (cam === 'pilot') {
       if (o.az != null) head.yaw = Math.max(-1.9, Math.min(1.9, o.az));
       if (o.el != null) head.pitch = Math.max(-1.1, Math.min(1.1, o.el));
@@ -1139,6 +1174,13 @@ export function initMission() {
 
   // 視点の操作（外から: ドラッグで回す・ホイールで距離。機内: ドラッグで見回す・ホイールで画角）
   const cv = engine.renderer.domElement;
+  // 「軌道全体」で、機体を指して寄ったら「外から」へ（js/mission/glideIn.js）
+  // 2 本指で寄った時は、置いている指を、下の「外から」の操作へ引き継ぐ（指を離さずに、続けて寄れる）
+  watchPointAndZoom(cv, () => active && cam === 'orbit', () => craftS, camera, touches => {
+    enterFromOverview();
+    for (const t of touches) pointers.set(t.id, { x: t.x, y: t.y });
+    if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); }
+  });
   const pointers = new Map();
   let lastX = 0, lastY = 0, pinch = 0;
   const using = () => active && cam !== 'orbit';
@@ -1153,7 +1195,7 @@ export function initMission() {
     if (cam === 'chase') {
       // 引ききった所からさらに引いたら、軌道全体へ続けて移る
       if (f > 1 && chase.dist >= CHASE_MAX * 0.999) { setCam('orbit', { glide: true }); return; }
-      chase.dist = Math.max(6, Math.min(CHASE_MAX, chase.dist * f)); chase.userDist = true;
+      chase.dist = Math.max(6, Math.min(Math.max(CHASE_MAX, chase.dist), chase.dist * f)); chase.userDist = true;
     }
     else {
       head.fov = Math.max(10, Math.min(95, head.fov * f));
@@ -1218,6 +1260,8 @@ export function initMission() {
     start(STEP[m] ? m : 'launch');
   }
   return { start, close, setCam, setLook, get mission() { return mission; }, get active() { return active; }, get camera() { return cam; },
+    /** 確認用: 機体の位置（宇宙のシーンの座標） */
+    get craftPosition() { return craftS; },
     /** 確認用: 外観の窓の並びの正面の向き（宇宙のシーンの軸の単位ベクトル。機首から windowTilt だけ窓の方位へ傾けた向き） */
     get windowAxis() {
       const t = windowTilt(), a = Models.WINDOW_AZ;
