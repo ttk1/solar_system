@@ -11,7 +11,7 @@ import { buildMission, phaseAt, missionEvents, padState, flyDebris, R_EARTH, T0,
 import { THREE } from '../render/engine.js';
 import { vecToScene, M2U, U2M } from '../render/coords.js';
 import { airShell } from '../render/planets.js';
-import { Plasma, plasmaLevel } from './plasma.js';
+import { Plasma, plasmaLevel, entryHeat } from './plasma.js';
 import { EARTH, MOON, SUN, BODIES } from '../sim/bodies.js';
 import { YEAR, unixMsToSim } from '../sim/constants.js';
 import { earthMatrix, earthPole, localFrame } from '../sim/orientation.js';
@@ -28,6 +28,7 @@ const speedOf = secondsPerSecond => Math.log10(secondsPerSecond / YEAR);
 // 状態
 // ---------------------------------------------------------------------------
 let mission = null;          // 計算済みの軌道（Mission）
+let heatAt = () => 0;        // 再突入で受けた熱の、時刻までの割合（外装の焼け。js/mission/plasma.js の entryHeat）
 let events = [];
 let building = null;         // 計算中のジェネレーター
 let active = false;
@@ -343,7 +344,7 @@ function update(realDt, time) {
   placeDebris(inside, overview);
   // 再突入の後: パラシュート・浮き袋・焼けた外装・海面（js/mission/models.js の setRecovery。姿勢を決めた後に呼ぶ）
   const sp = mission.log.splash;
-  vehicle.setRecovery?.(sp ? { t, drogueT: sp.drogueT, mainT: sp.mainT, splashT: sp.t, altitude, up: upS, sunDir: sunDirS, horizon: sky.horizonColor, time } : null);
+  vehicle.setRecovery?.(sp ? { t, drogueT: sp.drogueT, mainT: sp.mainT, splashT: sp.t, burn: heatAt(t), altitude, up: upS, sunDir: sunDirS, horizon: sky.horizonColor, time } : null);
   // 再突入の光（js/mission/plasma.js）: 耐熱シールドの前に立ち、大気に対する速度の向きに沿って後ろへ尾を引く。
   // 機内からは、目の位置から機首と反対へ SHIELD_BELOW_EYE の所にシールドがあるとして置く（窓の外に光の膜と尾が見える）
   const pl = phase.id === 'entry' && !overview ? plasmaLevel(altitude, vAirS.length()) : 0;
@@ -950,6 +951,7 @@ function start(eventId = 'launch') {
       building = null;
       mission = r.value;
       events = missionEvents(mission);
+      heatAt = entryHeat(mission);
       $('missionStart').disabled = false;
       renderSteps();
       const L = mission.log;

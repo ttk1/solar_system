@@ -100,6 +100,27 @@ test('帰還: パラシュートを開く時刻と着水の速さが、NASA の�
   assert.equal(phaseAt(mission, s.drogueT + 5).name, 'パラシュート降下');
 });
 
+test('帰還: 再突入で受けた熱の割合（外装の焼けの進み）が、突入から減速用パラシュートまでに 0 → 1 へ増える', async () => {
+  const { entryHeat } = await import('../js/mission/plasma.js');
+  const heat = entryHeat(mission), t0 = L.entry.t, t1 = L.splash.drogueT;
+  let prev = 0, half = NaN, jump = 0;
+  for (let t = t0 - 10; t <= t1 + 10; t += 5) {
+    const h = heat(t);
+    assert.ok(Number.isFinite(h) && h >= prev - 1e-12 && h >= 0 && h <= 1, `時刻 ${t - t0} 秒で ${h}`);
+    if (Number.isNaN(half) && h >= 0.5) half = t - t0;
+    jump = Math.max(jump, h - prev);
+    prev = h;
+  }
+  // 途中で一気に焼けない（5 秒で 6% を超えて進まない。いちばん熱い所で 約 2.8%。2026-12-15 に測った値）
+  assert.ok(jump < 0.06, `5 秒あたりの増え方の最大 ${jump}`);
+  assert.equal(heat(t0), 0);
+  assert.equal(heat(t1), 1);
+  assert.ok(Math.abs(heat(t1 - 1e-6) - 1) < 1e-6, `減速用パラシュートの直前 ${heat(t1 - 1e-6)}`);
+  console.log(`  受けた熱の半分に届くのは、突入から ${half} 秒（減速用パラシュートまで ${Math.round(t1 - t0)} 秒）、5 秒あたりの増え方の最大 ${(jump * 100).toFixed(2)}%`);
+  // 熱を受けるのは、空気の濃い所を速く飛ぶ前半に偏る（後半は遅く、熱はほとんど来ない）
+  assert.ok(half > 30 && half < 0.5 * (t1 - t0), `半分に届く時刻 ${half} 秒`);
+});
+
 test('帰還: 再突入の横方向の誘導 — バンクを左右に切り替え、大気の外へ跳ね上がらない', () => {
   const g = L.splash.guide, tRev = L.entry.t + g.rev[0];
   console.log(`  浅く上る ${g.until.toFixed(0)} 秒、後半の減速 ${g.g.toFixed(2)} G、初めは${g.side > 0 ? '右' : '左'}へ傾け、`

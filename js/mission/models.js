@@ -844,6 +844,76 @@ function buildEsm(M) {
 }
 
 
+// 再突入の間に、外装が少しずつ焼けていく材質（クルーモジュールに 1 組）。焼けきった姿（回収の写真の、黒いタイルに銀色の
+// テープが焼け残った外装 = M.charred）へ、受けた熱の割合 burn（js/mission/plasma.js の entryHeat）に合わせて移る。
+// 焼けの広がり方は見立て（資料は無い）: 耐熱シールドに近い下の縁から上へ、むら（3 次元の値のノイズ）をもって広がる。
+// 焼けた所は、テープの銀・虹色の反射が消えて、つやの少ない黒になる。耐熱シールドは、茶色から焼けた黒茶へ一様に移る
+const BURN_GLSL = /* glsl */`
+uniform float uBurn;
+uniform sampler2D uChar;
+varying vec3 vBurnP;
+float bHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float bNoise(vec3 x) {
+  vec3 i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(bHash(i), bHash(i + vec3(1, 0, 0)), f.x), mix(bHash(i + vec3(0, 1, 0)), bHash(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(bHash(i + vec3(0, 0, 1)), bHash(i + vec3(1, 0, 1)), f.x), mix(bHash(i + vec3(0, 1, 1)), bHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+`;
+function burnMaterials(M) {
+  const uniforms = { uBurn: { value: 0 }, uChar: { value: M.charred.map } };
+  const shellMat = M.tile.clone();
+  shellMat.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBurnP;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBurnP = position;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\n' + BURN_GLSL)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        // 焼ける順: 下の縁（高さ 0）ほど早く、むらで前後する。burn = 1 で全部が焼けきる
+        // 焼け始める前（打ち上げから月の往復まで）は、ノイズと焼けた絵を読まない（uBurn は全画素で同じ値の分岐）
+        float burnM = 0.0;
+        if (uBurn > 0.0) {
+          float bH = clamp((vBurnP.y - ${CM_BASE.toFixed(2)}) / 3.2, 0.0, 1.0);
+          float bN = 0.65 * bNoise(vBurnP * 1.3) + 0.35 * bNoise(vBurnP * 4.1);
+          float bT = 0.5 * bH + 0.5 * bN;
+          burnM = smoothstep(bT - 0.05, bT + 0.05, uBurn * 1.2 - 0.1);
+          diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(uChar, vMapUv).rgb, burnM);
+        }`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+        metalnessFactor = mix(metalnessFactor, 0.35, burnM);
+        roughnessFactor = mix(roughnessFactor, 0.62, burnM);`)
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+        #ifdef USE_IRIDESCENCE
+        material.iridescence *= 1.0 - burnM;
+        // 虹色が 0 の画素では、Three.js が虹色の反射の値を計算しないまま、後の mix に渡す（値は不定。GPU によっては NaN）。
+        // 先に 0 を入れておく（虹色の残る画素では、Three.js が上書きする）
+        material.iridescenceFresnel = vec3(0.0);
+        material.iridescenceF0 = vec3(0.0);
+        #endif`);
+  };
+  shellMat.customProgramCacheKey = () => 'cmBurn';
+  const shieldMat = M.heatShield.clone();
+  const c0 = M.heatShield.color.clone(), c1 = M.heatShieldBurnt.color.clone();
+  const e0 = M.tile.envMapIntensity, e1 = M.charred.envMapIntensity;
+  const s0 = { r: M.heatShield.roughness, e: M.heatShield.envMapIntensity }, s1 = { r: M.heatShieldBurnt.roughness, e: M.heatShieldBurnt.envMapIntensity };
+  return {
+    shellMat, shieldMat,
+    setBurn(b) {
+      b = Math.min(1, Math.max(0, b));
+      uniforms.uBurn.value = b;
+      // 映り込みの強さは、焼けた面の割合に合わせて全体で下げる（面ごとの値は持てないので）
+      shellMat.envMapIntensity = e0 + (e1 - e0) * b;
+      // 耐熱シールドは、熱をいちばん受ける面なので早めに焼けきる（焼けきった材質へ差し替える時に、見た目が飛ばないように揃える）
+      const k = Math.min(1, b * 1.5);
+      shieldMat.color.lerpColors(c0, c1, k);
+      shieldMat.roughness = s0.r + (s1.r - s0.r) * k;
+      shieldMat.envMapIntensity = s0.e + (s1.e - s0.e) * k;
+    },
+  };
+}
+
 function buildCm(M) {
   const part = makePart('cm', new THREE.Vector3(0, 84.4, 0));
   const inner = part.userData.inner;
@@ -851,7 +921,8 @@ function buildCm(M) {
   // 外板は、頂部の前方の覆い（forward bay cover。パラシュートの区画のふた。再突入の後、パラシュートを開く前に外す）の
   // 継ぎ目 FBC_Y で 2 つに分ける。覆いの側は、ドッキング機構ごと fbc の入れ物に入れて、外した後は消す
   const rFbc = CM_R + (rTop - CM_R) * (FBC_Y - CM_BASE - 0.05) / (top - CM_BASE - 0.05);
-  const lowerShell = new THREE.Mesh(revolve([[CM_R, CM_BASE + 0.05], [rFbc, FBC_Y]], { tile: 1.3, seg: 64 }), M.tile);
+  const { shellMat, shieldMat, setBurn } = burnMaterials(M);
+  const lowerShell = new THREE.Mesh(revolve([[CM_R, CM_BASE + 0.05], [rFbc, FBC_Y]], { tile: 1.3, seg: 64 }), shellMat);
   inner.add(lowerShell);
   const fbc = new THREE.Group();
   inner.add(fbc);
@@ -859,7 +930,7 @@ function buildCm(M) {
     .add(revolve([[rFbc, FBC_Y], [rTop, top]], { tile: 1.3, seg: 64 }))
     .add(revolve([[rTop, top], [0.8, 86.2]], { tile: 1.3, seg: 48 }))
     .add(revolve([[0.8, 86.2], [0.64, 86.3]], { tile: 1.3, seg: 48 }));
-  const fbcShell = shell.mesh(M.tile);
+  const fbcShell = shell.mesh(shellMat);
   fbc.add(fbcShell);
   const dark = new Builder()
     .add(revolve([[0.64, 86.3], [0, 86.3]], { seg: 32 }))                          // ドッキング口のふた
@@ -881,7 +952,7 @@ function buildCm(M) {
   const shield = new Builder()
     .add(revolve(hs, { smooth: true, seg: 64 }))
     .add(revolve([[CM_R - 0.14, CM_BASE - 0.14], [CM_R + 0.01, CM_BASE + 0.06]], { seg: 64 }));   // 肩の部分
-  const shieldMesh = shield.mesh(M.heatShield);
+  const shieldMesh = shield.mesh(shieldMat);
   inner.add(shieldMesh);
 
   // 窓 4 枚（円錐の面に沿わせる）と、その枠
@@ -982,14 +1053,16 @@ function buildCm(M) {
 
   let charredNow = null;
   /**
-   * 再突入の後の姿。charred: 焼けた外装、fbc: 前方の覆いを外した、bags: 浮き袋のふくらみ（0〜1）
+   * 再突入の間と後の姿。burn: 外装の焼けの進み（0〜1。再突入で受けた熱の割合）、charred: 焼けきった外装、
+   * fbc: 前方の覆いを外した、bags: 浮き袋のふくらみ（0〜1）
    */
-  function setRecovery({ charred = false, fbcOff = false, bags: inflate = 0 } = {}) {
+  function setRecovery({ burn = 0, charred = false, fbcOff = false, bags: inflate = 0 } = {}) {
     if (charred !== charredNow) {
       charredNow = charred;
-      lowerShell.material = fbcShell.material = charred ? M.charred : M.tile;
-      shieldMesh.material = charred ? M.heatShieldBurnt : M.heatShield;
+      lowerShell.material = fbcShell.material = charred ? M.charred : shellMat;
+      shieldMesh.material = charred ? M.heatShieldBurnt : shieldMat;
     }
+    if (!charred) setBurn(burn);
     fbc.visible = !fbcOff;
     bay.visible = fbcOff;
     bags.visible = inflate > 0.001;
@@ -1348,7 +1421,7 @@ export function createLaunchVehicle() {
   const _qi = new THREE.Quaternion(), _upG = new THREE.Vector3(), _Y = new THREE.Vector3(0, 1, 0);
   let recovering = false;
   /**
-   * o: null（出さない）か {t, drogueT, mainT, splashT: 時刻 [s], altitude: 高度 [m], up: その場の上（近景のシーンの座標）,
+   * o: null（出さない）か {t, drogueT, mainT, splashT: 時刻 [s], burn: 外装の焼けの進み（0〜1）, altitude: 高度 [m], up: その場の上（近景のシーンの座標）,
    *    sunDir: 太陽の向き（同じ座標）, horizon: 地平線の色, time: 揺らぎ用の時刻 [s]}。
    * 機体の姿勢（group.quaternion）を決めた後に呼ぶ（海面を水平に置くため）
    */
@@ -1367,10 +1440,10 @@ export function createLaunchVehicle() {
     const { t, drogueT, mainT, splashT } = o;
     const after = x => Number.isFinite(x) && t >= x;
     const splashed = after(splashT);
-    // 前方の覆いは、減速用パラシュートを開く直前に外す（外装が焼けた姿もここから。再突入の間の変化は別の作業）
+    // 前方の覆いは、減速用パラシュートを開く直前に外す（ここからは焼けきった外装。それまでは、受けた熱の割合 o.burn で焼けていく）
     const fbcOff = after(drogueT - FBC_LEAD);
     const inflate = splashed ? Math.min(1, Math.max(0, (t - splashT - BAG_DELAY) / BAG_TIME)) : 0;
-    cm.setRecovery({ charred: fbcOff, fbcOff, bags: inflate * inflate * (3 - 2 * inflate) });
+    cm.setRecovery({ burn: o.burn ?? 0, charred: fbcOff, fbcOff, bags: inflate * inflate * (3 - 2 * inflate) });
     chutes.set(after(drogueT) && !after(mainT), after(mainT) && !splashed ? Math.min(1, (t - mainT) / MAIN_OPEN) : 0);
     // 着水の後は、波に揺られる（上下と傾き。周期は、波長 40 m 前後の波の 5 秒ほどに合わせた目安）
     restore(cm.part);

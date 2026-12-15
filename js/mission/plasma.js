@@ -13,7 +13,7 @@
 
 import * as THREE from '../../vendor/three/three.module.min.js';
 import { createGlowTexture } from './plumes.js';
-import { airDensity } from './artemis2.js';
+import { airDensity, R_EARTH } from './artemis2.js';
 
 /** 明るさの基準（高度 70 km・秒速 10.6 km で 1） */
 const REF = Math.sqrt(airDensity(70e3)) * Math.pow(10600, 6);
@@ -25,6 +25,33 @@ const REF = Math.sqrt(airDensity(70e3)) * Math.pow(10600, 6);
 export function plasmaLevel(altitude, speed) {
   if (!(altitude < 130e3) || !(speed > 1500)) return 0;
   return Math.sqrt(airDensity(Math.max(0, altitude))) * Math.pow(speed, 6) / REF;
+}
+
+/**
+ * 再突入で受けた熱の、時刻 t までの割合（0〜1。大気に入る時 0、減速用パラシュートを開く時 1）。外装が焼けていく進み方に使う。
+ * よどみ点の対流加熱の近似 q ∝ √ρ v³（Sutton–Graves の式の形。係数とノーズ半径は割合では消える）を 1 秒刻みで積む。
+ * 速さは慣性の速さ（地球の自転のぶん、最大 約 0.4 km/s を無視。割合の形はほとんど変わらない）。ミッションごとに 1 回だけ作る
+ * @returns {(t:number) => number}
+ */
+export function entryHeat(mission) {
+  const t0 = mission.log.entry?.t, t1 = mission.log.splash?.drogueT;
+  if (!Number.isFinite(t0) || !Number.isFinite(t1) || !(t1 > t0)) return () => 0;
+  // 最後の 1 歩は端数の長さ（減速用パラシュートの時刻ちょうどで 1 になるように）
+  const span = t1 - t0, n = Math.ceil(span), cum = new Float64Array(n + 1), y = new Float64Array(6);
+  const stepOf = i => Math.min(1, span - (i - 1));
+  for (let i = 1; i <= n; i++) {
+    const dt = stepOf(i);
+    mission.stateAt(t0 + i - 1 + dt / 2, y);
+    const h = Math.hypot(y[0], y[1], y[2]) - R_EARTH, v = Math.hypot(y[3], y[4], y[5]);
+    cum[i] = cum[i - 1] + Math.sqrt(airDensity(Math.max(0, h))) * v * v * v * dt;
+  }
+  const total = cum[n] || 1;
+  return t => {
+    if (!(t > t0)) return 0;
+    if (t >= t1) return 1;
+    const x = t - t0, i = Math.min(n - 1, Math.floor(x));
+    return (cum[i] + (cum[i + 1] - cum[i]) * (x - i) / stepOf(i + 1)) / total;
+  };
 }
 
 // 光の板の並び（軸に沿った位置 y [m]。正 = 上流 = 進む向き。原点 = 耐熱シールドの中心の頂点）。
