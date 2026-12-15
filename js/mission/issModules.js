@@ -596,6 +596,7 @@ export function createStationInterior() {
     suit: std({ color: 0xe9e8e2, roughness: 0.95, normalMap: normal }),
     visor: std({ ...alloy, color: 0xd8ad55, metalness: 0.9, roughness: 0.12 }),
     hood: std({ color: 0xb39c78, roughness: 1, normalMap: normal }),
+    olive: std({ color: 0x434a3b, roughness: 1, normalMap: bagNormal }),   // 深緑の布の袋（クエストの機器室の写真）
   };
   M.lamp.defines.ISS_LAMP = 1;
   // デスティニーの画面は同じ絵を共有し、暗い時の輝度だけを別に調整する。
@@ -1430,6 +1431,20 @@ export function createStationInterior() {
     // 床の、宇宙服の間の青い横棒（足を掛ける棒。写真の手前の床）
     B.rail.add(...strut(FQ.at(qS0 + 0.35, -0.45, -HW + 0.08), FQ.at(qS0 + 0.35, 0.45, -HW + 0.08), 0.018, 8));
     for (const a of [-0.45, 0.45]) box(B.gray, FQ.at(qS0 + 0.35, a, -HW + 0.04), 0.05, 0.05, 0.08);
+    // 壁の小物（写真 iss058e015358・iss058e011974）: 左の壁の口の側の上に、記章と紙の貼り紙。右の壁の奥（宇宙服の後ろ）に、
+    // 留めた白い荷袋 2 つと、床の側に深緑の大きな袋。数と位置は写真の印象から
+    paper(FQ, qS0 + 0.32, FACE.minus, -0.62, 0.21, 0.28, 0.03, 0);
+    paper(FQ, qS0 + 0.58, FACE.minus, -0.72, 0.15, 0.15, -0.05, 2);
+    paper(FQ, qS0 + 0.36, FACE.minus, -0.05, 0.21, 0.28, -0.02, 1);
+    {
+      const ex = FQ.u.clone().negate(), ez = FQ.v.clone().negate();    // 右手系: (−u) × w = −v（壁から軸へ）
+      const sb = qS1 - 0.37;
+      cargo(FQ.at(sb, HW, 0.42), ex, FQ.w, ez, 0.48, 0.4, 0.26);
+      cargo(FQ.at(sb, HW, -0.04), ex, FQ.w, ez, 0.48, 0.38, 0.22);
+      const d = 0.4, o = FQ.at(sb, HW - d / 2, -0.56);
+      B.olive.add(stowBag(0.5, 0.44, d, 0.07, bagShape), new THREE.Matrix4().makeBasis(ex, FQ.w, ez).setPosition(o));
+      light.shadow(FQ.at(sb, HW, -0.56), ez, 0.5, 0.44, 0.19, 1.12, 0.065);
+    }
     // 隔壁のわきの操作盤（写真 s104e5078 の、口の左の、表示と押しボタンの盤）
     // （向きの 3 本は右手系。手すり（口の両わき、高さ ±0.3 m）の上に置く）
     const pq = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(FQ.v, FQ.w, FQ.u.clone().negate()));
