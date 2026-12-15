@@ -878,7 +878,11 @@ function burnMaterials(M) {
           float bH = clamp((vBurnP.y - ${CM_BASE.toFixed(2)}) / 3.2, 0.0, 1.0);
           float bN = 0.65 * bNoise(vBurnP * 1.3) + 0.35 * bNoise(vBurnP * 4.1);
           float bT = 0.5 * bH + 0.5 * bN;
-          burnM = smoothstep(bT - 0.05, bT + 0.05, uBurn * 1.2 - 0.1);
+          float bX = uBurn * 1.2 - 0.1 - bT;              // 焼けの前線からの進み（正 = 焼けた側）
+          burnM = smoothstep(-0.05, 0.05, bX);
+          // 前線の手前の帯: テープが熱で変色し、くすんだ金茶になる（見立て。資料・写真は無い）
+          float bTint = smoothstep(-0.16, -0.04, bX) * (1.0 - burnM);
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.78, 0.58, 0.36), bTint);
           diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(uChar, vMapUv).rgb, burnM);
         }`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
