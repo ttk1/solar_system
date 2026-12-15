@@ -338,7 +338,7 @@ body.galaxy-mode #transport, body.galaxy-mode #labels, body.galaxy-mode #hint { 
 #compassMark { position: absolute; left: 50%; top: 0; width: 2px; height: 100%; margin-left: -1px; background: var(--accent); opacity: 0.85; }
 #compassRead { display: inline-block; margin-top: 4px; padding: 1px 9px; border-radius: 9px; background: var(--surface); color: var(--text); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-#hint { position: fixed; right: 14px; bottom: calc(12px + var(--safe-b)); z-index: 10; color: #8a8d96; font-size: 11.5px; pointer-events: none; max-width: 22vw; text-align: right; text-shadow: 0 0 4px #000; }
+#hint { position: fixed; right: 14px; bottom: calc(12px + var(--safe-b)); z-index: 10; color: #b3b6bf; font-size: 11.5px; pointer-events: none; max-width: 22vw; text-align: right; text-shadow: 0 0 2px #000, 0 0 4px #000, 0 0 8px rgba(0, 0, 0, 0.8); }
 
 /* 操作を隠して、絵だけにする（H）。戻すボタンだけを、じゃまにならない濃さで残す */
 body.ui-hidden #panel, body.ui-hidden .card, body.ui-hidden #transport, body.ui-hidden #galaxyBar, body.ui-hidden #hint, body.ui-hidden #gizmo, body.ui-hidden #compass { display: none !important; }

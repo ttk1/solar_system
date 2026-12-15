@@ -215,6 +215,24 @@ const SCENES = [
     before: () => { const t = setInterval(() => { if (window.__app.iss.place === 'node1') { clearInterval(t); window.__app.iss.walk(1); } }, 200); },
     check: s => (s.iss?.camera === 'inside' && s.iss.eye[0] > -7.0 && Math.abs(s.iss.eye[1] + 5) < 1e-6 && Math.abs(s.iss.eye[2]) < 1e-6
       ? null : `進んでいない・道筋から外れた: ${JSON.stringify(s.iss)}`) },
+  { name: 'iss-click', what: 'ISS 船内: デスティニーから、奥のハッチの先をクリック → 道筋をたどってハーモニーの中へ進む（ドラッグでは進まない）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&ieye=3.5,-5,0&iaz=0&iel=1.51', wait: 45000,
+    before: () => {
+      const cv = document.querySelector('canvas');
+      cv.setPointerCapture = () => {};              // 作りもののポインターは、捕まえられない（例外になる）ので外す
+      const send = (type, x, y) => cv.dispatchEvent(new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', button: 0, clientX: x, clientY: y, bubbles: true }));
+      const t = setInterval(() => {
+        const iss = window.__app.iss;
+        if (iss.eye?.[0] !== 3.5) return;
+        clearInterval(t);
+        const x = innerWidth / 2, y = innerHeight / 2, e0 = JSON.stringify(iss.eye);
+        send('pointerdown', x, y); send('pointermove', x + 40, y); send('pointermove', x, y); send('pointerup', x, y);
+        setTimeout(() => {
+          if (JSON.stringify(iss.eye) !== e0) console.error('ドラッグで進んでしまった');
+          send('pointerdown', x, y); send('pointerup', x, y);
+        }, 2500);
+      }, 200);
+    },
+    check: s => (s.iss?.place === 'node2' && s.iss.eye[0] > 5.1 && Math.abs(s.iss.eye[1] + 5) < 1e-6 && Math.abs(s.iss.eye[2]) < 1e-6 ? null : `進んでいない: ${JSON.stringify(s.iss)}`) },
   { name: 'iss-kibo', what: 'ISS 船内: きぼう（奥の壁に、エアロックと 2 つの窓）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&iplace=jem', wait: 12000,
     check: s => (s.iss?.place === 'jem' ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
   // 船内灯を消した姿（共有リンクの ilamp=0）。点灯へ戻すスイッチは、切り替えの後のリンクで確かめる

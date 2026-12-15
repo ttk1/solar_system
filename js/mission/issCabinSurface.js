@@ -119,12 +119,24 @@ export function bagTexture() {
     for (let i = 0; i < 2; i++) {
       c.save(); c.translate(i * 512, 0);
       c.fillStyle = '#e4e1d6'; c.fillRect(0, 0, 512, 512);
+      // 縁取りを何重にも描くと、硬い箱のふたに見える。ふたは縁の玉ぶちだけ、側面は口のファスナーだけにする
+      if (!i) seam(c, 11, 11, 490, 490, 40);
+      else {
+        c.strokeStyle = '#8a8475'; c.lineWidth = 5;
+        c.beginPath(); c.roundRect(34, 34, 444, 444, 30); c.stroke();
+        c.strokeStyle = '#d3cebf'; c.lineWidth = 3; c.setLineDash([2, 2]); c.stroke();
+        c.setLineDash([]);
+      }
+      // 使い込んだ布の、ゆるい色むらと折りじわ
+      for (let j = 0; j < 46; j++) {
+        const x = r() * 512, y = r() * 512, q = r() * Math.PI, l = 26 + r() * 74, dark = r() < 0.55;
+        c.strokeStyle = dark ? '#6d665510' : '#fffef81c'; c.lineWidth = 5 + r() * 15; c.lineCap = 'round';
+        c.beginPath(); c.moveTo(x, y);
+        c.quadraticCurveTo(x + Math.cos(q) * l / 2 + r() * 20 - 10, y + Math.sin(q) * l / 2 + r() * 20 - 10, x + Math.cos(q) * l, y + Math.sin(q) * l);
+        c.stroke();
+      }
+      c.lineCap = 'butt';
       threads(c, 512, 512);
-      seam(c, 23, 23, 466, 466, 44);
-      c.strokeStyle = '#746e61'; c.lineWidth = 7;
-      c.beginPath(); c.roundRect(50, 52, 412, 408, 32); c.stroke();
-      c.strokeStyle = '#dfdacc'; c.lineWidth = 4; c.setLineDash([2, 2]); c.stroke();
-      c.setLineDash([]);
       for (const y of [92, 384]) {
         const x = i ? 145 : 77, w = i ? 222 : 116;
         c.fillStyle = '#635a4a80'; c.fillRect(x, y + 5, w, 32);
@@ -152,9 +164,8 @@ export function bagTexture() {
 }
 
 // 角にだけ分割を寄せた箱。丸みの中心から表面までの向きを法線にし、平らな面と角をつなぐ。
-// 荷袋では、ふたの中央の帯だけ少しへこませ、詰め物の偏りを残す。
-export function softBox(w, h, d, radius, bag = false) {
-  const n = bag ? 4 : 3, g = new THREE.BoxGeometry(w, h, d, n, n, 3);
+export function softBox(w, h, d, radius) {
+  const g = new THREE.BoxGeometry(w, h, d, 3, 3, 3);
   const { position: p, normal, uv } = g.attributes;
   const r = Math.min(radius, w * 0.45, h * 0.45, d * 0.45);
   const edge = (a, size) => Math.abs(a) < size * 0.05 ? 0 :
@@ -168,16 +179,76 @@ export function softBox(w, h, d, radius, bag = false) {
     const len = out.length();
     if (len > 0) out.divideScalar(len);
     else out.fromBufferAttribute(normal, i);
-    const dent = bag && z > 0 && !x ? -0.32 * r : 0;
-    p.setXYZ(i, x + out.x * (r - len), y + out.y * (r - len), z + out.z * (r - len) + dent);
-    if (bag && z > 0 && x) out.x -= 0.105 * Math.sign(x);
+    p.setXYZ(i, x + out.x * (r - len), y + out.y * (r - len), z + out.z * (r - len));
     normal.setXYZ(i, out.x, out.y, out.z);
     // 角だけに縫い目が集まらないよう、丸める前の各面の向きと寸法で展開する。
-    const u = 0.5 + (nx ? -nx * z / d : (nz || 1) * x / w);
-    const v = 0.5 + (ny ? -ny * z / d : y / h);
-    uv.setXY(i, bag ? (u + (nz > 0 ? 0 : 1)) * 0.5 : u, v);
+    uv.setXY(i, 0.5 + (nx ? -nx * z / d : (nz || 1) * x / w), 0.5 + (ny ? -ny * z / d : y / h));
   }
   return g;
+}
+
+const STRAP_HALF = 0.022;            // 荷袋の締め帯の半分の幅 ＋ 余裕 [m]
+/**
+ * 布の荷袋。中央（x = 0）を締め帯が絞り、その両わきが中身でふくらむ。底（z = −d/2）は壁に付くので平ら。
+ * 角の丸みは radius、ふくらみの偏りと布のたるみは r（乱数）で袋ごとに変える。締め帯の通る x = 0 の断面は変えない
+ */
+export function stowBag(w, h, d, radius, r) {
+  const g = new THREE.BoxGeometry(w, h, d, 14, 12, 4);
+  const { position: p, normal, uv } = g.attributes;
+  const lean = [r() - 0.5, r() - 0.5], full = [0.75 + 0.5 * r(), 0.75 + 0.5 * r()];      // 傾き、左右の詰まり具合
+  const wave = Array.from({ length: 4 }, () => [(r() - 0.5) * 14, (r() - 0.5) * 14, (r() - 0.5) * 10, r() * 6.28]);
+  // 分割を縁へ寄せ、丸みに頂点を使う
+  const spread = t => Math.sign(t) * (1 - Math.max(0, 1 - Math.abs(t)) ** 1.5);
+  const out = new THREE.Vector3(), core = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    // 中央の隣の列は、締め帯（幅 38 mm）のすぐ外に置く（布のふくらみが、帯に食い込まないように）
+    const column = Math.round(p.getX(i) / w * 14);
+    const X = Math.abs(column) === 1 ? column * 2 * STRAP_HALF / w : spread(2 * p.getX(i) / w), Y = spread(2 * p.getY(i) / h), Z = spread(2 * p.getZ(i) / d);
+    const nx = normal.getX(i), ny = normal.getY(i), nz = normal.getZ(i);
+    uv.setXY(i, (0.5 + (nx ? -nx * Z / 2 : (nz || 1) * X / 2) + (nz > 0 ? 0 : 1)) * 0.5, 0.5 + (ny ? -ny * Z / 2 : Y / 2));
+    const x = X * w / 2, y = Y * h / 2, z = Z * d / 2;
+    core.set(Math.sign(X) * Math.min(Math.abs(x), w / 2 - radius), Math.sign(Y) * Math.min(Math.abs(y), h / 2 - radius), Math.sign(Z) * Math.min(Math.abs(z), d / 2 - radius));
+    out.set(x, y, z).sub(core);
+    if (out.lengthSq() > 1e-12) out.normalize(); else out.set(nx, ny, nz);
+    core.addScaledVector(out, radius);
+    const loose = 1 - Math.exp(-((Math.max(0, Math.abs(x) - STRAP_HALF) / 0.05) ** 2));         // 締め帯から離れるほど、布が自由にふくらむ
+    const lobe = Math.sin(Math.PI * Math.min(1, Math.abs(X))) ** 0.7 * full[X < 0 ? 0 : 1], up = (Z + 1) / 2;
+    const bow = a => Math.sqrt(Math.max(0, 1 - a * a));
+    let sag = 0;
+    for (const [a, b, c, q] of wave) sag += Math.sin(a * x + b * y + c * z + q);
+    core.z += nz > 0 ? loose * d * (0.15 * lobe * bow(Y) + 0.07 * lean[0] * X + 0.05 * lean[1] * Y) : 0;
+    if (ny) core.y += ny * loose * 0.05 * h * lobe * bow(Z);
+    if (nx) core.x += nx * 0.045 * w * bow(Y) * bow(Z);
+    core.addScaledVector(out, loose * up * sag * 0.0035);
+    if (nz <= 0 && core.z < -d / 2) core.z = -d / 2;
+    p.setXYZ(i, core.x, core.y, core.z);
+  }
+  weldEdges(g);
+  return g;
+}
+
+/** 箱の 6 面の境で、同じ点のはずの頂点の位置と法線をそろえる（面ごとに別の頂点を持つので、そのままだと縁が割れて見える） */
+function weldEdges(g) {
+  const p = g.attributes.position, n = g.attributes.normal, seen = new Map();
+  const box = new THREE.BoxGeometry(2, 2, 2, g.parameters.widthSegments, g.parameters.heightSegments, g.parameters.depthSegments).attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const key = [box.getX(i), box.getY(i), box.getZ(i)].map(v => Math.round(v * 1e4)).join();
+    if (!seen.has(key)) seen.set(key, []);
+    seen.get(key).push(i);
+  }
+  const each = (attribute, f) => {
+    const v = new THREE.Vector3(), s = new THREE.Vector3();
+    for (const same of seen.values()) {
+      if (same.length < 2) continue;
+      s.set(0, 0, 0);
+      for (const i of same) s.add(v.fromBufferAttribute(attribute, i));
+      f(s, same.length);
+      for (const i of same) attribute.setXYZ(i, s.x, s.y, s.z);
+    }
+  };
+  each(p, (s, k) => s.divideScalar(k));
+  g.computeVertexNormals();
+  each(n, s => s.normalize());
 }
 
 export function keyboardTexture() {

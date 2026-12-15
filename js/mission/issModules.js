@@ -15,7 +15,7 @@ import * as THREE from '../../vendor/three/three.module.min.js';
 import { rng, canvasTexture, mottle, Builder, strut } from './kit.js';
 import { ISS_LAYOUT as L } from './issModel.js';
 import { cabinLight } from './issCabinLight.js';
-import { bagTexture, cabinReflection, clothNormal, keyboardTexture, seam, softBox, surfaceGrain, threads } from './issCabinSurface.js';
+import { bagTexture, cabinReflection, clothNormal, keyboardTexture, seam, softBox, stowBag, surfaceGrain, threads } from './issCabinSurface.js';
 
 // ---------------------------------------------------------------------------
 // 寸法 [m]
@@ -594,7 +594,8 @@ export function createStationInterior() {
   const rails = [];
   const stowed = [], looseBags = [];
   const rand = rng(2026);
-  const rand2 = rng(7019);          // スタンドオフの中の機器と、後から足した小物（rand の並びを変えないよう、別の種）
+  const bagShape = rng(311);        // 荷袋の形の偏り
+  const rand2 = rng(7019);         // スタンドオフの中の機器と、後から足した小物（rand の並びを変えないよう、別の種）
 
   // ---- 部品 ----
   /**
@@ -874,8 +875,8 @@ export function createStationInterior() {
   function cargo(o, ex, ey, ez, w, h, d) {
     const P = (x, y, z) => o.clone().addScaledVector(ex, x).addScaledVector(ey, y).addScaledVector(ez, z);
     const basis = new THREE.Matrix4().makeBasis(ex, ey, ez);
-    const r = Math.min(0.056, 0.16 * h), y = h / 2, z = d - 0.32 * r + 0.005;
-    B.bag.add(softBox(w, h, d, r, true), basis.setPosition(P(0, 0, d / 2)));
+    const r = Math.min(0.07, 0.18 * h), y = h / 2, z = d + 0.004;
+    B.bag.add(stowBag(w, h, d, r, bagShape), basis.setPosition(P(0, 0, d / 2)));
     const strap = [[-y - 0.003, 0], [-y - 0.003, z - r], [-y + 0.24 * r, z - r * 0.25], [-y + r, z],
       [y - r, z], [y - 0.24 * r, z - r * 0.25], [y + 0.003, z - r], [y + 0.003, 0]];
     for (let i = 1; i < strap.length; i++) {
@@ -1305,6 +1306,7 @@ export function createStationInterior() {
       const c0 = FK.at(s1, cx, 0.45);
       const ring = d => circ(0, 0, wr).map(q => c0.clone().addScaledVector(FK.v, q[0]).addScaledVector(FK.w, q[1]).addScaledVector(FK.u, d));
       loft(B.dark, ring(0), ring(0.4), c0);
+      B.glass.add(new THREE.CircleGeometry(wr, 48), new THREE.Matrix4().makeBasis(FK.v, FK.w, FK.u.clone().negate()).setPosition(c0.clone().addScaledVector(FK.u, 0.38)));
       plate(B.frame, c0.clone().addScaledVector(FK.u, -0.008), FK.v, FK.w, circ(0, 0, wr + 0.05).reverse(), circ(0, 0, wr).reverse());
     }
     // エアロックの内側の扉（丸い、金属の扉）

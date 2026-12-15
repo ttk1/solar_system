@@ -13,6 +13,7 @@ import { vecToScene, M2U } from '../render/coords.js';
 import { EARTH, MOON, SUN } from '../sim/bodies.js';
 import { YEAR, DAY, DEG, simToUnixMs, unixMsToSim } from '../sim/constants.js';
 import { earthMatrix, surfaceDirection } from '../sim/orientation.js';
+import { nearestOnRails, findRoute, goTo, stepRoute } from './issRoute.js';
 import { $, toast } from '../ui/dom.js';
 import { selectTab, placeName, collapseIfNarrow, applySharedView } from '../ui/panel.js';
 
@@ -177,6 +178,8 @@ function update(realDt, time) {
   station.update(realDt, time);
   station.setDate(sys.t);                          // 日時に合わせた構成（後から足された・外された要素）
   cupola.update(realDt, time);
+  if (click && inside) walkTo(click.x, click.y);
+  click = null;
   const inCupola = inside && eyeM.distanceToSquared(station.cupola.eye) < 1.5 * 1.5;
 
   // ---- 光: 太陽（地球の影に入ると消える）と、地球照 ----
@@ -277,7 +280,43 @@ function rebuildOrbit() {
 // 視線にいちばん近いものへ乗り移る。真横を見ている時は、進まない（壁へは入れない）
 const _look = new THREE.Vector3(), _out = new THREE.Vector3();
 const TURN_MIN = 0.3;                // 進める向きと認める、視線との向きの近さ（内積。約 73° より内側）
+// 船内でクリックした所へ進んでいる時の行き方（js/mission/issRoute.js）。W・S などを押すと、その場でやめる
+let route = null;
+let press = null, click = null;      // 押している途中の場所と、次のコマで判定するクリック（画面の px）
+const ROUTE_MIN = 0.4;               // これより近い所 [m] は、動かない（すぐ横の壁を押しただけ）
+const _ray = new THREE.Raycaster();
+/**
+ * 画面の点（左上からの px）に見えている所の、いちばん近くまで、道筋をたどって進み始める。窓を押したら、その窓の前へ。
+ * カメラと機体の置き場所が、いまの目の位置に揃った後（update の中）で呼ぶ
+ */
+function walkTo(px, py) {
+  // 近景・船内のシーンは、目が原点（update）。投影の行列から、その点を通る向きを作る
+  const P = camera.projectionMatrix.elements;
+  const nx = px / engine.width * 2 - 1, ny = 1 - py / engine.height * 2;
+  _ray.ray.origin.set(0, 0, 0);
+  _ray.ray.direction.set((nx + P[8]) / P[0], (ny + P[9]) / P[5], -1).normalize().applyQuaternion(camera.quaternion);
+  inner.group.updateMatrixWorld(true);
+  cupola.group.updateMatrixWorld(true);
+  const hit = _ray.intersectObjects([inner.group, cupola.group], true)[0];
+  if (!hit) return;
+  const to = nearestOnRails(rails, hit.point.applyQuaternion(_q.copy(attitude).invert()).add(eyeM));
+  if (!route && !(findRoute(rails, walk, to)?.length >= ROUTE_MIN)) return;
+  route = goTo(rails, { seg: walk.seg, s: walk.s }, to, route);
+  walk.v = 0;
+}
+/** 進む（+1）・下がる（−1）・止まる（0）の入力。進む・下がるを押したら、クリックした所への移動はその場でやめる */
+function setWalk(input, fast = false) {
+  walk.input = input;
+  if (input) { walk.fast = fast; route = press = click = null; }
+}
 function stepWalk(dt) {
+  if (route) {
+    const done = stepRoute(rails, route, dt);
+    walk.seg = route.seg; walk.s = route.s;
+    if (done) route = null;
+    placeEye();
+    return;
+  }
   const target = walk.input * (walk.fast ? WALK_FAST : WALK_SPEED);
   walk.v += (target - walk.v) * Math.min(1, dt * 7);
   if (Math.abs(walk.v) < 0.004) { walk.v = 0; return; }
@@ -313,20 +352,20 @@ function stepWalk(dt) {
     walk.s += sgn * step;
     rem -= step;
   }
+  placeEye();
+}
+function placeEye() {
   const r = rails[walk.seg];
   eyeM.copy(r.a).addScaledVector(r.dir, walk.s);
 }
+/** その場で止まる（視点を変えた・別の場所へ移った時） */
+function stopWalk() { walk.input = 0; walk.v = 0; route = press = click = null; }
 /** 目を、点 p にいちばん近い道筋の上の点へ置く */
 function snapToRail(p) {
-  let best = Infinity;
-  for (let k = 0; k < rails.length; k++) {
-    const r = rails[k], s = Math.max(0, Math.min(r.len, _out.subVectors(p, r.a).dot(r.dir)));
-    const d = _out.copy(r.a).addScaledVector(r.dir, s).distanceToSquared(p);
-    if (d < best) { best = d; walk.seg = k; walk.s = s; }
-  }
-  const r = rails[walk.seg];
-  eyeM.copy(r.a).addScaledVector(r.dir, walk.s);
-  walk.v = 0;
+  const n = nearestOnRails(rails, p);
+  walk.seg = n.seg; walk.s = n.s;
+  walk.v = 0; route = press = click = null;
+  placeEye();
 }
 /** 船内の場所（places の id）へ移る。向きと画角も、その場所の既定に合わせる */
 function goPlace(id) {
@@ -502,7 +541,7 @@ function setCam(name) {
   cam = name;
   for (const b of $('issCams').querySelectorAll('button')) b.classList.toggle('active', b.dataset.cam === name);
   $('issInside').classList.toggle('hidden', name !== 'inside');
-  walk.input = 0; walk.v = 0;
+  stopWalk();
   if (!active) return;
   view.controlsCamera = name !== 'orbit';
   controls.enabled = name === 'orbit';
@@ -614,7 +653,7 @@ function close() {
   S.mission = null;
   engine.localActive = false;
   engine.innerActive = false;
-  walk.input = 0; walk.v = 0;
+  stopWalk();
   // 近景のシーンは、地表モードの地面とアルテミス II も使うので、隠しておく
   for (const o of [station, cupola, lighting]) o.group.visible = false;
   for (const o of [pastLine, aheadLine, marker]) o.visible = false;
@@ -656,7 +695,7 @@ const view = {
     cam = 'orbit';
     for (const b of $('issCams').querySelectorAll('button')) b.classList.toggle('active', b.dataset.cam === 'orbit');
     $('issInside').classList.add('hidden');
-    walk.input = 0; walk.v = 0;
+    stopWalk();
     view.controlsCamera = false;
     controls.enabled = true;
     camera.up.set(0, 1, 0);
@@ -691,7 +730,7 @@ const view = {
   },
   /** 右下の一言（いまの視点でできる操作。js/ui/panel.js が読む） */
   hint() {
-    return cam === 'inside' ? 'W・S で進む・下がる ・ ドラッグで見回す' : null;
+    return cam === 'inside' ? 'クリックした所へ進む ・ ドラッグで見回す' : null;
   },
 };
 /** 船内で、真下から見上げられる角度の上限（真上の少し手前まで） */
@@ -714,7 +753,7 @@ export function initIss() {
   window.addEventListener('keydown', e => {
     if (!walking() || typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
-    if (k === 'w' || k === 's') { walk.input = k === 'w' ? 1 : -1; walk.fast = e.shiftKey; e.preventDefault(); }
+    if (k === 'w' || k === 's') { setWalk(k === 'w' ? 1 : -1, e.shiftKey); e.preventDefault(); }
   });
   window.addEventListener('keyup', e => {
     const k = e.key.toLowerCase();
@@ -723,7 +762,7 @@ export function initIss() {
   window.addEventListener('blur', () => { walk.input = 0; });
   for (const b of $('issWalk').querySelectorAll('button')) {
     const stop = () => { walk.input = 0; };
-    b.addEventListener('pointerdown', e => { if (!walking()) return; walk.input = Number(b.dataset.walk); walk.fast = e.shiftKey; b.setPointerCapture(e.pointerId); });
+    b.addEventListener('pointerdown', e => { if (!walking()) return; setWalk(Number(b.dataset.walk), e.shiftKey); b.setPointerCapture(e.pointerId); });
     b.addEventListener('pointerup', stop);
     b.addEventListener('pointercancel', stop);
     b.addEventListener('lostpointercapture', stop);
@@ -733,9 +772,12 @@ export function initIss() {
   const cv = engine.renderer.domElement;
   const pointers = new Map();
   let lastX = 0, lastY = 0, pinch = 0;
+  // 船内で、動かさずに短く押した時（クリック・タップ）だけ、そこへ進む（判定は次のコマの update で）
+  const moved = e => Math.hypot(e.clientX - press.x, e.clientY - press.y) > (coarse ? 10 : 5);
   const using = () => active && cam !== 'orbit';
   cv.addEventListener('pointerdown', e => {
     if (!using()) return;
+    press = pointers.size === 0 && e.button === 0 && walking() ? { x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     cv.setPointerCapture(e.pointerId);
     lastX = e.clientX; lastY = e.clientY;
@@ -750,6 +792,7 @@ export function initIss() {
     const p = pointers.get(e.pointerId);
     if (!p) return;
     p.x = e.clientX; p.y = e.clientY;
+    if (press && moved(e)) press = null;
     if (pointers.size >= 2) {
       const [a, b] = [...pointers.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
@@ -774,8 +817,15 @@ export function initIss() {
     if (pointers.size === 1) { const [p] = pointers.values(); lastX = p.x; lastY = p.y; }
     pinch = 0;
   };
-  cv.addEventListener('pointerup', end);
-  cv.addEventListener('pointercancel', end);
+  cv.addEventListener('pointerup', e => {
+    end(e);
+    if (press && walking() && !moved(e) && e.timeStamp - press.t < 500) {
+      const r = cv.getBoundingClientRect();
+      click = { x: press.x - r.left, y: press.y - r.top };
+    }
+    press = null;
+  });
+  for (const type of ['pointercancel', 'lostpointercapture']) cv.addEventListener(type, e => { end(e); press = null; });
   cv.addEventListener('wheel', e => {
     if (!using()) return;
     e.preventDefault();
@@ -822,6 +872,6 @@ export function initIss() {
     get place() { return inner && cam === 'inside' ? currentPlace().id : null; },
     get eye() { return [eyeM.x, eyeM.y, eyeM.z].map(v => Math.round(v * 100) / 100); },
     /** 確認用: 進む（+1）・下がる（−1）・止まる（0）の入力を入れる */
-    walk(input) { walk.input = Math.sign(input); },
+    walk(input) { setWalk(Math.sign(input)); },
   };
 }
