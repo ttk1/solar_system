@@ -303,6 +303,17 @@ export function createIss() {
       payload(i++, TRS(cx + sx, cy + 0.12, -16.5 - 2.6 - 0.08 - 0.925, -H));
       block(D, 0x727982, TRS(cx + sx, cy + 0.12, -19.14), 0.62, 0.62, 0.1);
     }
+    // 板の縁の枠（上下の 4 辺ずつ）と、空いた口・先の端の面の、取り付けの金具と配線の箱（写真では、白い外板の
+    // 側面に枠と機器が見える。形は推定）
+    for (const y of [cy - 0.5, cy + 0.5]) {
+      for (const s of [-1, 1]) {
+        block(D, 0x9aa1a8, TRS(cx + s * 2.5, y, -16.5), 0.08, 0.08, 5.28);
+        block(D, 0x9aa1a8, TRS(cx, y, -16.5 + s * 2.6), 5.08, 0.08, 0.08);
+      }
+    }
+    block(D, 0x5d636b, TRS(cx + 2.53, cy + 0.12, -15.95), 0.06, 0.5, 0.5);
+    W.add(new THREE.CylinderGeometry(0.16, 0.16, 0.1, 20), TRS(cx + 2.58, cy + 0.12, -15.95, 0, 0, H));
+    for (const x of [0, 0.42]) block(D, 0x6b7179, TRS(cx + x, cy - 0.15, -19.13), 0.32, 0.36, 0.06);
     // 上の面: 中ほどの 2 か所の口と、低い機器の箱、暗い色の点検の板（左右の窓からの視線を空けるため、低く抑える）
     for (const z of [-15.4, -17.6]) efu(cx - 0.9, z);
     equipment(BX, D, TRS(cx - 0.9, top + 0.3, -17.6), 0.7, 0.5, 0.9);
