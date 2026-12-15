@@ -11,8 +11,8 @@
 // アステリズム: 下の ASTERISMS（HIP番号の自前リスト）。座標は HYG の CSV から引く。
 //
 // 使い方:
-//   node tools/make_constellations.js <constellations.lines.jsonパス> <HYGのCSVパス>
-//   → リポジトリ直下に constellations.json を出力
+//   node tools/make_constellations.js <constellations.lines.jsonパス> <HYGのCSVパス> [出力先のディレクトリ]
+//   → 出力先（省くと data/）に constellations.json を出力
 //
 // 出力形式（角度はすべて J2000 赤道座標 [rad]。シーン系への変換はアプリ側で行う）:
 //   { source, license, constellations: [{n:和名, p:[ra,dec](ラベル位置), l:[[[ra,dec],...],...]}],
@@ -133,7 +133,8 @@ const out = {
   constellations,
   asterisms,
 };
-const outPath = path.join(__dirname, '..', 'constellations.json');
+// 書き出し先: 3 つ目の引数のディレクトリ（コンテナでは、書き込める一時の場所）。無ければ data/
+const outPath = path.join(process.argv[4] ?? path.join(__dirname, '..', 'data'), 'constellations.json');
 fs.writeFileSync(outPath, JSON.stringify(out).replace(/\},\{/g, '},\n{'));
 console.log(`${outPath}: 星座 ${constellations.length} / アステリズム ${asterisms.length}, `
   + `${(fs.statSync(outPath).size/1024).toFixed(0)} KB`);

@@ -65,7 +65,16 @@ MSYS_NO_PATHCONV=1 docker run --rm --pull never --network none --label solar_sys
 ## 恒星・星座線のデータ（data/）
 
 - 生成のスクリプトは `tools/make_stars.js`・`tools/make_constellations.js`。元データ（HYG Database の CSV、d3-celestial の星座線の JSON）の取得元・版・手順は、各スクリプトの冒頭に書いてある。
-- 再生成は、元データをリポジトリの外の空のディレクトリに取得し、Node のイメージの中で、ネットワークなしで動かす（元データは読み取り専用、出力先だけ書き込み可でマウントする）。ホストで `node` を動かさない。
+- 再生成は、元データをリポジトリの外の空のディレクトリ（`<scratchpad>/regen/in`）に取得し、Node のイメージの中で、ネットワークなしで動かす（リポジトリと元データは読み取り専用、出力先だけ書き込み可でマウントする）。ホストで `node` を動かさない。星座線は、`master` ではなくコミットを指定した URL で取る（使ったコミットは `tools/make_constellations.js` の冒頭）。
+
+  ```sh
+  . scripts/_images.sh; D=C:/Users/.../regen     # in/ に元データ、out/ は空（chmod 777）
+  MSYS_NO_PATHCONV=1 docker run --rm --pull never --network none --label "$DOCKER_LABEL" --cap-drop ALL \
+    --security-opt no-new-privileges --user 1000:1000 -v "$(pwd -W):/work:ro" -v "$D/in:/in:ro" -v "$D/out:/out" -w /work "$NODE_IMAGE" \
+    sh -c 'node tools/make_stars.js /in/hygdata_v41.csv /out && node tools/make_constellations.js /in/constellations.lines.json /in/hygdata_v41.csv /out'
+  ```
+
+  元データを変えていなければ、`cmp` で `data/` と 1 バイトも違わない（2026-12-15 に、HYG v4.1 と d3-celestial のコミット 7e720a3 で確かめた）。違う時だけ、下の確かめをしてから `out/` のものを `data/` へ写す。
 - 生成し直したら、件数と、いくつかの明るい星（シリウス・ベガなど）の座標・等級が前と同じことを `git diff --stat` と中身で確かめる。元データの版を変えた時は、README のクレジットの版の表記を直す。ライセンス（HYG は CC BY-SA 4.0 で、派生したデータにも継承される）が変わっていないかを見る。
 
 ## うるう秒の表（js/sim/constants.js）

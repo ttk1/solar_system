@@ -7,8 +7,8 @@
 // 使い方:
 //   1. HYG の CSV を取得（例: v4.1）
 //      https://raw.githubusercontent.com/astronexus/HYG-Database/main/hyg/CURRENT/hygdata_v41.csv
-//   2. node tools/make_stars.js <CSVパス>
-//      → リポジトリ直下に stars.json を出力
+//   2. node tools/make_stars.js <CSVパス> [出力先のディレクトリ]
+//      → 出力先（省くと data/）に stars.json を出力
 //
 // 出力形式（コンパクトな配列の配列。座標変換や明るさの解釈はアプリ側で行う）:
 //   { source, license, count, stars: [[raRad, decRad, mag, rgb24, pmraMas, pmdecMas], ...] }
@@ -110,6 +110,7 @@ const out = {
   count: stars.length,
   stars,
 };
-const outPath = path.join(__dirname, '..', 'stars.json');
+// 書き出し先: 2 つ目の引数のディレクトリ（コンテナでは、書き込める一時の場所）。無ければ data/
+const outPath = path.join(process.argv[3] ?? path.join(__dirname, '..', 'data'), 'stars.json');
 fs.writeFileSync(outPath, JSON.stringify(out).replace(/\],\[/g, '],\n['));
 console.log(`${outPath}: ${stars.length} 星, ${(fs.statSync(outPath).size/1024).toFixed(0)} KB`);
