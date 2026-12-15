@@ -193,6 +193,20 @@ test('地表から見上げる ISS: 東京から見える次の通過が見つ�
   assert.ok(!again.pass || again.pass.tStart > p.tEnd, '同じ通過をもう一度見つけた');
 });
 
+test('地表から見上げる ISS: 直下点（地図の緯度・経度）に立つと真上に見え、距離は楕円体からの高度と同じ', () => {
+  const { t0 } = skyContext();
+  let top = 0;
+  for (let k = 0; k < 12; k++) {
+    const t = t0 + k * 467;
+    issStateAt(t, y);
+    const g = geodetic(t, y), s = issSkyAt(t, g.lat, g.lon, [1, 0, 0]);
+    top = Math.max(top, Math.abs(g.lat));
+    assert.ok(s.alt > 89.99 * DEG, `緯度 ${g.lat.toFixed(1)}° で、仰角 ${s.alt / DEG}°`);
+    near(s.range, g.alt, 5, '距離と高度 [m]');
+  }
+  assert.ok(top > 40, `緯度の高い所を通っていない（${top}°）`);
+});
+
 test('地表から見上げる ISS: 昼の通過は「見えない」。大気を描かない時（dark: false）だけ見える', () => {
   const { t0, sunAt } = skyContext();
   const sun = [0, 0, 0];

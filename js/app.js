@@ -1179,8 +1179,8 @@ function frame(now) {
     skyDensity += ((settings.sky ? 1 : 0) - skyDensity) * Math.min(1, realDt * 8);
     if (Math.abs((settings.sky ? 1 : 0) - skyDensity) < 0.003) skyDensity = settings.sky ? 1 : 0;
     sky.mesh.visible = skyDensity > 0;
-    // 地平線は、足元の地面（目の高さ 12 m）のもの。宇宙のシーンのカメラは日食の判定と同じ高さ（OBS_EYE）に置いて
-    // あるが、その高さから見える丸い地球は、地面が覆い隠す
+    // 地平線は、足元の地面（目の高さ 12 m）のもの。宇宙のシーンのカメラは、地球の面に潜らないように少し上
+    // （OBS_EYE）に置いてあるが、その高さから見える丸い地球は、地面が覆い隠す
     // 月明かりの空と、街の灯りのかすみも、ここで描く
     const moonLight = moonlightNow();
     sky.update({

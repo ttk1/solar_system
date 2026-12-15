@@ -17,7 +17,7 @@
 
 import { DAY, DEG, EPOCH_JD } from '../sim/constants.js';
 import { EARTH, BODIES } from '../sim/bodies.js';
-import { earthMatrix, earthPole, mulMTV } from '../sim/orientation.js';
+import { earthMatrix, earthPole, mulMTV, WGS84_A, WGS84_E2 } from '../sim/orientation.js';
 import { ISS_ANCHORS } from './issData.js';
 
 const MU = BODIES[EARTH].gm;
@@ -26,8 +26,6 @@ const R_EQ = 6378136.6;                   // 地球の赤道半径 [m]（重力�
 const J2 = 1.0826254e-3, J3 = -2.5327e-6, J4 = -1.6196e-6;
 /** 高度の基準にする半径 [m]（平均半径。アルテミス II と同じ） */
 export const R_EARTH = 6371000;
-// 測地（楕円体）の緯度・高度のための定数（WGS84）
-const WGS_A = 6378137, WGS_F = 1 / 298.257223563, WGS_E2 = WGS_F * (2 - WGS_F);
 
 const H_STEP = 30;                        // 積分の刻み [s]（周期 約 5,560 秒に対して十分細かい）
 const REC_EVERY = 2;                      // 記録は 2 歩ごと（60 秒。間は 3 次のエルミート補間）
@@ -304,12 +302,12 @@ export function issStateAt(t, out) {
 export function geodetic(t, y) {
   const b = mulMTV(earthMatrix(t, _M), y, [0, 0, 0]);       // 地球に固定した座標へ
   const p = Math.hypot(b[0], b[1]);
-  let lat = Math.atan2(b[2], p * (1 - WGS_E2)), N = WGS_A, alt = 0;
+  let lat = Math.atan2(b[2], p * (1 - WGS84_E2)), N = WGS84_A, alt = 0;
   for (let i = 0; i < 5; i++) {
     const s = Math.sin(lat);
-    N = WGS_A / Math.sqrt(1 - WGS_E2 * s * s);
+    N = WGS84_A / Math.sqrt(1 - WGS84_E2 * s * s);
     alt = p / Math.cos(lat) - N;
-    lat = Math.atan2(b[2], p * (1 - WGS_E2 * N / (N + alt)));
+    lat = Math.atan2(b[2], p * (1 - WGS84_E2 * N / (N + alt)));
   }
   return { lat: lat / DEG, lon: Math.atan2(b[1], b[0]) / DEG, alt };
 }

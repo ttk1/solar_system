@@ -12,7 +12,7 @@ import { THREE } from '../render/engine.js';
 import { vecToScene, M2U } from '../render/coords.js';
 import { EARTH, MOON, SUN } from '../sim/bodies.js';
 import { YEAR, DAY, DEG, simToUnixMs, unixMsToSim } from '../sim/constants.js';
-import { earthMatrix, mulMTV, surfaceDirection } from '../sim/orientation.js';
+import { earthMatrix, surfaceDirection } from '../sim/orientation.js';
 import { $, toast } from '../ui/dom.js';
 import { selectTab, placeName, collapseIfNarrow, applySharedView } from '../ui/panel.js';
 
@@ -369,12 +369,15 @@ function nextShadowEvent(t0, kind = null) {
   }
   return null;
 }
-/** 直下点と、地点（緯度・経度 [度]）の間の、地表に沿った距離 [m] */
+/**
+ * 直下点と、地点（緯度・経度 [度]）の間の、地表に沿った距離 [m]。直下点の緯度も地図の緯度（楕円体の法線の角）で測る
+ * （地心から測った緯度のまま比べると、中緯度で 約 20 km ずれる。計器・地表モードの ISS と同じ測り方）
+ */
 function groundDistance(t, lat, lon) {
   mod.issStateAt(t, _ys);
-  mulMTV(earthMatrix(t, _M), _ys, _v3);
-  const r = Math.hypot(_v3[0], _v3[1], _v3[2]), cl = Math.cos(lat * DEG);
-  const c = (_v3[0] * cl * Math.cos(lon * DEG) + _v3[1] * cl * Math.sin(lon * DEG) + _v3[2] * Math.sin(lat * DEG)) / r;
+  const g = mod.geodetic(t, _ys);
+  const c = Math.sin(lat * DEG) * Math.sin(g.lat * DEG)
+    + Math.cos(lat * DEG) * Math.cos(g.lat * DEG) * Math.cos((lon - g.lon) * DEG);
   return Math.acos(Math.max(-1, Math.min(1, c))) * R_EARTH;
 }
 const PASS_RADIUS = 300e3;           // 「上空を通る」と数える、直下点までの距離 [m]（地上から見て、高さ 約 50° より上を通る）
@@ -543,7 +546,7 @@ function go(what) {
     head.tilt = 1.08; head.fov = 60;
   } else if (what === 'pass') {
     const name = placeName();
-    if (Math.abs(S.lat) > 51.7 + PASS_RADIUS / R_EARTH / DEG) {
+    if (Math.abs(S.lat) > 51.9 + PASS_RADIUS / R_EARTH / DEG) {
       toast(`ISS の軌道の傾きは 51.6° なので、緯度の高い ${name} の上空は通りません`, 6000);
       return;
     }

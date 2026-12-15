@@ -8,17 +8,11 @@
 
 import { DAY, YEAR, DEG, C_LIGHT } from './constants.js';
 import { BODIES, SUN, EARTH, MOON, PLANETS } from './bodies.js';
-import { earthMatrix, surfaceDirection, mulMV } from './orientation.js';
+import { earthMatrix, surfaceDirection, groundPosition } from './orientation.js';
 
 const R_SUN = BODIES[SUN].radiusKm * 1000;
 const R_EARTH = BODIES[EARTH].radiusKm * 1000;
 const R_MOON = BODIES[MOON].radiusKm * 1000;
-
-// 日食の判定の観測地点は、WGS84 の回転楕円体の上に置く（赤道半径と扁平率の逆数。EPSG の
-// 測地系の登録の楕円体 7030「WGS 84」の値。https://epsg.io/7030-ellipsoid、2026-12-14 に確認）
-const WGS84_A = 6378137;
-const WGS84_F = 1 / 298.257223563;
-const WGS84_E2 = WGS84_F * (2 - WGS84_F);   // 離心率の 2 乗
 
 /**
  * 地表モードの描画の目の高さ（地球半径に対する比。地上 約 32 km）。描画のカメラ（js/app.js）が使う。
@@ -94,12 +88,7 @@ export function observerPosition(sys, lat, lon, outPos, outUp, h = 0) {
   earthMatrix(sys.t, _m);
   // 天頂の向き = 回転楕円体の法線。地球に固定した座標で (cosφ cosλ, cosφ sinλ, sinφ)（φ = 測地緯度）
   surfaceDirection(_m, lat, lon, outUp);
-  // 地点の位置（地球に固定した座標）: N = a / √(1 − e² sin²φ) として
-  //   ((N + h) cosφ cosλ, (N + h) cosφ sinλ, (N (1 − e²) + h) sinφ)
-  const phi = lat * DEG, lam = lon * DEG, sp = Math.sin(phi), cp = Math.cos(phi);
-  const N = WGS84_A / Math.sqrt(1 - WGS84_E2 * sp * sp);
-  _geo[0] = (N + h) * cp * Math.cos(lam); _geo[1] = (N + h) * cp * Math.sin(lam); _geo[2] = (N * (1 - WGS84_E2) + h) * sp;
-  mulMV(_m, _geo, _geo);
+  groundPosition(_m, lat, lon, h, _geo);
   const e = EARTH * 3;
   outPos[0] = sys.p[e] + _geo[0]; outPos[1] = sys.p[e + 1] + _geo[1]; outPos[2] = sys.p[e + 2] + _geo[2];
 }

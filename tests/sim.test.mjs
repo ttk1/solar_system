@@ -8,7 +8,9 @@ import assert from 'node:assert/strict';
 import { AU, DAY, YEAR, DEG, EPOCH_JD } from '../js/sim/constants.js';
 import { PHYS_DT, osculatingElements } from '../js/sim/nbody.js';
 import { BODIES, COMETS, SUN, EARTH, MOON, bodyIndex } from '../js/sim/bodies.js';
-import { earthMatrix, greenwichSiderealTime, directionToLatLon, bodyMatrix, mulMV } from '../js/sim/orientation.js';
+import {
+  earthMatrix, earthPole, earthRotationAngle, greenwichSiderealTime, directionToLatLon, bodyMatrix, mulMV,
+} from '../js/sim/orientation.js';
 import {
   runSync, alignmentSpread, searchAlignment, searchSolarEclipse, searchLunarEclipse, solarEclipseInfo,
 } from '../js/sim/events.js';
@@ -133,6 +135,78 @@ test('グリニッジ恒星時: J2000.0（2000-01-01 12:00 UT1）で 280.4606°'
   const gmst = greenwichSiderealTime(utc('2000-01-01T12:00:00Z')) / DEG;
   console.log(`  GMST ${gmst.toFixed(5)}°（差 ${((gmst - 280.4606) * 3600).toFixed(1)}″）`);
   assert.ok(Math.abs(gmst - 280.4606) < 0.005, `GMST ${gmst}`);
+});
+
+test('地球の歳差: 北極と春分点の向きが、別の形の式（IAU 2006 の ζ・z・θ）と −1000 年〜+500 年で 0.1″ 以内', () => {
+  // ζA・zA・θA（赤道座標だけで書いた同じ歳差。Hilton et al. 2006 の表 1。ERFA の p06e.c で照合）[″]
+  const poly = (c, T) => c.reduceRight((s, v) => s * T + v, 0) / 3600 * DEG;
+  const ZETA = [2.650545, 2306.083227, 0.2988499, 0.01801828, -0.000005971, -0.0000003173];
+  const Z = [-2.650545, 2306.077181, 1.0927348, 0.01826837, -0.000028596, -0.0000002904];
+  const THETA = [0, 2004.191903, -0.4294934, -0.04182264, -0.000007089, -0.0000001274];
+  const rz = (a, [x, y, z]) => [Math.cos(a) * x - Math.sin(a) * y, Math.sin(a) * x + Math.cos(a) * y, z];
+  const ry = (a, [x, y, z]) => [Math.cos(a) * x + Math.sin(a) * z, y, -Math.sin(a) * x + Math.cos(a) * z];
+  const e0 = 84381.448 / 3600 * DEG, c0 = Math.cos(e0), s0 = Math.sin(e0);
+  for (const T of [-10, -1, 0, 0.2696, 1, 5]) {
+    const t = (T * 36525 + 0.5) * DAY;
+    // その時点の赤道座標 → J2000 の赤道座標 → J2000 の黄道座標
+    const toEcl = v => {
+      const [x, y, z] = rz(-poly(ZETA, T), ry(poly(THETA, T), rz(-poly(Z, T), v)));
+      return [x, c0 * y + s0 * z, -s0 * y + c0 * z];
+    };
+    const M = earthMatrix(t, new Float64Array(9)), g = greenwichSiderealTime(t);
+    const diff = (v, w) => Math.hypot(v[0] - w[0], v[1] - w[1], v[2] - w[2]) / DEG * 3600;
+    // 春分点は、グリニッジ子午線から恒星時のぶんだけ西の赤道の上
+    const pole = diff(mulMV(M, [0, 0, 1], [0, 0, 0]), toEcl([0, 0, 1]));
+    const equinox = diff(mulMV(M, [Math.cos(g), -Math.sin(g), 0], [0, 0, 0]), toEcl([1, 0, 0]));
+    console.log(`  ${T} 世紀: 北極 ${pole.toFixed(4)}″、春分点 ${equinox.toFixed(4)}″`);
+    assert.ok(pole < 0.1 && equinox < 0.1, `${T} 世紀: 北極 ${pole}″、春分点 ${equinox}″`);
+  }
+});
+
+const atCentury = T => (T * 36525 + 0.5) * DAY;
+
+test('恒星時: 歳差で軸が動いても、自転の速さが地球回転角のまま（−1000 年〜+500 年の積み重ねで 0.05″ 以内）', () => {
+  // 恒星時は「春分点から測った角」なので、春分点の動きのぶんを足してある。それが正しければ、地球の姿勢から地球回転角の
+  // ぶんを戻したものは、軸のまわりには回らない（恒星時の式の係数を使わない、独立の確かめ方）。
+  // 100 年あたり 約 0.0035″ が一定の速さで残る。恒星時の式に入っている、章動と歳差の掛け合わせの項（IAU 2006 の CIO の
+  // 位置の式で 0.0038″/世紀）を、章動を入れていないこの姿勢では打ち消せないぶん、と見ている。
+  // 恒星時の 3〜5 次の項を落とすと、−10 世紀で 0.3″ 余計に回る
+  const frame = T => {
+    const t = atCentury(T), a = earthRotationAngle(t), m = earthMatrix(t, new Float64Array(9));
+    return [mulMV(m, [Math.cos(a), -Math.sin(a), 0], [0, 0, 0]), mulMV(m, [Math.sin(a), Math.cos(a), 0], [0, 0, 0])];
+  };
+  const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const spin = (T0, T1) => {                                // 軸のまわりの回転の積み重ね [″]
+    const n = Math.round(Math.abs(T1 - T0) * 100);
+    let sum = 0, p = frame(T0);
+    for (let i = 1; i <= n; i++) {
+      const q = frame(T0 + (T1 - T0) * i / n);
+      sum += (dot3(p[1], q[0]) - dot3(p[0], q[1])) / 2;
+      p = q;
+    }
+    return sum / DEG * 3600;
+  };
+  for (const T of [-10, -5, 5]) {
+    const s = spin(0, T);
+    console.log(`  0 → ${T} 世紀: ${s.toFixed(4)}″`);
+    assert.ok(Math.abs(s) < 0.05, `${T} 世紀: ${s}″`);
+  }
+});
+
+test('地球の歳差: 式の範囲（±50 世紀）の外は、端での速さのまま続く。北極の向きは姿勢の行列と同じ', () => {
+  const psi = T => { const p = earthPole(atCentury(T), [0, 0, 0]); return Math.atan2(p[0], p[1]) / DEG * 3600; };
+  const turn = (T0, T1) => { const d = psi(T1) - psi(T0); return d - 1296000 * Math.round(d / 1296000); };
+  for (const s of [-1, 1]) {
+    const inner = turn(s * 49.999, s * 50) / 0.001, outer = turn(s * 50, s * 50.001) / 0.001;
+    const far = turn(s * 50, s * 100) / 50;
+    console.log(`  ${s * 50} 世紀: 内側 ${inner.toFixed(2)}、外側 ${outer.toFixed(2)}、100 世紀まで ${far.toFixed(2)} ″/世紀`);
+    assert.ok(Math.abs(inner) > 4000 && Math.abs(inner) < 6000, `端での速さ ${inner}`);
+    assert.ok(Math.abs(inner - outer) < 0.1 && Math.abs(far - outer) < 0.1, `速さが途切れる ${inner}・${outer}・${far}`);
+  }
+  for (const T of [-100, -50, -10, 0, 5, 50, 100]) {
+    const m = earthMatrix(atCentury(T), new Float64Array(9)), p = earthPole(atCentury(T), [0, 0, 0]);
+    assert.ok(Math.hypot(p[0] - m[2], p[1] - m[5], p[2] - m[8]) < 1e-14, `${T} 世紀: 北極と行列の第 3 列が違う`);
+  }
 });
 
 test('太陽直下点: 2026 年の春分の日の 12:00 UTC に、赤道のほぼ真上・東経 1.9° 付近', () => {

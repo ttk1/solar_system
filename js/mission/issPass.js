@@ -9,15 +9,14 @@
 // さらに、その日時が軌道のデータの範囲（実績・予報）の中であること。範囲の外（目安の軌道）は、軌道の上のどこにいる
 // かが当てにならないので、見えないものとして扱う。
 //
-// 観測地点は、地表モードと同じく、球（平均半径 R_EARTH）の上に置く（js/sim/orientation.js の surfaceDirection。
-// 緯度は地心緯度として扱う）。回転楕円体との違い（地表で最大 約 21 km）は、高度 400 km の ISS の仰角にして、低い所で
-// 最大 1° ほどの差になる（見積もり。測ってはいない）。
+// 観測地点は、日食の判定と同じく、WGS84 の回転楕円体の地表（高さ 0）に置く（js/sim/orientation.js の groundPosition。
+// 緯度は測地緯度、天頂は楕円体の法線）。高度 400 km の ISS は近いので、球の上に置くと、頭の上を通る時に仰角が数度ずれる。
 // 出典と、資料に基づく所・目安の所の線引きは docs/iss.md の「地表から見上げる ISS」。
 
 import { DAY, DEG } from '../sim/constants.js';
 import { EARTH, SUN } from '../sim/bodies.js';
 import { PHYS_DT } from '../sim/nbody.js';
-import { earthMatrix, localFrame } from '../sim/orientation.js';
+import { earthMatrix, groundPosition, localFrame, surfaceDirection } from '../sim/orientation.js';
 import { issStateAt, sunlight, ISS_RANGE, R_EARTH } from './iss.js';
 
 /**
@@ -60,15 +59,16 @@ export function issMagnitude(range, phase) {
 
 /**
  * ISS が仰角 minAlt 以上に昇る通過が起こりうる、緯度の上限 [度]（軌道の傾き ＋ 地平線の上 minAlt に見える範囲の、
- * 地心から見た角度）。これより緯度が高い地点からは、そもそも minAlt まで昇らない
+ * 地心から見た角度）。これより緯度が高い地点からは、そもそも minAlt まで昇らない。地図の緯度（楕円体の法線の角）は、
+ * 地心から測った緯度より最大 0.19° 大きいので、そのぶんの余裕を足す
  */
 export function passLatitudeLimit(minAlt = MIN_PASS_ALT) {
   const lambda = Math.acos(R_EARTH / (R_EARTH + MAX_ALTITUDE) * Math.cos(minAlt)) - minAlt;
-  return INCLINATION_DEG + lambda / DEG;
+  return INCLINATION_DEG + lambda / DEG + 0.2;
 }
 
 const _M = new Float64Array(9), _up = [0, 0, 0], _east = [0, 0, 0], _north = [0, 0, 0];
-const _y = new Float64Array(6);
+const _y = new Float64Array(6), _obs = [0, 0, 0];
 
 /**
  * 時刻 t に、観測地点（緯度・経度 [度]）から見た ISS。
@@ -86,7 +86,8 @@ export function issSkyAt(t, lat, lon, sunDir, o = {}) {
   const inRange = issStateAt(t, _y);
   earthMatrix(t, _M);
   localFrame(_M, lat, lon, _up, _east, _north);
-  const dx = _y[0] - _up[0] * R_EARTH, dy = _y[1] - _up[1] * R_EARTH, dz = _y[2] - _up[2] * R_EARTH;
+  groundPosition(_M, lat, lon, 0, _obs);
+  const dx = _y[0] - _obs[0], dy = _y[1] - _obs[1], dz = _y[2] - _obs[2];
   const range = Math.hypot(dx, dy, dz);
   const ux = dx / range, uy = dy / range, uz = dz / range;
   r.dir[0] = ux; r.dir[1] = uy; r.dir[2] = uz;
@@ -106,13 +107,13 @@ export function issSkyAt(t, lat, lon, sunDir, o = {}) {
   return r;
 }
 
-/** 仰角だけ（探索のふるい分け用。issSkyAt より軽い） */
-function altitudeAt(t, lat, lon) {
+/** 地平線より上にいるか（探索のふるい分け用。issSkyAt より軽い） */
+function aboveHorizon(t, lat, lon) {
   issStateAt(t, _y);
   earthMatrix(t, _M);
-  localFrame(_M, lat, lon, _up, _east, _north);
-  const dx = _y[0] - _up[0] * R_EARTH, dy = _y[1] - _up[1] * R_EARTH, dz = _y[2] - _up[2] * R_EARTH;
-  return Math.asin((dx * _up[0] + dy * _up[1] + dz * _up[2]) / Math.hypot(dx, dy, dz));
+  surfaceDirection(_M, lat, lon, _up);
+  groundPosition(_M, lat, lon, 0, _obs);
+  return (_y[0] - _obs[0]) * _up[0] + (_y[1] - _obs[1]) * _up[1] + (_y[2] - _obs[2]) * _up[2] > 0;
 }
 
 /**
@@ -164,12 +165,11 @@ export function* searchVisiblePass(t0, lat, lon, sunDirAt, o = {}) {
   const visibleAt = t => issSkyAt(t, lat, lon, sunDirAt(t, sun), { dark, out: sky }).visible;
   // いま地平線の上にいるなら、その通過が終わるまで飛ばす
   let t = t0;
-  while (t < until && altitudeAt(t, lat, lon) > 0) t += STEP;
+  while (t < until && aboveHorizon(t, lat, lon)) t += STEP;
   let inPass = false, best = null, firstVis = null, lastVis = null, prevT = t, k = 0;
   for (; t <= until; prevT = t, t += STEP) {
     if ((++k & 1023) === 0) yield (t - t0) / (until - t0);
-    const up = altitudeAt(t, lat, lon) > 0;
-    if (up) {
+    if (aboveHorizon(t, lat, lon)) {
       inPass = true;
       if (visibleAt(t)) {
         if (firstVis === null) firstVis = { a: prevT, b: t };
