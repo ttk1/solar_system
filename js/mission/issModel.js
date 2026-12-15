@@ -57,6 +57,12 @@ const ELM_S = 9.4;
 const ELM_Y = [2.2, 6.4];
 /** レオナルド（PMM）の前後の端の、ユニティの軸から前へ測った距離（長さ 21.7 ft = 6.61 m。2015-05-27 からトランクウィリティの前の口） */
 const PMM_X = [2.3, 8.91];
+/**
+ * エアロック「クエスト」の右舷へ測った範囲（ユニティの軸から）。機器室（太い方、直径 4.0 m）と、その先のクルーロック
+ * （船外への口のある細い方）。全体の長さ 5.5 m・直径 4.0 m は Wikipedia「Quest Joint Airlock」。2 つの長さの割合と、
+ * クルーロックの太さ（直径 2.0 m）は写真からの推定
+ */
+const QUEST_Z = [2.3, 5.4], CREW_LOCK_Z = [5.4, 7.8];
 
 // ---------------------------------------------------------------------------
 // 取り付け・取り外しの日（構成を日時で切り替える。出典は docs/iss.md の「構成の移り変わり」）
@@ -90,7 +96,7 @@ export const CUPOLA_EYE = new THREE.Vector3(UNITY_X, AXIS_Y - 2.9, NODE3_Z);   /
 export const ISS_LAYOUT = {
   axisY: AXIS_Y, unity: X.unity, destiny: X.destiny, harmony: X.harmony, unityX: UNITY_X, harmonyX: HARMONY_X,
   node3: Z.node3, node3Z: NODE3_Z, kibo: Z.kibo, columbus: Z.columbus, cupolaEye: CUPOLA_EYE,
-  elmS: ELM_S, elm: ELM_Y, pmm: PMM_X,
+  elmS: ELM_S, elm: ELM_Y, pmm: PMM_X, quest: QUEST_Z, crewLock: CREW_LOCK_Z,
 };
 
 // ---------------------------------------------------------------------------
@@ -213,7 +219,7 @@ export function createIss() {
   const JOINT_R = 1.6;
   pod(P, 'x', ...X.destiny, 2.135, Y0, 0, { cap0: false, cap1: false, end0: JOINT_R, end1: JOINT_R });     // デスティニー（直径 14 ft = 4.27 m）
   pod(P, 'x', ...X.harmony, 2.135, Y0, 0, { tile: 3.55, cap0: false, end0: JOINT_R, holes: [{ h: HARMONY_X, th: PORT }, { h: HARMONY_X, th: STBD }] });   // ハーモニー（14 ft）
-  pod(P, 'x', ...X.unity, 2.135, Y0, 0, { tile: 4.45, cone: 0.6, cap1: false, end1: JOINT_R, holes: [{ h: UNITY_X, th: PORT }] });                       // ユニティ（14 ft）
+  pod(P, 'x', ...X.unity, 2.135, Y0, 0, { tile: 4.45, cone: 0.6, cap1: false, end1: JOINT_R, holes: [{ h: UNITY_X, th: PORT }, { h: UNITY_X, th: STBD }] });   // ユニティ（14 ft）
   for (const x of [X.unity[0], X.harmony[1]]) band(DK, 'x', x, 1.12, Y0, 0, 0.1);
   for (const x of X.destiny) band(DK, 'x', x, JOINT_R + 0.01, Y0, 0, 0.07);
   for (const x of [-1.2, 2.7]) band(T, 'x', x, 2.15, Y0, 0, 0.04);
@@ -522,8 +528,12 @@ export function createIss() {
   }
 
   // ---- エアロック「クエスト」（ユニティの右舷。5.5 m）と、高圧ガスのタンク ----
-  pod(P, 'z', 2.3, 5.4, 2.0, UNITY_X, Y0, { cone: 0.5, end1: 1.0 });
-  pod(P, 'z', 5.4, 7.8, 1.0, UNITY_X, Y0, { cone: 0.3, end0: 1.0, end1: 0.6 });
+  // （ユニティの側の端と、機器室とクルーロックの間はふたを付けない。船内から、口の向こうが見えるように）
+  pod(P, 'z', QUEST_Z[0], QUEST_Z[1], 2.0, UNITY_X, Y0, { cone: 0.5, end1: 1.0, cap0: false, cap1: false });
+  band(DK, 'z', QUEST_Z[0], 1.12, UNITY_X, Y0, 0.1);
+  // 結合部の筒: ユニティの丸い外板（口の縁で 約 1.83 m）の中から、クエストの端（2.3 m）まで（無いと、すき間から背景が見える）
+  DK.add(revolve([[1.1, 1.75], [1.1, QUEST_Z[0] + 0.02]], { seg: 48 }), axisMatrix('z', UNITY_X, Y0));
+  pod(P, 'z', CREW_LOCK_Z[0], CREW_LOCK_Z[1], 1.0, UNITY_X, Y0, { cone: 0.3, end0: 1.0, end1: 0.6, cap0: false });
   for (const [dx, dy] of [[1.3, 1.3], [-1.3, 1.3], [1.3, -1.3], [-1.3, -1.3]]) W.add(new THREE.SphereGeometry(0.55, 14, 10), TRS(UNITY_X + dx, Y0 + dy, 6.3));
 
   // ---- Z1 トラス（ユニティの天頂）と、通信アンテナ ----

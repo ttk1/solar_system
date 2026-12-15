@@ -1,5 +1,6 @@
 // ISS の船内: 米国側の結合部と実験棟の中（トランクウィリティ・ユニティ・デスティニー・ハーモニー・きぼう（船内実験室・
-// 船内保管室）・コロンバス・補給モジュール「レオナルド」）。船内は、いまの構成（2015-05 にレオナルドを移した後）で作る。
+// 船内保管室）・コロンバス・補給モジュール「レオナルド」・エアロック「クエスト」）。船内は、いまの構成（2015-05 にレオナルドを
+// 移した後）で作る。
 //
 // Three.js の形状から手で組んである（外部のモデル・画像は使わない。模様は canvas に描く）。形は外観のモデル
 // （js/mission/issModel.js）の寸法に合わせてあり、同じ座標（+X = 進行方向、+Y = 天頂、+Z = 右舷、原点は中央のトラス）で作る。
@@ -587,6 +588,14 @@ export function createStationInterior() {
     gray: std({ color: 0x81858a, roughness: 0.61, metalness: 0.22, roughnessMap: grain }),
     red: std({ color: 0x9c2f2a, roughness: 0.6 }),
     glass: new THREE.MeshStandardMaterial({ color: 0x8fb4d8, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.06, depthWrite: false }),
+    // クエスト: 機器室の奥の黄色い隔壁（写真 s104e5078・iss058e015358 の、黄緑がかった黄色の下地の塗装）、
+    // クルーロックの灰白の壁、天井を通る橙の送風ダクト、宇宙服（白い布の外被・金色の日よけ・頭を覆うベージュの布）
+    yellow: std({ color: 0xc9c447, roughness: 0.55, metalness: 0.1, roughnessMap: grain }),
+    lock: std({ color: 0xbfc2c0, roughness: 0.66, metalness: 0.12, roughnessMap: grain }),
+    duct: std({ color: 0xb8492a, roughness: 0.8, bumpMap: weave, bumpScale: 0.5 }),
+    suit: std({ color: 0xe9e8e2, roughness: 0.95, normalMap: normal }),
+    visor: std({ ...alloy, color: 0xd8ad55, metalness: 0.9, roughness: 0.12 }),
+    hood: std({ color: 0xb39c78, roughness: 1, normalMap: normal }),
   };
   M.lamp.defines.ISS_LAMP = 1;
   // デスティニーの画面は同じ絵を共有し、暗い時の輝度だけを別に調整する。
@@ -727,13 +736,16 @@ export function createStationInterior() {
       tube(B.rail, [F.at(s0, a * sc, b * sc), F.at(s1, a * sc, b * sc)], 0.014, 4);
     }
   }
-  /** 通路の端の壁（軸に垂直）。hatch: 'open'（口だけ）・'closed'（閉じた扉）・null（口なし）。dir: 通路のある側（+1 = 軸の向き） */
-  function bulkhead(F, s, hatch, dir) {
+  /**
+   * 通路の端の壁（軸に垂直）。hatch: 'open'（口だけ）・'closed'（閉じた扉）・null（口なし）。dir: 通路のある側（+1 = 軸の向き）。
+   * wall: 壁の材質（既定は白い布。クエストの機器室の奥は、黄色い金属の隔壁）
+   */
+  function bulkhead(F, s, hatch, dir, wall = B.fabric) {
     const o = F.at(s, 0, 0);
-    const start = B.fabric.p.length;
+    const start = wall.p.length;
     const across = dir > 0 ? F.v.clone().negate() : F.v;
-    plate(B.fabric, o, across, F.w, OCT, hatch ? HATCH_PTS : null, 0.9);
-    light.panel(o, F.v, F.w, 2 * HW, 2 * HW, 'end')(B.fabric, start);
+    plate(wall, o, across, F.w, OCT, hatch ? HATCH_PTS : null, 0.9);
+    light.panel(o, F.v, F.w, 2 * HW, 2 * HW, 'end')(wall, start);
     if (!hatch) return;
     hatchFrame(o, F.v, F.w, F.u.clone().multiplyScalar(dir), hatch === 'closed', true);
     // 口の両わきの手すり（くぐる時につかむ）
@@ -1008,14 +1020,17 @@ export function createStationInterior() {
   // ---- 前後の列: ユニティ → デスティニー → ハーモニー（軸は +X）----
   const FX = frame(V(0, Y0, 0), V(1, 0, 0));
   const ux = L.unityX, hx = L.harmonyX;
-  // ユニティ（第 1 結合部）: 後ろは結合アダプター（ロシア側へ。ここでは閉じたハッチ）、まん中が四方の口、前にラック 1 列
+  // ユニティ（第 1 結合部）: 後ろは結合アダプター（ロシア側へ。ここでは閉じたハッチ）、まん中が四方の口、前にラック 1 列。
+  // 右舷の口はエアロック「クエスト」へ開いている。その扉は、口より前の面へ畳む（後ろの面には食卓があるので。向きは推定）
+  let questPort = null;
   {
     const s0 = L.unity[0] + END, s1 = L.unity[1] - END;
     bulkhead(FX, s0, 'closed', 1);
     aisle(FX, s0, ux - 0.8, { faces: { deck: 'fabric', plus: 'fabric', overhead: 'fabric', minus: 'fabric' }, bare: ['minus'] });
-    const c = portBay(FX, ux - 0.8, ux + 0.8, { minus: 'open', plus: 'closed', overhead: 'closed', deck: 'closed' }, { minus: -1 });
-    aisle(FX, ux + 0.8, ux + 0.8 + BAY, { racks: { deck: [5], plus: [0], overhead: [2], minus: [4] } });
-    aisle(FX, ux + 0.8 + BAY, s1, {});
+    const c = portBay(FX, ux - 0.8, ux + 0.8, { minus: 'open', plus: 'open', overhead: 'closed', deck: 'closed' }, { minus: -1, plus: 1 });
+    questPort = c.plus;
+    aisle(FX, ux + 0.8, ux + 0.8 + BAY, { racks: { deck: [5], plus: [0], overhead: [2], minus: [4] }, faces: { plus: 'fabric' }, bare: ['plus'] });
+    aisle(FX, ux + 0.8 + BAY, s1, { bare: ['plus'] });
     bulkhead(FX, s1, 'open', -1);
     // 左舷の口 → トランクウィリティ
     tunnel(c.minus.o, V(ux, Y0, L.node3[1] - END), c.minus.ex, c.minus.ey);
@@ -1391,6 +1406,154 @@ export function createStationInterior() {
     for (const args of looseBags.slice(looseDone)) bag(...args);
   }
 
+  // ---- エアロック「クエスト」（ユニティの右舷の口の先。軸は +Z）----
+  // 写真（iss058e015358・iss058e011974: ユニティの口から見た機器室。s104e5078: 機器室の奥の、クルーロックへの口）に寄せる。
+  // 機器室は白い壁の四角い通路で、左右の壁に宇宙服が 1 着ずつ、背中を壁に付けて立つ。奥は黄色い金属の隔壁で、
+  // 角の丸い四角の口からクルーロックへ続く。天井の角から橙の送風ダクトがクルーロックへ入る。
+  // クルーロックは細い筒で、宇宙服の命綱をつなぐ盤（Wikipedia: Umbilical Interface Assembly。2 着ぶん）と、端に船外への扉。
+  // 宇宙服がどちらの壁に立つか、クルーロックの中の並び、船外への扉の形（丸）は推定。ほかのモジュールの雑然さの並びを
+  // 変えないよう、最後に作る
+  const FQ = frame(V(ux, Y0, 0), V(0, 0, 1));
+  const qS0 = L.quest[0] + END, qS1 = L.quest[1] - END;
+  const RC = 0.86;                                   // クルーロックの中の半径（外形 1.0 m。壁の厚みは推定）
+  const cl0 = L.crewLock[0] + 0.05, cl1 = L.crewLock[1] - 0.4, um0 = (cl0 + cl1) / 2;
+  {
+    bulkhead(FQ, qS0, 'open', 1);
+    tunnel(questPort.o, FQ.at(qS0, 0, 0), questPort.ex, questPort.ey);
+    aisle(FQ, qS0, qS1, { faces: { deck: 'fabric', plus: 'fabric', overhead: 'fabric', minus: 'fabric' }, bare: ['plus', 'minus'], bags: false });
+    bulkhead(FQ, qS1, 'open', -1, B.yellow);
+    tunnel(FQ.at(qS1, 0, 0), FQ.at(cl0, 0, 0), FQ.v, FQ.w);
+    // 宇宙服 2 着: 足を床に、背中を左右の壁に付けて、通路のまん中を向く
+    const sm = (qS0 + qS1) / 2;
+    emu(FQ.at(sm, HW - 0.47, -HW + 0.02), FQ.w, FQ.v.clone().negate(), { hood: true, stripe: true });
+    emu(FQ.at(sm + 0.05, -(HW - 0.47), -HW + 0.02), FQ.w, FQ.v, {});
+    // 床の、宇宙服の間の青い横棒（足を掛ける棒。写真の手前の床）
+    B.rail.add(...strut(FQ.at(qS0 + 0.35, -0.45, -HW + 0.08), FQ.at(qS0 + 0.35, 0.45, -HW + 0.08), 0.018, 8));
+    for (const a of [-0.45, 0.45]) box(B.gray, FQ.at(qS0 + 0.35, a, -HW + 0.04), 0.05, 0.05, 0.08);
+    // 隔壁のわきの操作盤（写真 s104e5078 の、口の左の、表示と押しボタンの盤）
+    // （向きの 3 本は右手系。手すり（口の両わき、高さ ±0.3 m）の上に置く）
+    const pq = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(FQ.v, FQ.w, FQ.u.clone().negate()));
+    box(B.buttons, FQ.at(qS1 - 0.03, HATCH + 0.2, 0.52), 0.26, 0.2, 0.05, pq);
+    // 送風ダクト: 機器室の天井のまん中寄り（宇宙服の頭の間）を通り、口の上の隅をくぐって、クルーロックの床の側へ
+    // （写真 iss059e001041 では、クルーロックの口の下の隅から入る）
+    tube(B.duct, [FQ.at(qS0 + 0.1, -0.22, 0.96), FQ.at(sm, -0.24, 0.95), FQ.at(qS1 - 0.35, -0.42, 0.62), FQ.at(qS1 - 0.12, -0.5, 0.2),
+      FQ.at(qS1 + 0.1, -0.5, -0.38), FQ.at(cl0 + 0.35, -0.52, -0.52), FQ.at(cl0 + 0.8, -0.5, -0.6)], 0.06, 12);
+
+    // クルーロック（写真 iss059e001041）: 白い筒の壁。入口と奥に、ボルトの並ぶ銀色の輪。奥のまん中に、丸い船外への扉。
+    // 壁に沿って、赤い線の入った白い命綱が大きく輪を描き、床の側に命綱をつなぐ盤（Wikipedia: Umbilical Interface Assembly。
+    // 2 着ぶん）。端の板は、細かい同心の輪で作る（頂点に焼く光が、扇形のむらにならないように）
+    const circle = roundedCircle(RC, 48);
+    const ringAt = s => circle.map(([a, b]) => FQ.at(s, a, b));
+    plate(B.lock, FQ.at(cl0, 0, 0), FQ.v.clone().negate(), FQ.w, circle, HATCH_PTS);
+    const n = Math.ceil((cl1 - cl0) / 0.3);
+    for (let i = 0; i < n; i++) {
+      const sa = cl0 + (cl1 - cl0) * i / n, sb = cl0 + (cl1 - cl0) * (i + 1) / n;
+      loft(B.lock, ringAt(sa), ringAt(sb), FQ.at((sa + sb) / 2, 0, 0));
+    }
+    const back = new THREE.Matrix4().makeBasis(FQ.v, FQ.w, FQ.u.clone().negate());
+    B.lock.add(new THREE.RingGeometry(0.56, RC, 48, 5), back.clone().setPosition(FQ.at(cl1, 0, 0)));
+    // 入口と奥の銀色の輪（ボルトの頭つき）
+    const zq = new THREE.Quaternion().setFromUnitVectors(V(0, 0, 1), FQ.u);
+    for (const s of [cl0 + 0.03, cl1 - 0.03]) {
+      B.frame.add(new THREE.TorusGeometry(RC - 0.035, 0.035, 6, 64), new THREE.Matrix4().compose(FQ.at(s, 0, 0), zq, V(1, 1, 0.6)));
+      for (let i = 0; i < 36; i++) {
+        const t = i / 36 * 2 * Math.PI;
+        box(B.gray, FQ.at(s + (s < um0 ? 0.02 : -0.02), Math.cos(t) * (RC - 0.035), Math.sin(t) * (RC - 0.035)), 0.012, 0.016, 0.016);
+      }
+    }
+    // 船外への扉（内側へ開く、気密の扉。Wikipedia）: 奥の板のまん中の、暗い灰色の丸い扉。縁の輪と、放射状の補強、取っ手
+    const ar = 0.5;
+    B.frame.add(new THREE.TorusGeometry(ar + 0.035, 0.04, 8, 48), new THREE.Matrix4().compose(FQ.at(cl1 - 0.02, 0, 0), zq, V(1, 1, 1)));
+    B.gray.add(new THREE.RingGeometry(0.02, ar + 0.04, 48, 4), back.clone().setPosition(FQ.at(cl1 - 0.005, 0, 0)));
+    for (let i = 0; i < 8; i++) {
+      const t = (i + 0.5) / 8 * 2 * Math.PI, c = Math.cos(t), s2 = Math.sin(t);
+      B.dark.add(...strut(FQ.at(cl1 - 0.025, c * 0.12, s2 * 0.12), FQ.at(cl1 - 0.025, c * (ar - 0.04), s2 * (ar - 0.04)), 0.014, 6));
+    }
+    B.metal.add(new THREE.CylinderGeometry(0.1, 0.1, 0.05, 24), new THREE.Matrix4().compose(FQ.at(cl1 - 0.04, 0, 0), new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), FQ.u), V(1, 1, 1)));
+    for (const a of [-0.3, 0.3]) tube(B.metal, [FQ.at(cl1 - 0.01, a, -0.1), FQ.at(cl1 - 0.08, a, -0.1), FQ.at(cl1 - 0.08, a, 0.1), FQ.at(cl1 - 0.01, a, 0.1)], 0.014, 6);
+    // 天井の灯り 1 つ（灯りの光は、まわりの壁と小物の頂点に焼く）
+    const down = FQ.w.clone().negate();
+    {
+      const c0 = FQ.at(um0, 0, RC - 0.04);
+      box(B.gray, c0, 0.06, 0.18, 0.5, new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(FQ.w, FQ.v, FQ.u)));
+      const P = (x, y) => FQ.at(um0 + x, y, RC - 0.075);
+      quad(B.lamp, P(-0.22, -0.06), P(0.22, -0.06), P(0.22, 0.06), P(-0.22, 0.06), undefined, down);
+      light.lamps.push(FQ.at(um0, 0, RC - 0.25));
+    }
+    // 銀色の手すり（右上の壁に、軸に沿って）
+    {
+      const t = 0.75, a = Math.sin(t) * RC, b = Math.cos(t) * RC, k = 0.86;
+      handrail(FQ.at(cl0 + 0.4, a, b), FQ.at(cl0 + 0.4, a * k, b * k), FQ.at(cl1 - 0.4, a * k, b * k), FQ.at(cl1 - 0.4, a, b));
+    }
+    // 命綱をつなぐ盤: 床の側の、白い箱。つなぎ口が 2 つ
+    const uq = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(FQ.v, FQ.u, FQ.w));   // 右手系（v × u = w）
+    B.casing.add(softBox(0.7, 0.45, 0.2, 0.02), new THREE.Matrix4().compose(FQ.at(um0 + 0.15, 0, -RC + 0.18), uq, V(1, 1, 1)));
+    for (const a of [-0.18, 0.18]) B.metal.add(...strut(FQ.at(um0 + 0.1, a, -RC + 0.27), FQ.at(um0 + 0.1, a, -RC + 0.36), 0.035, 12));
+    // 命綱 2 本: 盤から出て、壁に沿って大きく輪を描く（白い覆いに、赤い線）。留め帯は、ベージュの布
+    for (const side of [-1, 1]) {
+      const pts = [];
+      for (let i = 0; i <= 14; i++) {
+        const t = i / 14, ang = -Math.PI / 2 + side * (0.25 + 2.6 * t), r = RC - 0.07 - 0.03 * Math.sin(t * Math.PI);
+        pts.push(FQ.at(um0 + 0.1 - 0.5 * Math.sin(t * Math.PI) * side * 0.6 + 0.2 * t, Math.cos(ang) * r, Math.sin(ang) * r));
+      }
+      pts.unshift(FQ.at(um0 + 0.1, side * 0.18, -RC + 0.36));
+      tube(B.suit, pts, 0.045, 10);
+      tube(B.red, pts.map(p => p.clone().addScaledVector(FQ.u, 0.046)), 0.008, 5);
+      tube(B.red, pts.map(p => p.clone().addScaledVector(FQ.u, -0.046)), 0.008, 5);
+      for (const k of [4, 9]) {
+        const d = pts[k + 1].clone().sub(pts[k]).normalize();
+        B.hood.add(new THREE.CylinderGeometry(0.056, 0.056, 0.05, 12), new THREE.Matrix4().compose(pts[k], new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), d), V(1, 1, 1)));
+      }
+    }
+    // 留めた荷袋 1 つ（左上の壁）
+    // （向きの 3 本は右手系: 軸 × 壁に沿う向き = 壁から軸へ向かう向き）
+    const vw = (a, b) => FQ.v.clone().multiplyScalar(a).addScaledVector(FQ.w, b);
+    cargo(FQ.at(cl0 + 0.55, -0.6 * (RC - 0.02), 0.8 * (RC - 0.02)), FQ.u, vw(0.8, 0.6), vw(0.6, -0.8), 0.5, 0.4, 0.25);
+  }
+
+  /**
+   * 宇宙服（船外活動用の EMU）。o = 両足の間の床の点、up = 頭の向き、front = 胸の向き。写真（iss058e015358・iss046e025801）の
+   * 外形: 硬い胴（上半身）と背中の生命維持装置の箱、胸の操作盤、首の輪と丸いヘルメット（日よけは金色）、布の腕と脚。
+   * hood: ヘルメットにベージュの布の覆いを掛ける。stripe: 脚に赤い帯（2 人の服を見分ける印）。寸法は写真からの目測
+   */
+  function emu(o, up, front, { hood = false, stripe = false } = {}) {
+    const side = new THREE.Vector3().crossVectors(up, front);
+    const P = (x, y, z) => o.clone().addScaledVector(side, x).addScaledVector(up, y).addScaledVector(front, z);
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(side, up, front));
+    const at = (p, sx, sy, sz) => new THREE.Matrix4().compose(p, q, V(sx, sy, sz));
+    const limb = (pts, r) => {
+      for (let i = 0; i + 1 < pts.length; i++) B.suit.add(...strut(pts[i], pts[i + 1], r, 14));
+      for (const p of pts) B.suit.add(new THREE.SphereGeometry(r * 1.04, 14, 10), new THREE.Matrix4().setPosition(p));
+    };
+    // 背中の生命維持装置と、胴
+    B.suit.add(softBox(0.58, 0.72, 0.24, 0.05), at(P(0, 1.3, -0.25), 1, 1, 1));
+    B.suit.add(new THREE.SphereGeometry(0.5, 24, 16), at(P(0, 1.33, 0.02), 0.6, 0.56, 0.42));
+    B.gray.add(softBox(0.3, 0.13, 0.13, 0.025), at(P(0, 1.22, 0.24), 1, 1, 1));            // 胸の操作盤
+    // 首の輪とヘルメット（日よけを下ろした金色の面。覆いを掛けた服は、布の袋）
+    B.metal.add(new THREE.CylinderGeometry(0.15, 0.15, 0.05, 24), at(P(0, 1.6, 0.04), 1, 1, 1));
+    if (hood) B.hood.add(new THREE.SphereGeometry(0.21, 24, 16), at(P(0, 1.77, 0.05), 1, 1.05, 1));
+    else {
+      B.suit.add(new THREE.SphereGeometry(0.19, 24, 16), at(P(0, 1.77, 0.03), 1, 1.05, 1));
+      B.visor.add(new THREE.SphereGeometry(0.195, 24, 16, Math.PI * 0.12, Math.PI * 0.76, Math.PI * 0.22, Math.PI * 0.42), at(P(0, 1.77, 0.03), 1, 1.05, 1));
+      for (const s of [-1, 1]) B.gray.add(...strut(P(s * 0.19, 1.86, 0.0), P(s * 0.19, 1.86, 0.12), 0.03, 10));   // ヘルメットの灯り
+    }
+    // 腕（肩 → ひじ → 手首）と手袋
+    for (const s of [-1, 1]) {
+      limb([P(s * 0.31, 1.45, 0.02), P(s * 0.37, 1.16, 0.08), P(s * 0.3, 0.96, 0.22)], 0.072);
+      B.gray.add(softBox(0.09, 0.14, 0.06, 0.025), at(P(s * 0.29, 0.88, 0.25), 1, 1, 1));
+    }
+    // 腰と脚（腰 → ひざ → 足首）と靴
+    B.suit.add(new THREE.SphereGeometry(0.5, 20, 12), at(P(0, 1.0, 0.0), 0.46, 0.3, 0.34));
+    for (const s of [-1, 1]) {
+      limb([P(s * 0.12, 0.92, 0.0), P(s * 0.13, 0.5, 0.04), P(s * 0.12, 0.13, 0.0)], 0.085);
+      B.suit.add(softBox(0.13, 0.11, 0.28, 0.04), at(P(s * 0.12, 0.055, 0.05), 1, 1, 1));
+      if (stripe) for (const y of [0.72, 0.3]) B.red.add(new THREE.CylinderGeometry(0.091, 0.091, 0.04, 16, 1, true), at(P(s * 0.125, y, 0.02), 1, 1, 1));
+    }
+    // 壁に留める支え（背中の箱から壁へ）
+    B.metal.add(...strut(P(0, 1.3, -0.37), P(0, 1.3, -0.47), 0.03, 8));
+    light.shadow(P(0, 1.1, -0.47), front, 0.6, 1.6, 0.15, 0.6, 0.2);
+  }
+
   // ---- 道筋（目が動ける線分。分かれ道で切ってある）----
   const U = V(ux, Y0, 0), Hn = V(hx, Y0, 0), N = V(ux, Y0, L.node3Z);
   rail(V(L.unity[0] + END + 0.45, Y0, 0), U);
@@ -1404,6 +1567,7 @@ export function createStationInterior() {
   rail(K, V(hx, Y0, L.kibo[0] + END + 0.6));
   rail(K, FE.at(elmS1 - 0.6, 0, 0));
   rail(N, FP.at(pmmS1 - 0.6, 0, 0));
+  rail(U, FQ.at(cl1 - 0.5, 0, 0));
   rail(Hn, V(hx, Y0, L.columbus[1] - END - 0.8));
 
   // ---- 材質ごとにまとめる ----
@@ -1434,6 +1598,9 @@ export function createStationInterior() {
     // レオナルドは、トランクウィリティの前の面より先（通り道とモジュールの中）にいる時だけ
     { id: 'pmm', name: 'レオナルド', eye: FP.at(pmmS0 + 0.5, 0, 0), az: az.fwd, tilt: level,
       zone: new THREE.Box3(V(ux + HW, Y0 - HW, L.node3Z - HW), V(ux + L.pmm[1], Y0 + HW, L.node3Z + HW)) },
+    // クエストは、ユニティの右舷の面より先（通り道・機器室・クルーロック）にいる時だけ
+    { id: 'quest', name: 'クエスト', eye: FQ.at(qS0 + 0.15, 0, 0.1), az: az.stbd, tilt: level,
+      zone: new THREE.Box3(V(ux - HW, Y0 - HW, HW), V(ux + HW, Y0 + HW, L.crewLock[1])) },
   ];
 
   return {

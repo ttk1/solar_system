@@ -444,6 +444,12 @@ const SCENES = [
   // 移す前（2015-05-27 より前）の日時でも、船内からは口の先へ見通せる（外観の口のふたは、外から見る時だけ。絵で見る）
   { name: 'iss-pmm-2013', what: 'ISS 船内: レオナルドを移す前の日時で、トランクウィリティから前の口の先を見る（外観のふたで塞がれない）', query: '?iss=1&t=2013-06-21T03:44:00Z&icam=inside&ieye=-6.245,-5,-7.41&iaz=0&iel=1.5708', wait: 2000,
     check: s => (s.iss?.camera === 'inside' ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
+  // クエスト: ユニティのまん中から右舷の口の先を見る（写真 iss058e015358 と同じ向き）と、機器室から口の先のクルーロックを見る
+  // （写真 iss059e001041 に近い向き）
+  { name: 'iss-quest', what: 'ISS 船内: ユニティから見たエアロック「クエスト」（左右に立つ宇宙服 2 着、奥の黄色い隔壁と、クルーロックへの口）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&ieye=-6.245,-5,0.2&iaz=1.5708&iel=1.5108', wait: 2000,
+    check: s => (s.iss?.camera === 'inside' ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
+  { name: 'iss-quest-crewlock', what: 'ISS 船内: クエストの機器室から見たクルーロック（壁に沿う命綱、奥の丸い船外への扉）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&ieye=-6.245,-5,3.0&iaz=1.5708&iel=1.5108&izoom=50', wait: 2000,
+    check: s => (s.iss?.place === 'quest' ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
   // 船内灯を消した姿（共有リンクの ilamp=0）。点灯へ戻すスイッチは、切り替えの後のリンクで確かめる
   { name: 'iss-lab-dark', what: 'ISS 船内: デスティニーの消灯（画面・表示灯・奥のハーモニーの光だけが残る）', query: '?iss=1&ilamp=0&t=2026-06-21T03:44:00Z&icam=inside&iplace=lab', wait: 2000,
     check: s => (s.iss?.place === 'lab' && /ilamp=0/.test(s.share) ? null : `ISS の表示 ${JSON.stringify(s.iss)}・リンク ${s.share}`) },
