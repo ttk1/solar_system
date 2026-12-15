@@ -417,16 +417,27 @@ export class GalaxyView {
       const R = k * 1e4 / LY_PER_KPC, pts = [];
       for (let i = 0; i <= 180; i++) { const a = i / 180 * 2 * Math.PI; pts.push(new THREE.Vector3(R * Math.cos(a), 0, R * Math.sin(a))); }
       this.scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), ringMat));
-      this._addLabel(`${k} 万光年`, [R * Math.cos(-50 * DEG), R * Math.sin(-50 * DEG), 0], '#7f93b8', 12, 0.75).userData.kind = 'map';
+      const l = this._addLabel(`${k} 万光年`, [R * Math.cos(-50 * DEG), R * Math.sin(-50 * DEG), 0], '#7f93b8', 12, 0.75);
+      l.userData.kind = 'map';
+      l.userData.prio = 7;
     }
-    // 名前（腕の名前は、測定のある範囲の上に、互いに重ならない方位を選んで置く）
+    // 名前。腕の名前は、測定のある範囲の上に置く。置き場所の候補を腕に沿って幾つか持ち、
+    // 画面でほかの文字と重ならない所を、視点ごとに選ぶ（_declutter）
     this._addLabel('銀河中心（いて座 A*）', [0, 0, 0], '#ffe2b0', 14, 1, -18).userData.kind = 'far';
-    // 「棒」だけでは何のことか伝わらないので、言い切った名前にする（中心を貫く、星が細長く集まった部分）
-    this._addLabel('中心の棒状構造（バー）', azimuthToXY(BAR.angleDeg, 3.4).concat(0), '#e8c890', 13, 0.9).userData.kind = 'map';
+    // 「棒」だけでは何のことか伝わらないので、言い切った名前にする（中心を貫く、星が細長く集まった部分）。候補は棒の両端
+    const barEnds = [BAR.angleDeg, BAR.angleDeg + 180].map(a => azimuthToXY(a, 3.4).concat(0));
+    const bar = this._addLabel('中心の棒状構造（バー）', barEnds[0], '#e8c890', 13, 0.9);
+    Object.assign(bar.userData, { kind: 'map', prio: 6, cands: barEnds, ci: 0 });
     const labelBeta = { norma: 10, sctcen: 72, sgrcar: 48, local: 34, perseus: 100, outer: 62 };
     for (const arm of ARMS) {
-      const b = labelBeta[arm.id];
-      this._addLabel(arm.name, azimuthToXY(b, armRadius(arm, b)).concat(0), '#a9c4ee', 13, 0.9).userData.kind = 'map';
+      const [b0, b1] = arm.beta, first = labelBeta[arm.id];
+      // 候補は、範囲の両端を少し避けて 10 か所。最初に選んだ方位に近い順に試す
+      const betas = [first, ...Array.from({ length: 10 }, (_, i) => b0 + (b1 - b0) * (0.06 + 0.09 * i))
+        .sort((p, q) => Math.abs(p - first) - Math.abs(q - first))];
+      const cands = betas.map(b => azimuthToXY(b, armRadius(arm, b)).concat(0));
+      const l = this._addLabel(arm.name, cands[0], '#a9c4ee', 13, 0.9);
+      // 太陽のいる腕を先に残す
+      Object.assign(l.userData, { kind: 'map', prio: arm.id === 'local' ? 4 : 5, cands, ci: 0 });
     }
 
     // 太陽の軌道（通ってきた側は明るく、これからの側は淡く。色は setTime で塗る）
@@ -722,7 +733,7 @@ export class GalaxyView {
     cv.height = fs + pad * 2;
     ctx = cv.getContext('2d');
     // 文字の下に、暗い板を敷く（星の粒の上でも読めるように）
-    ctx.fillStyle = 'rgba(4, 6, 12, 0.5)';
+    ctx.fillStyle = 'rgba(4, 6, 12, 0.62)';
     ctx.beginPath();
     ctx.roundRect(0, 4, cv.width, cv.height - 8, 12);
     ctx.fill();
@@ -736,7 +747,7 @@ export class GalaxyView {
       map: tex, color: new THREE.Color(1.9, 1.9, 1.9), transparent: true, depthWrite: false, depthTest: false, sizeAttenuation: false, opacity,
     }));
     // px は文字の大きさ。スプライトの高さは、余白のぶん（キャンバスの高さ / 文字の高さ）だけ大きい
-    sp.userData = { px: px * cv.height / fs, aspect: cv.width / cv.height, g: g.slice(), lift };
+    sp.userData = { px: px * cv.height / fs, aspect: cv.width / cv.height, g: g.slice(), lift, text: true };
     sp.renderOrder = 7;
     this.scene.add(sp);
     this._labels.push(sp);
@@ -1051,6 +1062,56 @@ export class GalaxyView {
       sp.scale.set(s * sp.userData.aspect, s, 1);
       if (sp.userData.lift) sp.center.set(0.5, 0.5 - sp.userData.lift / sp.userData.px);
     }
+    this._declutter();
+  }
+
+  /**
+   * 画面の上で重なった地図の文字（腕・棒・銀河中心・距離の輪・目印）は、大事でない方を隠す。
+   * 腕の名前の置き場所は真上から見て選んでいるが、斜めから見ると奥行きが潰れて重なるので、視点ごとに決める。
+   * kind の無い文字（太陽・現在の位置・スケールの旅の名前）は、場所を変えずにいつも出し、ほかの文字がそれを避ける。
+   * 順位は userData.prio（小さいほど残す。目印 2、銀河中心 3、オリオン腕 4、ほかの腕 5、棒 6、距離の輪 7）
+   */
+  _declutter() {
+    const e = this.engine, W = e.width, H = e.height;
+    this.camera.updateMatrixWorld();
+    // 画面の画素で、文字の板の四角（スプライトは中心から lift だけ上にずれる。板は上下に 4/56 ずつ余白がある）。後ろなら null
+    const rectAt = (u, pos) => {
+      _v2.copy(pos).project(this.camera);
+      if (_v2.z > 1 || _v2.z < -1) return null;
+      const h = u.px * (1 - 8 / 56), w = u.px * u.aspect;
+      const cx = _v2.x * W / 2, cy = _v2.y * H / 2 + (u.lift || 0);
+      const r = { x0: cx - w / 2, x1: cx + w / 2, y0: cy - h / 2, y1: cy + h / 2 };
+      // 半分以上が画面の外に出る場所は選ばない（腕は見えているのに、名前だけ画面の外に置かれないように）
+      return cx < -W / 2 || cx > W / 2 || cy < -H / 2 || cy > H / 2 ? null : r;
+    };
+    const items = [];
+    for (const sp of this._labels) {
+      const u = sp.userData;
+      if (!u.text || !sp.visible) continue;
+      const prio = !u.kind ? -1 : u.prio ?? (u.kind === 'marker' ? 2 : u.kind === 'far' ? 3 : 5);
+      items.push({ sp, u, prio });
+    }
+    items.sort((a, b) => a.prio - b.prio);
+    const placed = [];
+    const hits = (r, m) => placed.some(p => r.x0 - m < p.x1 && r.x1 + m > p.x0 && r.y0 - m < p.y1 && r.y1 + m > p.y0);
+    for (const { sp, u, prio } of items) {
+      if (prio < 0) { const r = rectAt(u, sp.position); if (r) placed.push(r); continue; }
+      // 候補のある文字は、いちばん良い場所 → いまの場所 → ほかの候補の順に試す。いまの場所以外へ移る・隠した文字を戻すのは、
+      // まわりと少し離れている時だけ（境目で点滅したり、行ったり来たりしないように）
+      const order = u.cands ? [0, u.ci, ...u.cands.keys()].filter((k, i, a) => a.indexOf(k) === i) : [-1];
+      let ok = -2, rect = null;
+      for (const k of order) {
+        const pos = k < 0 ? sp.position : this._toScene(u.cands[k], _v4);
+        const r = rectAt(u, pos);
+        if (!r) continue;
+        const m = u.culled || (u.cands && k !== u.ci) ? 6 : -2;
+        if (!hits(r, m)) { ok = k; rect = r; break; }
+      }
+      u.culled = ok === -2;
+      if (u.culled) { sp.visible = false; continue; }
+      if (ok >= 0 && ok !== u.ci) { u.ci = ok; u.g = u.cands[ok].slice(); this._toScene(u.g, sp.position); }
+      placed.push(rect);
+    }
   }
 
   /**
@@ -1101,4 +1162,4 @@ export class GalaxyView {
   }
 }
 
-const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
