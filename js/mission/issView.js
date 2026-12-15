@@ -537,7 +537,11 @@ function build3d() {
   placeLabel = labels.add(placeName(), 'compass', null);
 }
 
-function setCam(name) {
+/**
+ * @param {'chase'|'inside'|'orbit'} name
+ * @param {{glide?: boolean}} [o] glide: 「外から」を引ききった所から、今の絵のまま続けて軌道全体へ移る
+ */
+function setCam(name, o = {}) {
   cam = name;
   for (const b of $('issCams').querySelectorAll('button')) b.classList.toggle('active', b.dataset.cam === name);
   $('issInside').classList.toggle('hidden', name !== 'inside');
@@ -548,14 +552,19 @@ function setCam(name) {
   controls.enabled = name === 'orbit';
   if (name === 'orbit') {
     // 地球を中心に、軌道の輪が収まる距離から。ISS のいる側の、軌道面から少し外れた向きから見る
-    camera.up.set(0, 1, 0);
+    // glide: カメラはその場から、注視点を ISS から地球へ、画面の上を黄道の北へ寄せながら、同じ構図へ移る
+    // （移る間のホイールは、着く距離に効く。js/app.js の setFocus の glide）
+    const target = o.glide ? new THREE.Vector3().copy(craftS).addScaledVector(_b.copy(station.focus).applyQuaternion(attitude), M2U) : null;
+    if (!o.glide) camera.up.set(0, 1, 0);
     setFov(50);
     camera.near = 0.001; camera.updateProjectionMatrix();
     bodies.place(sys);
     compute(true);
-    app.setFocus('body', EARTH, { from: _a.copy(upS).addScaledVector(rightS, -0.55).addScaledVector(fwdS, -0.25), dist: bodies.radius[EARTH] * 4.4, quick: true });
+    const from = _a.copy(upS).addScaledVector(rightS, -0.55).addScaledVector(fwdS, -0.25);
+    if (o.glide) app.setFocus('body', EARTH, { from, dist: bodies.radius[EARTH] * 4.4, dur: 1.6, glide: { target } });
+    else app.setFocus('body', EARTH, { from, dist: bodies.radius[EARTH] * 4.4, quick: true });
   } else {
-    S.focus = null;
+    S.focus = null; app.cancelFly();      // 軌道へ移る途中で戻った時、移動の演出を残さない
     app.hooks.onFocus();
   }
 }
@@ -786,8 +795,11 @@ export function initIss() {
     if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); }
   });
   const zoom = f => {
-    if (cam === 'chase') chase.dist = Math.max(DIST_MIN, Math.min(DIST_MAX, chase.dist * f));
-    else head.fov = Math.max(12, Math.min(95, head.fov * f));
+    if (cam === 'chase') {
+      // 引ききった所からさらに引いたら、軌道全体へ続けて移る
+      if (f > 1 && chase.dist >= DIST_MAX * 0.999) { setCam('orbit', { glide: true }); return; }
+      chase.dist = Math.max(DIST_MIN, Math.min(DIST_MAX, chase.dist * f));
+    } else head.fov = Math.max(12, Math.min(95, head.fov * f));
   };
   cv.addEventListener('pointermove', e => {
     if (!using()) return;

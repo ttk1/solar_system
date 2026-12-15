@@ -261,6 +261,7 @@ const _zero = new THREE.Vector3(), _yUp = new THREE.Vector3(0, 1, 0);
 const _w1 = new THREE.Vector3(), _w2 = new THREE.Vector3(), _w3 = new THREE.Vector3();
 const focusPrev = new THREE.Vector3();
 let fly = null;      // 視点の移動の演出: { t, dur, fromOff, toOff, fromTgt }
+const _qUp = new THREE.Quaternion(), _qId = new THREE.Quaternion(), _qGlide = new THREE.Quaternion(), _mGlide = new THREE.Matrix4();
 
 /** 注目している対象の描画の位置（無ければ null） */
 export function focusPosition(out) {
@@ -276,6 +277,13 @@ function focusDistance(f) {
   return Math.max(bodies.radius[f.i] * (f.i === SUN ? 5 : 4.2), 1e-5);
 }
 function startFly(toOffset, dur, toTarget = _zero) {
+  // glide の途中で別の移動に変わった時: glide は向きを注視点と別に補間しているので、注視点を今の視線の上へ置き直してから
+  // 始める（そのままだと、次の移動の最初のコマで視線が跳ねる）
+  if (fly?.glide) {
+    const d = camera.position.distanceTo(controls.target);
+    _w2.set(0, 0, -1).applyQuaternion(camera.quaternion);   // 今の視線の向き
+    controls.target.copy(camera.position).addScaledVector(_w2, d);
+  }
   const center = focusPosition(_w1) ?? _zero;
   fly = {
     t: 0, dur,
@@ -283,6 +291,8 @@ function startFly(toOffset, dur, toTarget = _zero) {
     toOff: toOffset.clone(),
     fromTgt: controls.target.clone().sub(center),
     toTgt: toTarget.clone(),        // 注視点を、中心（注目中の対象か原点）からずらして止める量
+    // 画面の上が自由な視点の上（黄道の北）でない時（ミッションの視点から移る時、その途中で別の移動に変わった時）は、移る間に戻す
+    fromUp: camera.up.distanceToSquared(_yUp) > 1e-12 ? camera.up.clone().normalize() : null,
   };
   controls.enabled = false;
 }
@@ -290,8 +300,10 @@ function startFly(toOffset, dur, toTarget = _zero) {
 /**
  * 対象に注目する（中心にして追う）。視線の向きは今のまま、距離だけ対象の大きさに合わせる。
  * @param {'body'|'comet'} type @param {number} i
- * @param {{quick?:boolean, from?:THREE.Vector3, dist?:number, dur?:number}} [o] from: 対象から見たカメラの向き（描画の座標）、
- *   dur: 視点の移動にかける秒数
+ * @param {{quick?:boolean, from?:THREE.Vector3, dist?:number, dur?:number, glide?:{target:THREE.Vector3}}} [o]
+ *   from: 対象から見たカメラの向き（描画の座標）、dur: 視点の移動にかける秒数、
+ *   glide: ミッションの視点から、今の絵のまま続けて移る（target = それまで見ていた点）。
+ *   カメラの位置はそのまま、注視点と画面の上を移る先へ寄せ、移る間のホイールは着く距離に効かせる
  */
 export function setFocus(type, i, o = {}) {
   if (S.surface) return;
@@ -327,12 +339,23 @@ export function setFocus(type, i, o = {}) {
   }
   if (dir.lengthSq() < 1e-12) dir.set(0, 0.5, 1);
   dir.normalize();
-  startFly(dir.multiplyScalar(dist), o.quick ? 0.01 : o.dur ?? 0.9);
   // 地球は、降下帯の上の端までを OrbitControls が受け持つ（その内側は、ホイールで降下帯を昇り降りする）
-  controls.minDistance = type !== 'body' ? 0.05 : bodies.radius[i] * (i === EARTH ? AP_TOP * 0.99 : 1.15);
+  const minDist = type !== 'body' ? 0.05 : bodies.radius[i] * (i === EARTH ? AP_TOP * 0.99 : 1.15);
+  if (o.glide) {
+    controls.target.copy(o.glide.target);           // 移る前の構図（カメラの位置と注視点）から始める
+    const d = Math.max(dist, minDist * 1.1);
+    startFly(dir.multiplyScalar(d), o.dur ?? 1.2);
+    fly.glide = camera.position.clone().sub(center);   // 始めのカメラの位置（対象の中心から）
+    fly.q0 = camera.quaternion.clone();                // 始めのカメラの向き
+    // ホイールで寄り引きできる、着く距離の範囲（寄っても降下帯より内へは着かせない。引きすぎて見失わない）
+    fly.wheel = [minDist * 1.05, d * 10];
+  } else startFly(dir.multiplyScalar(dist), o.quick ? 0.01 : o.dur ?? 0.9);
+  controls.minDistance = minDist;
   focusPosition(focusPrev);
   hooks.onFocus();
 }
+/** 視点の移動の演出を、途中でやめる（ミッションの表示が、カメラを握り直す時に呼ぶ。カメラの向きと操作の可否は、握る側が決める） */
+export function cancelFly() { fly = null; }
 export function clearFocus() {
   if (!S.focus) return;
   S.focus = null;
@@ -371,13 +394,32 @@ function updateCamera(realDt) {
   if (fly) {
     fly.t = Math.min(1, fly.t + realDt / fly.dur);
     const e = 1 - Math.pow(1 - fly.t, 3);     // 終わりにかけて減速
-    // 距離は対数で補間する（桁の違う距離の間を、同じ調子で寄る）
-    const l0 = fly.fromOff.length(), l1 = fly.toOff.length();
-    _w2.copy(fly.fromOff).normalize().lerp(_w3.copy(fly.toOff).normalize(), e).normalize()
-      .multiplyScalar(Math.exp(Math.log(l0) + (Math.log(l1) - Math.log(l0)) * e));
     controls.target.copy(center).addScaledVector(fly.fromTgt, 1 - e).addScaledVector(fly.toTgt, e);
-    camera.position.copy(controls.target).add(_w2);
-    camera.lookAt(controls.target);          // 移動の間も、注視点を見続ける
+    // 画面の上も、移る前の向きから、自由な視点の上（黄道の北）へ少しずつ回す
+    if (fly.fromUp) camera.up.copy(fly.fromUp).applyQuaternion(_qUp.setFromUnitVectors(fly.fromUp, _yUp).slerp(_qId, 1 - e)).normalize();
+    if (fly.glide) {
+      // glide: カメラの位置は、注目する対象（地球）の中心から見た向きと距離で補間する。注視点だけを補間して
+      // カメラをそこからの相対で置くと、注視点が機体から地球の中心へ近づく途中で、カメラが地球の中へ入る。
+      // 距離は対数で、向きは回転で（正反対でも長さ 0 を通らない）。地心距離は、始めと着く所の小さい方より内へ入らない
+      const r0 = fly.glide.length(), r1 = _w3.copy(fly.toOff).add(fly.toTgt).length();
+      _w2.copy(fly.glide).divideScalar(r0);                 // 始めの向き（単位）
+      _w3.divideScalar(r1);                                 // 着く向き（単位）
+      _qUp.setFromUnitVectors(_w2, _w3).slerp(_qId, 1 - e);
+      _w2.applyQuaternion(_qUp).multiplyScalar(Math.exp(Math.log(r0) + (Math.log(r1) - Math.log(r0)) * e));
+      camera.position.copy(center).add(_w2);
+      // カメラの向きも、始めの向きから着いた所の向き（着く位置から地球を見る。上は黄道の北）へ回して補間する。
+      // 動く注視点を見続けると、カメラと注視点がすれ違う時（ISS を下から見ていた時など）に視線が反転する
+      _w3.copy(center).add(fly.toOff).add(fly.toTgt);
+      _qGlide.setFromRotationMatrix(_mGlide.lookAt(_w3, _w2.copy(center).add(fly.toTgt), _yUp));
+      camera.quaternion.slerpQuaternions(fly.q0, _qGlide, e);
+    } else {
+      // 距離は対数で補間する（桁の違う距離の間を、同じ調子で寄る）
+      const l0 = fly.fromOff.length(), l1 = fly.toOff.length();
+      _w2.copy(fly.fromOff).normalize().lerp(_w3.copy(fly.toOff).normalize(), e).normalize()
+        .multiplyScalar(Math.exp(Math.log(l0) + (Math.log(l1) - Math.log(l0)) * e));
+      camera.position.copy(controls.target).add(_w2);
+      camera.lookAt(controls.target);          // 移動の間も、注視点を見続ける
+    }
     if (fly.t >= 1) { fly = null; controls.enabled = true; }
     focusPrev.copy(center);
   } else if (S.focus) {
@@ -948,6 +990,16 @@ function pick(clientX, clientY) {
         return;
       }
       S.fov = Math.max(1.5, Math.min(110, S.fov * Math.exp(Math.sign(e.deltaY) * 0.1)));
+      return;
+    }
+    // ミッションの視点から続けて移る間（glide）は、ホイールを着く距離に効かせる（引き続けた手が止まらない）
+    if (fly?.wheel) {
+      e.preventDefault();
+      // 1 回の量は、回した量に合わせる（行単位の機器は 1 行 = 約 33 画素。トラックパッドの細かい入力で跳ねない）
+      const px = Math.abs(e.deltaY) * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 800 : 1);
+      const [lo, hi] = fly.wheel;
+      fly.toOff.multiplyScalar(Math.exp(Math.sign(e.deltaY) * 0.12 * Math.min(2, px / 100)));
+      fly.toOff.setLength(Math.max(lo, Math.min(hi, fly.toOff.length())));
       return;
     }
     if (S.mission || S.galaxy || fly || e.deltaY >= 0) return;

@@ -77,6 +77,9 @@ const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion();
 const _M = new Float64Array(9), _u = [0, 0, 0], _e = [0, 0, 0], _n = [0, 0, 0], _ps = new Float64Array(6);
 
 const CHASE_DIST = { stack: 300, core: 260, coreNoLas: 240, upper: 90, orion: 34, cm: 18 };
+// 「外から」の距離の上限 [m]。引ききってさらに引くと、今の絵のまま軌道全体の視点へ移り、地球からのカメラの距離の
+// GLIDE_OUT 倍（月の軌道が収まる距離より近ければ、そこ）で止まる。見下ろす角は GLIDE_EL 以上（そこから先は、地球を中心にしたズーム）
+const CHASE_MAX = 2e7, GLIDE_OUT = 1.3, GLIDE_EL = 50 * Math.PI / 180;
 
 // ---------------------------------------------------------------------------
 // 機体の状態（位置・姿勢・光の向き）を、いまの時刻で計算する
@@ -835,7 +838,11 @@ function setLinesVisible(on) {
   for (const o of [pathLine, doneLine, moonLine, marker]) if (o) o.visible = on;
 }
 
-function setCam(name) {
+/**
+ * @param {'chase'|'pilot'|'orbit'} name
+ * @param {{glide?: boolean}} [o] glide: 「外から」を引ききった所から、今の絵のまま続けて軌道全体へ移る
+ */
+function setCam(name, o = {}) {
   cam = name;
   for (const b of $('missionCams').querySelectorAll('button')) b.classList.toggle('active', b.dataset.cam === name);
   $('missionLook').classList.toggle('hidden', name !== 'pilot');
@@ -843,7 +850,21 @@ function setCam(name) {
   if (!active) return;
   view.controlsCamera = name !== 'orbit';
   controls.enabled = name === 'orbit';
-  if (name === 'orbit') {
+  if (name === 'orbit' && o.glide) {
+    // カメラはその場から、注視点を機体から地球へ、画面の上を黄道の北へ寄せながら、少し引いた所へ移る。
+    // 引き続ける手はそのまま地球を中心にした視点のズームになる（js/app.js の setFocus の glide）
+    const focus = vehicle.focusY(phase.config);
+    const target = new THREE.Vector3().copy(craftS).addScaledVector(noseS, focus * M2U);
+    camera.near = 0.001; camera.updateProjectionMatrix();
+    bodies.place(sys);
+    // 着く所: 「軌道全体」のボタンと同じく、月の軌道が収まる距離。向きは今のカメラの方位のまま、
+    // 黄道面から GLIDE_EL 以上は見下ろす（月の近くから引くと、横から見た軌道が線に潰れるため）
+    const from = camera.position.clone().sub(bodies.position(EARTH));
+    const dist = Math.max(from.length() * GLIDE_OUT, bodies.position(MOON).distanceTo(bodies.position(EARTH)) * 2.7);
+    const dir = from.clone().normalize(), flat = Math.hypot(dir.x, dir.z);
+    if (dir.y < Math.sin(GLIDE_EL) && flat > 1e-6) dir.set(dir.x / flat * Math.cos(GLIDE_EL), Math.sin(GLIDE_EL), dir.z / flat * Math.cos(GLIDE_EL));
+    app.setFocus('body', EARTH, { from: dir, dist, dur: 1.6, glide: { target } });
+  } else if (name === 'orbit') {
     // 地球を中心に、月の軌道が収まる距離から見下ろす
     camera.up.set(0, 1, 0);
     setFov(50);
@@ -852,7 +873,7 @@ function setCam(name) {
     const moonDist = bodies.position(MOON).distanceTo(bodies.position(EARTH));
     app.setFocus('body', EARTH, { from: new THREE.Vector3(0.25, 0.9, 0.35), dist: moonDist * 2.7, quick: true });
   } else {
-    S.focus = null;
+    S.focus = null; app.cancelFly();      // 軌道全体へ移る途中で戻った時、移動の演出を残さない
     app.hooks.onFocus();
     chase.userDist = false;
     head.yaw = 0; head.pitch = HEAD_PITCH;
@@ -947,7 +968,7 @@ function activate(eventId) {
     if (cam === 'chase') {
       if (o.az != null) chase.az = o.az;
       if (o.el != null) chase.el = Math.max(-1.45, Math.min(1.45, o.el));
-      if (o.zoom != null) { chase.dist = Math.max(6, Math.min(2e7, o.zoom)); chase.userDist = true; }
+      if (o.zoom != null) { chase.dist = Math.max(6, Math.min(CHASE_MAX, o.zoom)); chase.userDist = true; }
     } else if (cam === 'pilot') {
       if (o.az != null) head.yaw = Math.max(-1.9, Math.min(1.9, o.az));
       if (o.el != null) head.pitch = Math.max(-1.1, Math.min(1.1, o.el));
@@ -1102,7 +1123,11 @@ export function initMission() {
     if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); }
   });
   const zoom = f => {
-    if (cam === 'chase') { chase.dist = Math.max(6, Math.min(2e7, chase.dist * f)); chase.userDist = true; }
+    if (cam === 'chase') {
+      // 引ききった所からさらに引いたら、軌道全体へ続けて移る
+      if (f > 1 && chase.dist >= CHASE_MAX * 0.999) { setCam('orbit', { glide: true }); return; }
+      chase.dist = Math.max(6, Math.min(CHASE_MAX, chase.dist * f)); chase.userDist = true;
+    }
     else {
       head.fov = Math.max(10, Math.min(95, head.fov * f));
       if (eye === 'window' && head.fov > 45) eye = 'seat';
@@ -1165,5 +1190,5 @@ export function initMission() {
     }
     start(STEP[m] ? m : 'launch');
   }
-  return { start, close, setCam, setLook, get mission() { return mission; }, get active() { return active; } };
+  return { start, close, setCam, setLook, get mission() { return mission; }, get active() { return active; }, get camera() { return cam; } };
 }

@@ -12,6 +12,7 @@ import { BODIES, COMETS, SUN, EARTH, MOON } from './sim/bodies.js';
 import { simToUnixMs } from './sim/constants.js';
 import { moonlightRatio } from './sim/moonlight.js';
 import { THREE } from './render/engine.js';
+import { U2M } from './render/coords.js';
 
 const afterStart = initPanel();
 app.start();
@@ -118,7 +119,7 @@ function missionState() {
     next: [...document.querySelectorAll('#missionTelemetry dt')].map(e => /^次: (.+)/.exec(e.textContent)?.[1]).find(Boolean) ?? null,
     bank: bank === null ? null : round(bank * 180 / Math.PI, 10),
     side: m.log.splash?.guide?.side ?? null,
-    inside, altitude: round(altitude, 100), splashDt: round(t - m.log.splash.t, 100),
+    camera: mission.camera, inside, altitude: round(altitude, 100), splashDt: round(t - m.log.splash.t, 100),
     windowEl: inside ? round(90 - windowDir.angleTo(up) * 180 / Math.PI, 10) : null,
     chuteAngle, recovery,
     plasma,
@@ -147,6 +148,12 @@ window.__app = {
     /** 地表の地面（上の groundState） */
     ground: groundState(),
     milkyway: app.milkyway.mesh.visible,
+    /** 画面の上の向きの、黄道の北の成分（自由な視点では 1）。ミッション・ISS の「外から」を引ききって軌道全体へ移った後を見る */
+    cameraUpY: round(app.engine.camera.up.y, 1000),
+    /** 地球の中心からカメラまで [km] */
+    cameraEarthKm: round(app.engine.camera.position.distanceTo(app.bodies.position(EARTH)) * U2M / 1000),
+    /** e2e の場面が、ページの中で測って置いた値（tools/e2e.mjs の zoomOutBefore） */
+    probe: window.__app.probe ?? null,
     galaxyArrow: app.galaxyArrowVisible(),
     /** いまの状態から作った共有リンクの、? より後ろ（開いた時と同じ状態を指しているかを確かめる） */
     share: buildShareUrl().split('?')[1] ?? '',

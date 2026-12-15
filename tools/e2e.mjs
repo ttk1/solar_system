@@ -36,6 +36,52 @@ const WORK = '/tmp/e2e';
 // ---- 決まった場面 ----
 // query: index.html の後ろに付ける。jump=1 は「早送りの演出なしで、その日時へすぐ移る」（確認用）。
 // before: 撮る前にページの中で実行する関数（文字列にして送る）。check: 状態を読んで、だめなら理由を返す関数。
+// 「外から」を引ききって、そのまま軌道全体へ移る（kind: 'mission' か 'iss'）。人と同じく、ホイールを 1 段ずつ送る。
+// 移ったら、移る間の毎コマのカメラの地心距離を記録し、あと 2 段引く（移る間のホイールは、着く距離に効く）。
+// 記録（window.__app.probe）: steps = 移るまでの段数、step = コマの間の距離の比の最大、min = 地心距離の最小 /地球の半径
+const zoomOutBefore = kind => `async () => {
+  const A = window.__app, ctl = A.${kind}, cam = A.app.engine.camera;
+  const frame = () => new Promise(r => requestAnimationFrame(r));
+  const t0 = Date.now();
+  while (!ctl.active) {
+    if (Date.now() - t0 > 60000) throw new Error('${kind} の表示が 60 秒で始まらない');
+    await new Promise(r => setTimeout(r, 100));
+  }
+  const geo = () => cam.position.distanceTo(A.app.bodies.position(3));
+  const cv = A.app.engine.renderer.domElement;
+  const wheel = () => cv.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }));
+  const R = A.app.bodies.radius[3];
+  let steps = 0, prev = geo(), q = cam.quaternion.clone();
+  for (; steps < 400 && ctl.camera !== 'orbit'; steps++) {
+    if (steps % 10 === 0) await frame();
+    prev = geo(); q.copy(cam.quaternion);                 // 切り替える段の直前のカメラ
+    wheel();
+  }
+  // 移り終わる（自由な視点の操作が戻る）まで、毎コマ測る。移る間に 2 段引く
+  let step = 1, turn = 0, min = prev / R, frames = 0;
+  const t0b = Date.now();
+  while (!A.app.engine.controls.enabled && Date.now() - t0b < 20000) {
+    await frame();
+    frames++;
+    if (frames === 2 || frames === 4) wheel();
+    const g = geo();
+    step = Math.max(step, g / prev, prev / g); min = Math.min(min, g / R); prev = g;
+    turn = Math.max(turn, cam.quaternion.angleTo(q) * 180 / Math.PI); q.copy(cam.quaternion);
+  }
+  if (!A.app.engine.controls.enabled) throw new Error('軌道全体へ移り終わらない（20 秒で自由な視点の操作が戻らない）');
+  const moonKm = A.app.bodies.position(4).distanceTo(A.app.bodies.position(3)) / R * 6378.137;      // 半径は赤道半径（js/render/planets.js）
+  A.probe = { steps, frames, step: Math.round(step * 100) / 100, turn: Math.round(turn), min: Math.round(min * 100) / 100, moonKm: Math.round(moonKm) };
+}`;
+// 引ききる前に移っていない（段数）、一度に飛んでいない（コマの間の地心距離の比。演出なしで移ると、地球の近くの
+// アルテミス II で 約 56 倍）、視線が一度に回らない（コマの間のカメラの向きの差。下から見ていた ISS で、動く注視点を
+// 見続けると 約 180°）、地球の中を通らない、着いた後は自由な視点の上・地球に注目・着く距離（移る間の 2 段 = e^0.24 倍込みで ±3 %）。
+// expectKm: 記録から、ホイールを足す前の着く距離 [km]
+const zoomOutCheck = (camera, minSteps, expectKm) => s => {
+  const p = s.probe, want = p ? expectKm(p) * Math.exp(0.24) : NaN;
+  return camera(s) === 'orbit' && s.focus?.i === 3 && s.cameraUpY === 1 && p?.steps >= minSteps && p.step < 2.5 && p.turn < 45 && p.min > 1.01
+    && Math.abs(s.cameraEarthKm / want - 1) < 0.03 && !s.running
+    ? null : `軌道全体への移り方: 視点 ${camera(s)}・注目 ${JSON.stringify(s.focus)}・上 ${s.cameraUpY}・記録 ${JSON.stringify(p)}・地球から ${s.cameraEarthKm} km（期待 ${Math.round(want)} km）`;
+};
 const SCENES = [
   { name: 'boot', what: '起動した直後（既定の全体ビュー）', query: '', wait: 2500,
     check: s => (s.bodies !== 10 ? `天体の数 ${s.bodies}` : s.compass !== null ? '地表モードでないのに、方位の帯が出ている' : null) },
@@ -89,6 +135,12 @@ const SCENES = [
   { name: 'mission-flyby', what: 'アルテミス II: 月フライバイ（機内から）', query: '?mission=flyby&mdt=2400&mpause=1', wait: 9000,
     check: s => (s.mission ? null : 'ミッションが始まっていない') },
   { name: 'mission-orbit', what: 'アルテミス II: 軌道の全体', query: '?mission=flyby&mcam=orbit&mpause=1', wait: 9000 },
+  // 「外から」を引ききった所から、さらに引いて軌道全体へ（上の zoomOutBefore）。着く距離は、月の軌道が収まる距離（月までの 2.7 倍）の、
+  // 移る間の 2 段ぶん先
+  ...[['mission-zoomout', '地球の近く（月遷移噴射の後）', 'tli&mdt=1200'], ['mission-zoomout-moon', '月の近く', 'flyby']].map(([name, where, at]) => ({
+    name, what: `アルテミス II: ${where}で「外から」を引ききって、そのまま軌道全体へ移る`,
+    query: `?mission=${at}&mcam=chase&mpause=1`, wait: 9000, before: zoomOutBefore('mission'),
+    check: zoomOutCheck(s => s.missionView?.camera, 85, p => p.moonKm * 2.7) })),
   { name: 'mission-focus-moon', what: 'アルテミス II: 「外から」の視点から、月に注目する（ミッションは続いたまま、月の視点へ移る。天体名が出ている）', query: '?mission=flyby&mcam=chase&mpause=1', wait: 12000,
     // ミッションは、軌道の計算が済んでから始まる（始まる時に注目を外す）。始まったのを見てから注目する
     // （すぐ注目すると、計算の速さしだいで、始まる時に外されて落ちる）
@@ -297,6 +349,12 @@ const SCENES = [
     check: s => (s.iss?.place === 'node2' && !/ilamp/.test(s.share) ? null : `ISS の表示 ${JSON.stringify(s.iss)}・リンク ${s.share}`) },
   { name: 'iss-orbit', what: 'ISS: 軌道（地球を見渡す。前後 半周ずつの道筋と、機体の印）', query: '?iss=1&t=2026-06-21T03:00:00Z&icam=orbit', wait: 12000,
     check: s => (s.iss?.camera === 'orbit' && s.focus?.type === 'body' && s.focus.i === 3 ? null : `ISS の表示 ${JSON.stringify(s.iss)}・注目 ${JSON.stringify(s.focus)}`) },
+  { name: 'iss-zoomout', what: 'ISS: 「外から」を引ききって、そのまま軌道全体へ移る（上の iss-orbit と同じ構図に着く）', query: '?iss=1&t=2026-06-21T03:00:00Z', wait: 9000,
+    // 着く距離は、「軌道」のボタンと同じ地球の半径の 4.4 倍（28,000 km）の、移る間の 2 段ぶん先
+    before: zoomOutBefore('iss'), check: zoomOutCheck(s => s.iss?.camera, 58, () => 6378.137 * 4.4) },
+  { name: 'iss-zoomout-below', what: 'ISS: 下（地球の側）から見上げていた「外から」を引ききって、軌道へ移る（視線が反転しない）',
+    query: '?iss=1&t=2026-06-21T03:00:00Z&iaz=0.4266&iel=-1.35&izoom=200000', wait: 9000,
+    before: zoomOutBefore('iss'), check: zoomOutCheck(s => s.iss?.camera, 3, () => 6378.137 * 4.4) },
   { name: 'galaxy-trail', what: '銀河公転の軌跡（太陽系の縮尺のらせん）: 進む向きの矢印が出る', query: '?t=2026-12-13T00:00Z&jump=1&play=1', wait: 8000,
     before: () => document.getElementById('optGalaxy').click(),
     check: s => (s.galaxyArrow ? null : '進む向きの矢印が出ていない') },
