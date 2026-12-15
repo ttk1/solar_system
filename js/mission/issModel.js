@@ -293,12 +293,18 @@ export function createIss() {
   T.add(...strut(V(HARMONY_X + 2.6, Y0 + 2.4, -16.5), V(HARMONY_X + 1.2, Y0 + 1.3, -19.6), 0.1, 8));
 
   // ---- 欧州の実験棟「コロンバス」（ハーモニーの右舷。長さ 22.6 ft = 6.89 m、直径 14.7 ft = 4.48 m）----
-  pod(P, 'z', ...Z.columbus, 2.24, HARMONY_X, Y0, { tile: 4.5, cone: 0.9, end1: 1.5, cap0: false });
+  // 外側の端は、扇形のパネルを並べた浅い円錐とドーム（写真 iss057e055409。ドームの高さは推定）
+  pod(P, 'z', ...Z.columbus, 2.24, HARMONY_X, Y0, { tile: 4.5, cone: 0.9, end1: 1.5, cap0: false, cap1: false });
+  P.add(revolve([[1.5, Z.columbus[1]], [1.1, Z.columbus[1] + 0.14], [0.55, Z.columbus[1] + 0.22], [0, Z.columbus[1] + 0.24]], { seg: 64, tile: 4.5 }), axisMatrix('z', HARMONY_X, Y0));
   band(DK, 'z', 2.4, 1.12, HARMONY_X, Y0, 0.1);
+  // 外部の実験装置の置き場（天頂の側に 2 つ）: 端の円錐に載せた台から、端の外へ張り出す。台の前は、端の面から
+  // 斜めの支えで受ける（写真 iss057e055409 の形に寄せた。台と支えの寸法は推定）
+  const cEnd = Z.columbus[1];
   for (const sx of [-1, 1]) {
     const x = HARMONY_X + sx * 1.1;
-    block(T, 0xd6d9da, TRS(x, Y0 + 1.06, 9.18), 0.56, 0.54, 1.13);
-    equipment(BX, D, TRS(x, Y0 + 1.6, 10.1), 1.1, 1.5, 1.3);
+    block(T, 0xc9ccce, TRS(x, Y0 + 1.3, cEnd + 0.15), 0.9, 0.1, 1.5);
+    equipment(BX, D, TRS(x, Y0 + 2.05, cEnd + 0.25), 1.1, 1.4, 1.3);
+    for (const dx of [-0.35, 0.35]) tube(D, V(x + dx, Y0 + 1.25, cEnd + 0.8), V(x + dx * 0.8, Y0 + 0.55, cEnd + 0.02), 0.04);
   }
   equipment(BX, D, TRS(HARMONY_X, Y0 - 2.5, 8.2, Math.PI), 1.4, 1.2, 1.6);
 
