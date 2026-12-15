@@ -408,6 +408,9 @@ const SCENES = [
     check: s => (s.iss?.camera === 'inside' && s.iss.eye[0] > -7.0 && Math.abs(s.iss.eye[1] + 5) < 1e-6 && Math.abs(s.iss.eye[2]) < 1e-6
       ? null : `進んでいない・道筋から外れた: ${JSON.stringify(s.iss)}`) },
   { name: 'iss-click', what: 'ISS 船内: デスティニーから、奥のハッチの先をクリック → 道筋をたどってハーモニーの中へ進む（ドラッグでは進まない）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&ieye=3.5,-5,0&iaz=0&iel=1.51', wait: 45000,
+    // 歩き終わるまで待つ（ソフトウェア描画では、1 コマに進む時間が 0.1 秒に抑えられ、歩きが壁時計より何倍も遅い。
+    // 上限が既定の 20 秒だと、歩いている途中を撮り、撮るたびに絵がずれた）
+    motionMax: 120_000,
     before: () => {
       const cv = document.querySelector('canvas');
       cv.setPointerCapture = () => {};              // 作りもののポインターは、捕まえられない（例外になる）ので外す
@@ -637,7 +640,7 @@ const lateLoads = [];
 const lateMotion = [];
 /** --still の結果 */
 const stillReport = [];
-// カメラが止まるのを待ち足す上限（止まらない動きの続く場面でも、ここで撮る）
+// カメラが止まるのを待ち足す上限（止まらない動きの続く場面でも、ここで撮る）。長く動き続ける場面は、場面の motionMax で延ばす
 const MOTION_MAX_MS = 20_000;
 
 /**
@@ -674,7 +677,7 @@ async function settle(b, scene) {
   const pose = () => evalWithin(b, 'window.__app?.cameraPose ? window.__app.cameraPose() : null', 30_000);
   let last = await pose();
   if (last !== null) {
-    const t0 = Date.now(), left = () => MOTION_MAX_MS - (Date.now() - t0);
+    const t0 = Date.now(), left = () => (scene.motionMax ?? MOTION_MAX_MS) - (Date.now() - t0);
     let same = 0, moved = false;
     while (same < 2 && left() > 0) {
       const drawn = await framesWithin(b, 1, left());

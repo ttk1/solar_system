@@ -5,9 +5,12 @@ import { canvasTexture } from './kit.js';
 import { discReflection } from './issReflection.js';
 import { cabinNight } from './issCabinNight.js';
 
-// r161 の高さ地図による法線の補正。面を真横から見て微分がつぶれた時は元の法線を使う。
+// 高さ地図による法線の補正（同梱の版のチャンクの式を置き換える）。面を真横から見て微分がつぶれた時は元の法線を使う。
+// 置き換え先が見つからない時は（Three.js の版で式が変わった）、黙って効かなくならないよう、コンソールにエラーを出す（e2e が拾う）。
+const BUMP_RETURN = 'return normalize( abs( fDet ) * surf_norm - vGrad );';
+if (!THREE.ShaderChunk.bumpmap_pars_fragment.includes(BUMP_RETURN)) console.error('issCabinLight: 高さ地図のチャンクに置き換え先の式が無い（Three.js の版で変わった）');
 const safeBump = THREE.ShaderChunk.bumpmap_pars_fragment.replace(
-  'return normalize( abs( fDet ) * surf_norm - vGrad );', `
+  BUMP_RETURN, `
     vec3 slope = abs( fDet ) * surf_norm - vGrad;
     float len2 = dot(slope, slope);
     return len2 > 1e-30 ? slope * inversesqrt(max(len2, 1e-30)) : surf_norm;
