@@ -10,6 +10,7 @@ import { earthPole, earthMatrix, mulMTV } from '../js/sim/orientation.js';
 import { DEG } from '../js/sim/constants.js';
 import { runSync } from '../js/sim/events.js';
 import { newSystem, utc, iso } from './helpers.mjs';
+import { entryAttitude, recoveryAzimuth, bankAt, HANG } from '../js/mission/entryAttitude.js';
 
 const mission = runSync(buildMission(newSystem()));
 const L = mission.log;
@@ -296,4 +297,70 @@ test('切り離した物の軌道（flyDebris）: 抗力なしなら Orion と�
 test('着水の後: 海面の同じ場所に留まる（地球と一緒に回る）', () => {
   near(alt(L.splash.t + 600) / 1000, 0, 0.5, '着水の 10 分後の高度 [km]');
   near(groundSpeed(L.splash.t + 600), 0, 1, '着水の 10 分後の対地速度 [m/s]');
+});
+
+test('帰還の機体の向き（entryAttitude）: バンクの切り替えより速く回らず、パラシュートの下で軸のまわりに回らない', () => {
+  // 慣性系での機体の向き（機首・窓の側・その外積）を 0.5 秒ごとに求め、隣どうしの回転の角から回る速さを測る
+  const sp = L.splash, az = recoveryAzimuth(mission), w = 7.2921159e-5;
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const unit = a => { const l = Math.hypot(...a); return a.map(x => x / l); };
+  const frame = t => {
+    mission.stateAt(t, y);
+    const p = earthPole(t, [0, 0, 0]), r = [y[0], y[1], y[2]];
+    const vAir = sub([y[3], y[4], y[5]], cross(p, r).map(x => x * w));
+    const up = unit(r), east = unit(cross(p, up)), north = cross(up, east);
+    const heading = east.map((e, k) => e * az.e + north[k] * az.n);
+    const a = entryAttitude({ t, vAir, up, heading, bank: bankAt(mission, t), wet: phaseAt(mission, t).id === 'splash',
+      drogueT: sp.drogueT, mainT: sp.mainT, mainOpen: 15 });
+    const n = unit(a.nose), z = unit(sub(a.z, n.map(x => x * dot(a.z, n))));
+    return { n, z, x: cross(n, z), up, chute: a.chute, vAir };
+  };
+  const angle = (A, B) => {
+    const tr = dot(A.x, B.x) + dot(A.n, B.n) + dot(A.z, B.z);
+    return Math.acos(Math.min(1, Math.max(-1, (tr - 1) / 2)));
+  };
+  // 機首のまわりの回り（窓の側の向きの変化のうち、機首を最短で重ねる回転では説明できない分）[rad]
+  const roll = (A, B) => {
+    const k = cross(A.n, B.n), s = Math.hypot(...k), c = dot(A.n, B.n);
+    let zr = A.z;
+    if (s > 1e-12) {
+      const kh = k.map(x => x / s), kz = cross(kh, A.z), kd = dot(kh, A.z);
+      zr = A.z.map((v, i) => v * c + kz[i] * s + kh[i] * kd * (1 - c));
+    }
+    return Math.abs(Math.atan2(dot(cross(zr, B.z), B.n), dot(zr, B.z)));
+  };
+  const dt = 0.5, DEG = Math.PI / 180;
+  // つなぎ目（減速用を開いた瞬間に迎角の傾きが抜ける・着水で立つ）は、表示の側が決まった速さで回して移るので除く
+  const skip = t => Math.abs(t - sp.drogueT) < 1 || Math.abs(t - sp.t) < 1;
+  // 再突入の間は、バンク角の変わる速さ（誘導が決める）を超えて回らないことを見る（迎角の傾きのぶん、回る角はバンクの角より小さい）
+  const wrap = a => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+  let maxEntry = 0, tEntry = 0, maxBank = 0, maxExcess = 0, maxChute = 0, maxWet = 0, prev = frame(EVENTS.smSep), hangMax = 0, maxRoll = 0, maxChuteOff = 0;
+  for (let t = EVENTS.smSep + dt; t < sp.t + 120; t += dt) {
+    const f = frame(t), rate = angle(prev, f) / dt / DEG;
+    // 減速用を開いてからは、つなぎ目（減速用を開く・主を開く・着水）も含めて、機首のまわりに回らない。束は大気に対する速度の逆を向く
+    if (t >= sp.drogueT - dt) maxRoll = Math.max(maxRoll, roll(prev, f) / DEG);
+    if (f.chute) maxChuteOff = Math.max(maxChuteOff, Math.acos(Math.min(1, -dot(f.chute, unit(f.vAir)))) / DEG);
+    prev = f;
+    if (skip(t)) continue;
+    if (t < sp.drogueT) {
+      const bankRate = Math.abs(wrap(bankAt(mission, t) - bankAt(mission, t - dt))) / dt / DEG;
+      if (rate > maxEntry) tEntry = t;
+      maxEntry = Math.max(maxEntry, rate); maxBank = Math.max(maxBank, bankRate); maxExcess = Math.max(maxExcess, rate - bankRate);
+    } else if (t < sp.t) maxChute = Math.max(maxChute, rate);
+    else maxWet = Math.max(maxWet, rate);
+    if (t > sp.mainT + 20 && t < sp.t) hangMax = Math.max(hangMax, Math.acos(dot(f.n, f.chute)) / DEG);
+  }
+  console.log(`  回る速さの最大: 再突入 ${maxEntry.toFixed(1)}°/s（突入から ${(tEntry - L.entry.t).toFixed(1)} 秒。バンク角の変わる速さの最大 ${maxBank.toFixed(1)}°/s、`
+    + `それを超えた分の最大 ${maxExcess.toFixed(2)}°/s）、パラシュートの下 ${maxChute.toFixed(2)}°/s、着水の後 ${maxWet.toFixed(3)}°/s。`
+    + `主パラシュートの下の傾き 最大 ${hangMax.toFixed(1)}°。減速用を開いてからの、機首のまわりの 0.5 秒ごとの回りの最大 ${maxRoll.toFixed(4)}°`);
+  assert.ok(maxRoll < 0.5, `減速用を開いてから、機首のまわりに 0.5 秒で ${maxRoll}° 回る`);
+  assert.ok(maxChuteOff < 0.01, `パラシュートの束が、大気に対する速度の逆から ${maxChuteOff}° ずれる`);
+  // 速度の向きの変わる分（減速 約 3 G で、秒速 700〜2000 m なら 0.9〜2.5°/s）だけが、バンクに乗る
+  assert.ok(maxExcess < 3, `再突入の間に、バンク角の変わる速さより ${maxExcess}°/s 速く回る`);
+  // 吊られて傾いていく（28° を 15 秒）と振り子（±2°、16 秒）だけ
+  assert.ok(maxChute < 3, `パラシュートの下で ${maxChute}°/s で回る`);
+  assert.ok(maxWet < 0.01, `着水の後に ${maxWet}°/s で回る`);
+  near(hangMax, HANG / DEG + 2, 0.5, '主パラシュートの下の傾きの最大 [°]');
 });

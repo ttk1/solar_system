@@ -14,6 +14,7 @@ import { airShell } from '../render/planets.js';
 import { track } from '../render/busy.js';
 import { Plasma, plasmaLevel, entryHeat, EsmGlow, descentTime } from './plasma.js';
 import { createGlideIn, watchPointAndZoom } from './glideIn.js';
+import { entryAttitude, recoveryAzimuth, bankAt } from './entryAttitude.js';
 import { EARTH, MOON, SUN, BODIES } from '../sim/bodies.js';
 import { YEAR, unixMsToSim } from '../sim/constants.js';
 import { earthMatrix, earthPole, localFrame } from '../sim/orientation.js';
@@ -74,6 +75,10 @@ const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3
 const vAirS = new THREE.Vector3();             // 大気に対する速度 [m/s]（近景のシーンの座標。compute が決める）
 const _pO = new THREE.Vector3(), _pU = new THREE.Vector3();
 const _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3(), _e3 = new THREE.Vector3();
+// パラシュートの束の向き（吊りひもの側。近景のシーンの座標。パラシュートが無い間は 0）と、束をその向きへ沿わせる回転（機体の座標で）
+const chuteDirS = new THREE.Vector3(), chuteQ = new THREE.Quaternion();
+const _Yaxis = new THREE.Vector3(0, 1, 0), _cq = new THREE.Vector3(), _qc = new THREE.Quaternion();
+let recAz = null;            // パラシュートの下の水平な進む向きの方位（recoveryAzimuth。計算した再突入ごとに 1 回）
 let bankShown = 0;           // 計器へ渡すバンク角 [rad]（再突入の間だけ。ほかは 0）
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion();
 const _M = new Float64Array(9), _u = [0, 0, 0], _e = [0, 0, 0], _n = [0, 0, 0], _ps = new Float64Array(6);
@@ -123,31 +128,28 @@ function compute(force = false) {
   const nose = _a;
   let z = null;
   bankShown = 0;
-  if (phase.id === 'pad' || phase.id === 'ignition' || phase.id === 'splash') nose.copy(upS);
+  chuteDirS.set(0, 0, 0);
+  if (phase.id === 'pad' || phase.id === 'ignition') nose.copy(upS);
   else if (phase.id === 'ascent') {
     // 離床の直後は真上、速度が付いたら大気に対する速度の向き
     const k = Math.min(1, Math.max(0, (s - 6) / 20));
     nose.copy(upS).multiplyScalar(1 - k).addScaledVector(vAir.clone().normalize(), k).normalize();
   } else if (t >= EVENTS.smSep) {
-    // 再突入（サービスモジュールを切り離した後から）: 耐熱シールド（底）を大気に対する進行方向へ向け、
-    // 揚力の向きに ENTRY_TRIM だけ傾けた姿勢（迎角）で飛ぶ。揚力の向きは、速度のまわりにバンク角だけ回す
-    // （0 = 真上、正 = 進行方向の右）。窓のある側（下の z。外観の窓の方位 Models.WINDOW_AZ をそこへ向ける）を揚力の側に置く（どちらの側かは推定。docs/mission.md）。
-    // パラシュートが開いて遅くなると、機首（頂部）を真上へ
-    const v = _e1.copy(vAir);
-    if (v.lengthSq() < 1e-12) v.copy(upS).negate();
-    v.normalize();
-    const lu = _e2.copy(upS).addScaledVector(v, -upS.dot(v));     // 速度に直交する上
-    // 真下へ降りていると「上」が決まらないので、速度に直交する北を使う
-    if (lu.lengthSq() < 1e-12) lu.copy(northS).addScaledVector(v, -northS.dot(v));
-    lu.normalize();
-    const right = _e3.crossVectors(v, lu);                                     // 進行方向の右
-    const bank = entryBank(t);
-    if (phase.id === 'entry') bankShown = bank;
-    const lift = lu.multiplyScalar(Math.cos(bank)).addScaledVector(right, Math.sin(bank));
-    const k = Math.min(1, Math.max(0, (vAir.length() - 120) / 300));
-    const ca = Math.cos(ENTRY_TRIM), sa = Math.sin(ENTRY_TRIM);
-    nose.copy(v).multiplyScalar(-ca).addScaledVector(lift, sa).multiplyScalar(k).addScaledVector(upS, 1 - k).normalize();
-    z = _b.copy(lift).multiplyScalar(ca).addScaledVector(v, sa);
+    // 再突入（サービスモジュールを切り離した後から）〜着水の後（js/mission/entryAttitude.js）。窓のある側（下の z。外観の窓の方位
+    // Models.WINDOW_AZ をそこへ向ける）を揚力の側に置く（どちらの側かは推定。docs/mission.md）
+    const sp = mission.log.splash;
+    const wet = phase.id === 'splash';
+    if (!recAz || recAz.sp !== sp) recAz = { sp, ...recoveryAzimuth(mission) };
+    const bank = bankAt(mission, t);
+    if (phase.id === 'entry' && !(t >= sp?.drogueT)) bankShown = bank;
+    const h = _e3.copy(eastS).multiplyScalar(recAz.e).addScaledVector(northS, recAz.n);
+    const a = entryAttitude({
+      t, vAir: vAir.toArray(), up: upS.toArray(), heading: h.toArray(), bank, wet,
+      drogueT: sp?.drogueT ?? Infinity, mainT: sp?.mainT ?? Infinity, mainOpen: Models.MAIN_OPEN,
+    });
+    nose.fromArray(a.nose);
+    z = _b.fromArray(a.z);
+    if (a.chute) chuteDirS.fromArray(a.chute);
   } else if (phase.config === 'orion' && t >= EVENTS.icpsSep + PROX_FLIP && t < EVENTS.uss) {
     // ICPS のそばでの操縦の試験: 宙返りして、機首（ドッキングの側）を ICPS の目標へ向ける。回るのは ICPS の
     // 左右の軸（X）のまわりだけ（proxOffset の経路は、ICPS の Y・Z の面の中）
@@ -212,7 +214,7 @@ function recoveryLook(sp, fwd) {
   // 減速用（軸から 0.1 rad、真上に近い）の間は高めに、主（0.21 rad）が出たら少し下げて見上げる
   const drogue = sys.t < sp.mainT, chutes = sys.t < sp.mainT + Models.MAIN_OPEN + 20;
   const el = (drogue ? 78 : chutes ? 70 : -8) * Math.PI / 180;
-  if (chutes) fwd.copy(drogue ? vehicle.recovery.drogueAxis : vehicle.recovery.mainAxis).applyQuaternion(attitude);
+  if (chutes) fwd.copy(drogue ? vehicle.recovery.drogueAxis : vehicle.recovery.mainAxis).applyQuaternion(chuteQ).applyQuaternion(attitude);
   else if (sunDirS.dot(upS) > 0) fwd.copy(sunDirS);
   else fwd.copy(northS);
   fwd.addScaledVector(upS, -fwd.dot(upS));
@@ -234,8 +236,12 @@ function updateCamera(realDt, time = performance.now() / 1000) {
   // 間は、実際の機体と同じく、ゆっくり回って移る（時刻を飛ばした直後は、すぐ合わせる。止めている間は回らない）
   const jumped = !(Math.abs(sys.t - prevT) < 30);
   // 再突入の間は、バンクの切り替え（15°/s。js/mission/artemis2.js の ENTRY_ROLL_RATE）に付いて行ける速さで回す
-  const rate = phase.id === 'entry' ? ENTRY_SLEW : SLEW_RATE;
+  // （着水で、傾いて吊られた姿勢から立つ時も同じ）
+  const rate = phase.id === 'entry' || phase.id === 'splash' ? ENTRY_SLEW : SLEW_RATE;
   if (jumped) attitude.copy(attitudeTarget); else attitude.rotateTowards(attitudeTarget, Math.abs(sys.t - prevT) * rate);
+  // パラシュートの束は、機体の傾き・揺れによらず、吊りひもの向きに沿わせる（js/mission/models.js の setRecovery へ渡す）
+  if (chuteDirS.lengthSq() > 0) chuteQ.setFromUnitVectors(_Yaxis, _cq.copy(chuteDirS).applyQuaternion(_qc.copy(attitude).invert()));
+  else chuteQ.identity();
   const focus = vehicle ? vehicle.focusY(phase.config) : 40;
   noseS.set(0, 1, 0).applyQuaternion(attitude);
 
@@ -320,29 +326,11 @@ const SLEW_RATE = 3 * Math.PI / 180;
 const ENTRY_SLEW = 16 * Math.PI / 180;
 // 機内の目から、耐熱シールドの中心の頂点までの、機軸に沿った隔たり [m]（仰向けの座席の背がシールドの側。目測の見立て）
 const SHIELD_BELOW_EYE = 1.5;
-/**
- * 再突入の迎角（機体の軸と、大気に対する速度の逆向きのなす角）[rad]。NASA の技術報告 AIAA 2008-0356
- * （「Aerodynamic Analysis of Simulated Heat Shield Recession for the Orion Command Module」、
- * https://ntrs.nasa.gov/citations/20080008345 ）の「hypersonic L/D ratio of 0.3, and corresponding trim angle of attack
- * of α_trim ∼ 160°」（迎角は頂部から測り、180° で耐熱シールドの中心に風が当たる）から、180° − 160° = 20°
- */
-const ENTRY_TRIM = 20 * Math.PI / 180;
 /** サービスモジュールを切り離す何秒前に、切り離しの姿勢（進行方向）へ移り始めるか（推定） */
 const SM_PREP = 180;
 /** ICPS から離れ始めてから、宙返りを始めるまで [s]（推定。機体どうしが十分に離れてから） */
 const PROX_FLIP = 200;
 
-/** 時刻 t のバンク角 [rad]。誘導の前は最初の値、誘導の後（秒速 600 m より遅い）は最後の値のまま */
-let bankEnds = null;
-function entryBank(t) {
-  const b = mission.entryBankAt(t);
-  if (b !== null) return b;
-  if (!bankEnds) {
-    const list = (mission.log.splash?.bank ?? []).filter(e => Number.isFinite(e[1]));
-    bankEnds = list.length ? { t0: list[0][0], b0: list[0][1], b1: list[list.length - 1][1] } : { t0: Infinity, b0: 0, b1: 0 };
-  }
-  return t < bankEnds.t0 ? bankEnds.b0 : bankEnds.b1;
-}
 /** 機首と、窓の正面の向きのなす角 [rad]（機内のモデルの配置から。js/mission/cockpit.js の noseAxis。寸法は写真からの目測） */
 function windowTilt() {
   const n = cockpit?.noseAxis;
@@ -432,7 +420,7 @@ function update(realDt, time) {
   const camAlt = Math.max(0, _a.copy(upS).multiplyScalar(R_EARTH + altitude).add(localCamera.position).length() - R_EARTH);
   vehicle.setRecovery(sp && config === 'cm' ? {
     t, drogueT: sp.drogueT, mainT: sp.mainT, splashT: sp.t, burn: heatAt(t), altitude, camAlt, up: upS, sunDir: sunDirS,
-    horizon: sky.horizonColor, time, inside, overview,
+    horizon: sky.horizonColor, time, inside, overview, chuteQ,
   } : null);
   // 再突入の光（js/mission/plasma.js）: 耐熱シールドの前に立ち、大気に対する速度の向きに沿って後ろへ尾を引く。
   // 機内からは、目の位置から機首と反対へ SHIELD_BELOW_EYE の所にシールドがあるとして置く（窓の外に光の膜と尾が見える）

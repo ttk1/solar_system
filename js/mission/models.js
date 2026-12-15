@@ -1457,7 +1457,8 @@ export function createLaunchVehicle() {
   let recovering = false;
   /**
    * o: null（出さない）か {t, drogueT, mainT, splashT: 時刻 [s], burn: 外装の焼けの進み（0〜1）, altitude: 高度 [m], up: その場の上（近景のシーンの座標）,
-   *    sunDir: 太陽の向き（同じ座標）, horizon: 地平線の色, time: 揺らぎ用の時刻 [s], inside: 機内か, overview: 軌道全体か}。
+   *    sunDir: 太陽の向き（同じ座標）, horizon: 地平線の色, time: 揺らぎ用の時刻 [s], inside: 機内か, overview: 軌道全体か,
+ *    chuteQ: パラシュートの束を吊りひもの向きへ沿わせる回転（機体の座標。無ければ機体の軸のまま）}。
    * 機体の姿勢（group.quaternion）を決めた後に呼ぶ（海面を水平に置くため）
    */
   function setRecovery(o) {
@@ -1480,7 +1481,10 @@ export function createLaunchVehicle() {
     const fbcOff = after(drogueT - FBC_LEAD);
     const inflate = splashed ? Math.min(1, Math.max(0, (t - splashT - BAG_DELAY) / BAG_TIME)) : 0;
     cm.setRecovery({ burn: o.burn ?? 0, charred: fbcOff, fbcOff, bags: inflate * inflate * (3 - 2 * inflate) });
-    chutes.set(after(drogueT) && !after(mainT), after(mainT) && !splashed ? Math.min(1, (t - mainT) / MAIN_OPEN) : 0, o.inside);
+    // （主を開いた時刻ちょうども、開き始めの形で出す。0 だと、減速用も主も出ない瞬間ができる）
+    chutes.set(after(drogueT) && !after(mainT), after(mainT) && !splashed ? Math.min(1, Math.max(1e-6, (t - mainT) / MAIN_OPEN)) : 0, o.inside);
+    // 束は、傾いて吊られた機体に引きずられず、吊りひもの向きに沿う（o.chuteQ: 機体の座標での回転。取り付け点のまわりに回す）
+    if (o.chuteQ) chutes.group.quaternion.copy(o.chuteQ); else chutes.group.quaternion.identity();
     restore(cm.part);
     if (splashed) {
       const rock = rockAt(o.time ?? 0);
