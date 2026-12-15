@@ -455,7 +455,10 @@ function textures() {
 // ---------------------------------------------------------------------------
 const SW = 640, SCREEN_H = 480;       // 画面 1 枚の画素数
 const MONO = '"DejaVu Sans Mono", "Liberation Mono", Consolas, "Courier New", monospace';
-const C_TEXT = '#e8eef2', C_DIM = '#8fa0ae', C_GREEN = '#4ee08a', C_CYAN = '#5ccbf5', C_AMBER = '#ffbe4a', C_LINE = 'rgba(150,170,186,0.45)';
+// 配色: 実機の写真（art002e004439。機内灯を消した時の計器盤）では、画面は黒い地に緑の文字と表で、見出しは明るい緑の
+// 塗りの帯、姿勢の計器だけが白っぽい丸。それに寄せて緑の濃淡を主にし、橙は注意（噴射中・加速度が高い）にだけ使う（推定）
+const C_TEXT = '#a9f7b8', C_DIM = '#3fa862', C_GREEN = '#5cf07e', C_CYAN = '#d2ffd9', C_AMBER = '#ffbe4a', C_LINE = 'rgba(70,190,110,0.5)';
+const C_BAND = '#2f9a52';               // 見出しの帯と、選んでいる頁のキーの塗り（黒い文字を載せる）
 const FT = 0.3048, NM = 1852;
 // 段階の表示（親が渡す phaseId から）: [画面上部の短い表示, 航法の画面の長い表示]
 const PHASES = {
@@ -483,17 +486,16 @@ const SOFTKEYS = ['FLT', 'TRAJ', 'SYS', 'ECLSS', 'EPS', 'PROP', 'COMM', 'C&W'];
 function frame(ctx, group, page, d, active) {
   ctx.fillStyle = '#020304'; ctx.fillRect(0, 0, SW, SCREEN_H);
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#10161b'; ctx.fillRect(0, 0, SW, 36);
-  ctx.strokeStyle = C_LINE; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0, 36.5); ctx.lineTo(SW, 36.5); ctx.stroke();
-  txt(ctx, group, 12, 19, 19, C_DIM); txt(ctx, page, 12 + ctx.measureText(group + ' ').width, 19, 19, C_CYAN);
-  txt(ctx, phaseOf(d)[0], SW / 2 - 28, 19, 19, C_AMBER, 'center');
-  txt(ctx, 'MET', SW - 228, 19, 16, C_DIM); txt(ctx, fmtMet(d.met), SW - 12, 19, 19, C_GREEN, 'right');
+  ctx.fillStyle = C_BAND; ctx.fillRect(0, 0, SW, 36);
+  txt(ctx, group, 12, 19, 19, '#04140a'); txt(ctx, page, 12 + ctx.measureText(group + ' ').width, 19, 19, '#000');
+  txt(ctx, phaseOf(d)[0], SW / 2 - 28, 19, 19, '#000', 'center');
+  txt(ctx, 'MET', SW - 228, 19, 16, '#04140a'); txt(ctx, fmtMet(d.met), SW - 12, 19, 19, '#000', 'right');
   const kw = SW / SOFTKEYS.length;
   SOFTKEYS.forEach((k, i) => {
     const on = i === active;
-    ctx.fillStyle = on ? '#12313d' : '#0b0f12'; ctx.fillRect(i * kw + 2, SCREEN_H - 30, kw - 4, 28);
-    ctx.strokeStyle = on ? C_CYAN : C_LINE; ctx.lineWidth = 1.2; ctx.strokeRect(i * kw + 2.5, SCREEN_H - 29.5, kw - 5, 27);
-    txt(ctx, k, i * kw + kw / 2, SCREEN_H - 15, 15, on ? C_CYAN : C_DIM, 'center');
+    ctx.fillStyle = on ? C_BAND : '#030a05'; ctx.fillRect(i * kw + 2, SCREEN_H - 30, kw - 4, 28);
+    ctx.strokeStyle = on ? C_GREEN : C_LINE; ctx.lineWidth = 1.2; ctx.strokeRect(i * kw + 2.5, SCREEN_H - 29.5, kw - 5, 27);
+    txt(ctx, k, i * kw + kw / 2, SCREEN_H - 15, 15, on ? '#000' : C_DIM, 'center');
   });
 }
 /** 左の画面（DU1、船長の前）: 姿勢指示器と、速さ・高度・加速度 */
@@ -505,23 +507,24 @@ function drawFlight(ctx, d) {
   ctx.translate(cx, cy); ctx.rotate(-(d.roll || 0));
   const pp = 3.0;                                              // 1° あたりの画素
   const off = (d.pitch || 0) * 180 / Math.PI * pp;
-  ctx.fillStyle = '#1b5f9c'; ctx.fillRect(-400, -800 + off, 800, 800);
-  ctx.fillStyle = '#6a4a25'; ctx.fillRect(-400, off, 800, 800);
-  ctx.strokeStyle = '#f2f7ff'; ctx.lineWidth = 2;
+  // 姿勢の球: 写真では白っぽい丸に見えるので、上を明るい灰、下を暗めの灰にし、目盛りは黒（色は推定）
+  ctx.fillStyle = '#c9c8b9'; ctx.fillRect(-400, -800 + off, 800, 800);
+  ctx.fillStyle = '#6b6858'; ctx.fillRect(-400, off, 800, 800);
+  ctx.strokeStyle = '#121612'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(-400, off); ctx.lineTo(400, off); ctx.stroke();
   for (let a = -90; a <= 90; a += 10) {
     if (a === 0) continue;
     const y = off - a * pp, wl = a % 30 === 0 ? 54 : 30;
     ctx.beginPath(); ctx.moveTo(-wl, y); ctx.lineTo(wl, y); ctx.stroke();
-    if (a % 30 === 0) { txt(ctx, String(Math.abs(a)), -wl - 20, y, 14, '#f2f7ff', 'center'); txt(ctx, String(Math.abs(a)), wl + 20, y, 14, '#f2f7ff', 'center'); }
+    if (a % 30 === 0) { txt(ctx, String(Math.abs(a)), -wl - 20, y, 14, '#121612', 'center'); txt(ctx, String(Math.abs(a)), wl + 20, y, 14, '#121612', 'center'); }
   }
   ctx.restore();
-  ctx.strokeStyle = '#dfe6ec'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = C_TEXT; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
   // 機体の印と、ロールの目盛り
-  ctx.strokeStyle = '#ffd23a'; ctx.lineWidth = 4;
+  ctx.strokeStyle = '#d4630f'; ctx.lineWidth = 4;              // 明るい球の上でも読める、濃い橙
   ctx.beginPath(); ctx.moveTo(cx - 62, cy); ctx.lineTo(cx - 22, cy); ctx.lineTo(cx - 11, cy + 11); ctx.moveTo(cx + 62, cy); ctx.lineTo(cx + 22, cy); ctx.lineTo(cx + 11, cy + 11); ctx.stroke();
-  ctx.fillStyle = '#ffd23a'; ctx.fillRect(cx - 3, cy - 3, 6, 6);
-  ctx.strokeStyle = '#dfe6ec'; ctx.lineWidth = 2;
+  ctx.fillStyle = '#d4630f'; ctx.fillRect(cx - 3, cy - 3, 6, 6);
+  ctx.strokeStyle = C_TEXT; ctx.lineWidth = 2;
   for (const a of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) {
     const t = (a - 90) * Math.PI / 180, l = a % 30 === 0 ? 13 : 7;
     ctx.beginPath(); ctx.moveTo(cx + Math.cos(t) * (R + 2), cy + Math.sin(t) * (R + 2)); ctx.lineTo(cx + Math.cos(t) * (R + 2 + l), cy + Math.sin(t) * (R + 2 + l)); ctx.stroke();
@@ -552,7 +555,7 @@ function drawFlight(ctx, d) {
 /** 中央の画面（DU2）: 段階・経過時間・地球と月までの距離・軌道の図 */
 function drawMission(ctx, d) {
   frame(ctx, 'NAV', 'TRAJ', d, 1);
-  txt(ctx, 'PHASE', 16, 66, 15, C_DIM); txt(ctx, phaseOf(d)[1], 16, 96, 28, C_AMBER);
+  txt(ctx, 'PHASE', 16, 66, 15, C_DIM); txt(ctx, phaseOf(d)[1], 16, 96, 28, C_CYAN);
   txt(ctx, 'MET', SW - 16, 66, 15, C_DIM, 'right'); txt(ctx, fmtMet(d.met), SW - 16, 96, 28, C_GREEN, 'right');
   ctx.strokeStyle = C_LINE; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(12, 122.5); ctx.lineTo(SW - 12, 122.5); ctx.stroke();
   const rowAt = (y, label, value, unit) => {
@@ -566,13 +569,13 @@ function drawMission(ctx, d) {
   ctx.beginPath(); ctx.moveTo(12, 294.5); ctx.lineTo(SW - 12, 294.5); ctx.stroke();
   // 軌道の図: 左に地球、右に月。その間の、地球からの距離の割合の所に機体の印
   const x0 = 84, x1 = SW - 84, y = 362;
-  ctx.strokeStyle = 'rgba(143,160,174,0.7)'; ctx.setLineDash([6, 6]); ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke(); ctx.setLineDash([]);
-  ctx.fillStyle = '#2f7fd6'; ctx.beginPath(); ctx.arc(x0, y, 24, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#b9bdc4'; ctx.beginPath(); ctx.arc(x1, y, 10, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = C_LINE; ctx.setLineDash([6, 6]); ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = C_BAND; ctx.beginPath(); ctx.arc(x0, y, 24, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = C_TEXT; ctx.beginPath(); ctx.arc(x1, y, 10, 0, Math.PI * 2); ctx.fill();
   const f = dE + dM > 0 ? Math.min(1, Math.max(0, dE / (dE + dM))) : 0;
   const xs = x0 + (x1 - x0) * f;
-  ctx.fillStyle = C_AMBER; ctx.beginPath(); ctx.moveTo(xs, y - 20); ctx.lineTo(xs - 9, y - 37); ctx.lineTo(xs + 9, y - 37); ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = C_AMBER; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(xs, y - 20); ctx.lineTo(xs, y + 12); ctx.stroke();
+  ctx.fillStyle = C_CYAN; ctx.beginPath(); ctx.moveTo(xs, y - 20); ctx.lineTo(xs - 9, y - 37); ctx.lineTo(xs + 9, y - 37); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = C_CYAN; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(xs, y - 20); ctx.lineTo(xs, y + 12); ctx.stroke();
   txt(ctx, 'EARTH', x0, y + 44, 15, C_DIM, 'center'); txt(ctx, 'MOON', x1, y + 44, 15, C_DIM, 'center');
   txt(ctx, `${(f * 100).toFixed(1)} %`, Math.min(x1 - 70, Math.max(x0 + 70, xs)), y + 30, 16, C_TEXT, 'center');
 }
@@ -584,10 +587,10 @@ function drawSystems(ctx, d, time) {
   const rows = [
     ['ECLSS', 'CABIN PRESS', 14.7 + wob(1, 0.02), 'PSIA', 1, 0.92, C_GREEN],
     ['', 'PPO2', 3.08 + wob(2, 0.012), 'PSIA', 2, 0.7, C_GREEN],
-    ['', 'PPCO2', 2.4 + wob(3, 0.15), 'MMHG', 1, 0.3, C_CYAN],
-    ['', 'CABIN TEMP', 72.3 + wob(4, 0.4), 'DEG F', 1, 0.55, C_CYAN],
+    ['', 'PPCO2', 2.4 + wob(3, 0.15), 'MMHG', 1, 0.3, C_GREEN],
+    ['', 'CABIN TEMP', 72.3 + wob(4, 0.4), 'DEG F', 1, 0.55, C_GREEN],
     ['EPS', 'BUS LOAD', 6.2 + wob(5, 0.25), 'KW', 2, 0.62, C_GREEN],
-    ['PROP', 'SM PROP', Math.max(8, 100 - met / 86400 * 4.2 - (met > 90000 ? 38 : 0)), 'PCT', 0, null, C_AMBER],
+    ['PROP', 'SM PROP', Math.max(8, 100 - met / 86400 * 4.2 - (met > 90000 ? 38 : 0)), 'PCT', 0, null, C_GREEN],
   ];
   rows.forEach(([grp, label, v, unit, dig, frac, color], i) => {
     const y = 66 + i * 46;
@@ -1190,7 +1193,8 @@ export function createCockpit() {
   // 白い内壁どうしの照り返しの代わりの、ごく弱い全体の光（灯りの届かない面が真っ黒に沈まないように）
   const fill = new THREE.HemisphereLight(0xfff6ea, 0x8c9098, 0.07);
   cabin.add(fill);
-  const screenGlow = new THREE.PointLight(0x9fd0ff, 0.1, 2.5, 2);
+  // 画面の光（写真では、消灯した機内の面が緑に照る）。濃い緑にすると、機内灯の下でも壁全体が緑がかるので、薄めの緑
+  const screenGlow = new THREE.PointLight(0xc4efcf, 0.1, 2.5, 2);
   screenGlow.position.set(0, 1.3, -0.8);
   cabin.add(screenGlow);
   // 窓から入った太陽の光の照り返し（内壁に当たった光が、機内全体をほんのり明るくする）
