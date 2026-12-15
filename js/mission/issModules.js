@@ -1444,6 +1444,39 @@ export function createStationInterior() {
       const d = 0.4, o = FQ.at(sb, HW - d / 2, -0.56);
       B.olive.add(stowBag(0.5, 0.44, d, 0.07, bagShape), new THREE.Matrix4().makeBasis(ex, FQ.w, ez).setPosition(o));
       light.shadow(FQ.at(sb, HW, -0.56), ez, 0.5, 0.44, 0.19, 1.12, 0.065);
+      // 右の壁の手前の上: 灰色の金属の棚（壁から張り出す板と、前の縁の柱）に、白い荷袋。天井の角にも袋を 1 つ
+      const s0 = qS0 + 0.33;
+      box(B.gray, FQ.at(s0, HW - 0.16, 0.29), 0.32, 0.025, 0.5);      // 板（軸は世界の軸と同じ向きなので、回さない）
+      for (const s of [s0 - 0.24, s0 + 0.24]) box(B.gray, FQ.at(s, HW - 0.31, 0.52), 0.03, 0.55, 0.03);
+      cargo(FQ.at(s0, HW, 0.48), ex, FQ.w, ez, 0.42, 0.34, 0.24);
+      bag(FQ, s0, 3, [0.42, 0.28, 0.2]);
+    }
+    // 床の、宇宙服の間の帯の束（写真 iss058e015358 の床: ベージュの帯と金具を絡めた山）。決まった乱数で、平たい帯を重ねる
+    {
+      const rq = rng(907), up = FQ.w;
+      // 山のまん中ほど高く積む。平たい帯の上に、たるんで弧を描く帯を絡める
+      const heap = (k) => { const r = Math.sqrt(rq()) * k, q = rq() * 2 * Math.PI; return [r * Math.cos(q), r * Math.sin(q), r / k]; };
+      for (let i = 0; i < 22; i++) {
+        const [ds, da, e] = heap(0.24);
+        const p0 = FQ.at(sm + 0.15 + ds, da * 0.8, -HW + 0.01), q = rq() * 2 * Math.PI, len = 0.12 + rq() * 0.14;
+        const p1 = p0.clone().addScaledVector(FQ.u, Math.cos(q) * len).addScaledVector(FQ.v, Math.sin(q) * len);
+        cable(B.hood, p0, p1, up.clone().multiplyScalar(0.03 + 0.09 * (1 - e) * rq()), 0.009);
+      }
+      for (let i = 0; i < 30; i++) {
+        const [ds, da, e] = heap(0.3);
+        const s = sm + 0.15 + ds, a = da * 0.8, h = -HW + 0.006 + i * 0.0025 + 0.03 * (1 - e) * rq();
+        const t = rq() * Math.PI, len = 0.12 + rq() * 0.14, wd = 0.03;
+        const d = FQ.u.clone().multiplyScalar(Math.cos(t)).addScaledVector(FQ.v, Math.sin(t));
+        const n = FQ.u.clone().multiplyScalar(-Math.sin(t)).addScaledVector(FQ.v, Math.cos(t));
+        const c = FQ.at(s, a, h);
+        const P = (x, y) => c.clone().addScaledVector(d, x * len / 2).addScaledVector(n, y * wd / 2);
+        quad(B.hood, P(-1, -1), P(1, -1), P(1, 1), P(-1, 1), undefined, up);
+        if (i % 3 === 0) box(B.metal, c.clone().addScaledVector(d, len / 2).addScaledVector(up, 0.008), 0.035, 0.012, 0.035);
+      }
+      for (const [s, a] of [[sm + 0.3, -0.12], [sm - 0.05, 0.1]]) {
+        B.metal.add(new THREE.CylinderGeometry(0.03, 0.03, 0.2, 14), new THREE.Matrix4().compose(FQ.at(s, a, -HW + 0.04),
+          new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), FQ.u.clone().multiplyScalar(0.8).addScaledVector(FQ.v, a > 0 ? 0.6 : -0.6)), V(1, 1, 1)));
+      }
     }
     // 隔壁のわきの操作盤（写真 s104e5078 の、口の左の、表示と押しボタンの盤）
     // （向きの 3 本は右手系。手すり（口の両わき、高さ ±0.3 m）の上に置く）
