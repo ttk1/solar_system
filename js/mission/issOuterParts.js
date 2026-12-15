@@ -226,6 +226,6 @@ export function fittings(b, m, lo, hi, r, angles, russian = false) {
 // ドッキング口に向かって細くなる肩の縁。管のように丸くせず、帯の両側に面を取る。
 export function rim(b, m, h, r, color = silver) {
   const start = b.p.length;
-  b.add(revolve([[r - 0.04, h - 0.08], [r + 0.048, h - 0.035], [r + 0.048, h + 0.035], [r - 0.04, h + 0.08]], { seg: 28 }), m);
+  b.add(revolve([[r - 0.04, h - 0.08], [r + 0.048, h - 0.035], [r + 0.048, h + 0.035], [r - 0.04, h + 0.08]], { seg: 64 }), m);
   b.paint(start, color);
 }

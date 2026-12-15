@@ -106,7 +106,7 @@ function axisMatrix(axis, c1, c2) {
 //               向きは、軸が X のモジュールでは 0 = 地球の側、π/2 = 右舷、π = 天頂、3π/2 = 左舷。
 //               軸が Z のモジュールでは 0 = 前、π/2 = 地球の側、π = 後ろ、3π/2 = 天頂
 function pod(b, axis, a0, a1, r, c1, c2, { end0 = 1.1, end1 = 1.1, cone = 0.7, tile = 4, cap0 = true, cap1 = true, holes = null } = {}) {
-  const m = axisMatrix(axis, c1, c2), seg = holes ? 56 : 28;
+  const m = axisMatrix(axis, c1, c2), seg = holes ? 72 : 64;   // 寄って見ても、円の縁と円錐が角張って見えない数
   const start = b.p.length;
   if (cap0) b.add(revolve([[0, a0], [end0, a0]], { seg }), m);
   b.add(revolve([[end0, a0], [r, a0 + cone]], { seg, tile }), m);
@@ -162,7 +162,7 @@ function holedCylinder(r, y0, y1, seg, tile, holes) {
 }
 /** モジュールのまわりの輪（結合部のフランジ・補強の帯） */
 function band(b, axis, a, r, c1, c2, t = 0.07) {
-  const g = new THREE.TorusGeometry(r, t, 4, 28);
+  const g = new THREE.TorusGeometry(r, t, 4, 64);
   if (axis === 'x') b.add(g, TRS(a, c1, c2, 0, H, 0));
   else if (axis === 'z') b.add(g, TRS(c1, c2, a));
   else b.add(g, TRS(c1, a, c2, H, 0, 0));
@@ -217,17 +217,17 @@ export function createIss() {
     for (const x of [lo + inset, hi - inset]) rim(D, along, x, 2.135);
   }
   // 結合アダプター（PMA。黒い円錐）
-  DK.add(revolve([[1.0, X.pma1[0]], [0.75, X.pma1[0] + 0.5], [1.1, X.pma1[1]]], { seg: 20 }), axisMatrix('x', Y0, 0));
-  DK.add(revolve([[1.1, X.pma2[0]], [0.75, X.pma2[1] - 0.5], [0.85, X.pma2[1]]], { seg: 20 }), axisMatrix('x', Y0 + 0.2, 0));
+  DK.add(revolve([[1.0, X.pma1[0]], [0.75, X.pma1[0] + 0.5], [1.1, X.pma1[1]]], { seg: 48 }), axisMatrix('x', Y0, 0));
+  DK.add(revolve([[1.1, X.pma2[0]], [0.75, X.pma2[1] - 0.5], [0.85, X.pma2[1]]], { seg: 48 }), axisMatrix('x', Y0 + 0.2, 0));
   band(T, 'x', X.pma2[1], 0.85, Y0 + 0.2, 0, 0.08);
   // 国際ドッキングアダプター（IDA。商業乗員輸送機が着く口）: 白い短い筒と、先の灰色の輪（大きさは推定: 長さ 1.1 m、直径 1.6 m）
   const ida = (S, axis, a0, dir, c1, c2) => {
     const a1 = a0 + dir * 1.1, m = axisMatrix(axis, c1, c2), lo = Math.min(a0, a1), hi = Math.max(a0, a1);
     const rr = dir > 0 ? [[0.85, lo], [0.8, lo + 0.25], [0.8, hi - 0.25], [0.7, hi]] : [[0.7, lo], [0.8, lo + 0.25], [0.8, hi - 0.25], [0.85, hi]];
-    S.W.add(revolve(rr, { seg: 24 }), m);
+    S.W.add(revolve(rr, { seg: 48 }), m);
     // IDA の黒い縁は輪とまとめ、PMA の黒い円錐には移設の前後で同じ材質を使う。
     const start = S.T.p.length;
-    S.T.add(revolve(dir > 0 ? [[0.7, hi], [0.5, hi]] : [[0.5, lo], [0.7, lo]], { seg: 24 }), m);
+    S.T.add(revolve(dir > 0 ? [[0.7, hi], [0.5, hi]] : [[0.5, lo], [0.7, lo]], { seg: 48 }), m);
     S.T.paint(start, 0x202328);
     band(S.T, axis, a0 + dir * 0.85, 0.82, c1, c2, 0.06);
     band(S.T, axis, a1, 0.72, c1, c2, 0.05);
@@ -242,11 +242,11 @@ export function createIss() {
   // PMA-3: 2017-03-26 まではトランクウィリティの外側の端、その後はハーモニーの天頂。その先に、2019 年から IDA-3
   {
     const S = part(DATES.pma3);
-    S.DK.add(revolve([[1.1, Y0 + 2.2], [0.75, Y0 + 4.0], [0.85, Y0 + 4.5]], { seg: 20 }), axisMatrix('y', HARMONY_X, 0));
+    S.DK.add(revolve([[1.1, Y0 + 2.2], [0.75, Y0 + 4.0], [0.85, Y0 + 4.5]], { seg: 48 }), axisMatrix('y', HARMONY_X, 0));
     band(S.T, 'y', Y0 + 4.5, 0.85, HARMONY_X, 0, 0.08);
     ida(part(DATES.ida3), 'y', Y0 + 4.5, 1, HARMONY_X, 0);
     const O = part(-Infinity, DATES.pma3);
-    O.DK.add(revolve([[0.85, Z.node3[0] - 2.3], [0.75, Z.node3[0] - 1.8], [1.1, Z.node3[0]]], { seg: 20 }), axisMatrix('z', UNITY_X, Y0));
+    O.DK.add(revolve([[0.85, Z.node3[0] - 2.3], [0.75, Z.node3[0] - 1.8], [1.1, Z.node3[0]]], { seg: 48 }), axisMatrix('z', UNITY_X, Y0));
     band(O.T, 'z', Z.node3[0] - 2.3, 0.85, UNITY_X, Y0, 0.08);
   }
 
@@ -298,7 +298,7 @@ export function createIss() {
   // 民間のエアロック「ビショップ」（トランクウィリティの外側の端。釣り鐘の形。2020-12 から）。大きさは写真からの推定
   {
     const S = part(DATES.bishop), e = Z.node3[0];
-    S.W.add(revolve([[0, e - 1.9], [0.75, e - 1.85], [1.0, e - 1.4], [1.03, e]], { seg: 24, smooth: true }), axisMatrix('z', UNITY_X, Y0));
+    S.W.add(revolve([[0, e - 1.9], [0.75, e - 1.85], [1.0, e - 1.4], [1.03, e]], { seg: 48, smooth: true }), axisMatrix('z', UNITY_X, Y0));
   }
   // 多目的補給モジュール「レオナルド」（PMM。長さ 21.7 ft = 6.61 m、外径 14.76 ft = 4.50 m）:
   // 2011-03-01 からユニティの地球の側、2015-05-27 からトランクウィリティの前の口
@@ -307,8 +307,8 @@ export function createIss() {
   // 膨らませたモジュール BEAM（後ろの口。白い布。長さ 13.2 ft = 4.02 m、直径 10.6 ft = 3.23 m。2016-04-16 から）
   {
     const S = part(DATES.beam), a = UNITY_X - 6.42;
-    S.FB.add(revolve([[0.9, a], [1.55, a + 0.5], [1.615, a + 1.4], [1.6, a + 3.0], [1.0, a + 4.02]], { seg: 28, smooth: true }), axisMatrix('x', Y0, NODE3_Z));
-    S.FB.add(revolve([[0, a], [0.9, a]], { seg: 28 }), axisMatrix('x', Y0, NODE3_Z));
+    S.FB.add(revolve([[0.9, a], [1.55, a + 0.5], [1.615, a + 1.4], [1.6, a + 3.0], [1.0, a + 4.02]], { seg: 48, smooth: true }), axisMatrix('x', Y0, NODE3_Z));
+    S.FB.add(revolve([[0, a], [0.9, a]], { seg: 48 }), axisMatrix('x', Y0, NODE3_Z));
     // 布の継ぎ目（周の帯）
     for (const d of [1.0, 2.0, 3.0]) band(S.FB, 'x', a + d, 1.6, Y0, NODE3_Z, 0.025);
   }
@@ -316,7 +316,17 @@ export function createIss() {
   // （ESA の諸元。円筒の部分 0.75 m ＋ 窓の並ぶ六角錐台 0.75 m。円筒と錐台の割合は写真からの推定）
   {
     const cx = UNITY_X, cz = NODE3_Z, yTop = Y0 - 2.2, yMid = yTop - 0.75, yBot = yMid - 0.75;
-    P.add(revolve([[1.2, yMid], [1.48, yMid + 0.1], [1.48, yTop]], { seg: 24 }), axisMatrix('y', cx, cz));
+    // 円筒の部分は、トランクウィリティの丸い外壁の中まで伸ばす（外壁は軸に沿って見ると円なので、円筒の横の側（±X）では
+    // 外壁が 0.66 m 高い。円筒を yTop で切ると、そこにすき間が開いて、キューポラが外壁から浮いて見えた）。
+    // 外壁との境目は、まわりから届く光が遮られるぶん暗くする
+    {
+      const start = P.p.length, hullR = 2.135;
+      P.add(revolve([[1.2, yMid], [1.48, yMid + 0.1], [1.48, yTop - 0.3], [1.48, yTop], [1.48, Y0 - 1.45]], { seg: 64 }), axisMatrix('y', cx, cz));
+      P.paint(start, 0xffffff, (x, y) => {
+        const dx = Math.min(hullR, Math.abs(x - cx)), hull = Y0 - Math.sqrt(hullR * hullR - dx * dx);
+        return 0.5 + 0.5 * Math.min(1, Math.max(0, (hull - y) / 0.45));
+      });
+    }
     // 枠は白い断熱材で覆う（写真 iss028e016246）。布の絵は m の単位で貼る。角は、縫い合わせて丸くふくらんだ形
     const frame = new THREE.CylinderGeometry(1.42, 0.78, 0.75, 6, 1, true).toNonIndexed();
     frame.computeVertexNormals();
@@ -441,14 +451,14 @@ export function createIss() {
 
   // ---- ロシア側 ----
   // ザーリャ（41.2 ft = 12.56 m、直径 13.5 ft = 4.11 m）: 前の端（結合部の側）がやや細い
-  RU.add(revolve([[0, X.zarya[0]], [1.3, X.zarya[0]]], { seg: 24 }), axisMatrix('x', Y0, 0));
-  RU.add(revolve([[1.3, X.zarya[0]], [2.055, X.zarya[0] + 0.8], [2.055, X.zarya[1] - 3.2], [1.45, X.zarya[1] - 2.4], [1.45, X.zarya[1] - 0.4], [1.1, X.zarya[1]]], { seg: 24, tile: 2.4 }), axisMatrix('x', Y0, 0));
+  RU.add(revolve([[0, X.zarya[0]], [1.3, X.zarya[0]]], { seg: 48 }), axisMatrix('x', Y0, 0));
+  RU.add(revolve([[1.3, X.zarya[0]], [2.055, X.zarya[0] + 0.8], [2.055, X.zarya[1] - 3.2], [1.45, X.zarya[1] - 2.4], [1.45, X.zarya[1] - 0.4], [1.1, X.zarya[1]]], { seg: 48, tile: 2.4 }), axisMatrix('x', Y0, 0));
   for (const d of [1.8, 4.3, 6.8]) band(T, 'x', X.zarya[0] + d, 2.075, Y0, 0, 0.04);
   // ズヴェズダ（43 ft = 13.11 m、直径 13.5 ft）: 後ろから、ドッキング口 → 太い区画 → 細い区画 → 球形の結合部
   // （区画の長さの割合は、天頂の側から撮った写真の見た目からの推定）
   const zv = X.zvezda[0], ZV_NODE = X.zvezda[1] - 1.1;
-  RU.add(revolve([[0, zv], [0.65, zv]], { seg: 24 }), axisMatrix('x', Y0, 0));
-  RU.add(revolve([[0.65, zv], [0.65, zv + 0.45], [2.07, zv + 1.0], [2.07, zv + 7.0], [1.45, zv + 7.6], [1.45, zv + 11.1]], { seg: 24, tile: 2.4 }), axisMatrix('x', Y0, 0));
+  RU.add(revolve([[0, zv], [0.65, zv]], { seg: 48 }), axisMatrix('x', Y0, 0));
+  RU.add(revolve([[0.65, zv], [0.65, zv + 0.45], [2.07, zv + 1.0], [2.07, zv + 7.0], [1.45, zv + 7.6], [1.45, zv + 11.1]], { seg: 48, tile: 2.4 }), axisMatrix('x', Y0, 0));
   band(DK, 'x', zv + 0.2, 0.68, Y0, 0, 0.07);
   RU.add(new THREE.SphereGeometry(1.1, 20, 14), TRS(ZV_NODE, Y0, 0));
   for (const d of [2.5, 4.4, 6.3]) band(T, 'x', zv + d, 2.09, Y0, 0, 0.04);
@@ -501,7 +511,7 @@ export function createIss() {
   // ナウカ（ズヴェズダの地球の側。43 ft = 13.1 m。2021-07-29 から）と、その先の結合部プリチャル（直径 約 3.3 m。2021-11-26 から）
   {
     const S = part(DATES.nauka), NX = ZV_NODE;
-    S.RU.add(revolve([[0.8, Y0 - 14.2], [2.05, Y0 - 13.4], [2.05, Y0 - 7.4], [1.45, Y0 - 6.6], [1.45, Y0 - 2.2], [1.0, Y0 - 1.1]], { seg: 24, tile: 2.4 }), axisMatrix('y', NX, 0));
+    S.RU.add(revolve([[0.8, Y0 - 14.2], [2.05, Y0 - 13.4], [2.05, Y0 - 7.4], [1.45, Y0 - 6.6], [1.45, Y0 - 2.2], [1.0, Y0 - 1.1]], { seg: 48, tile: 2.4 }), axisMatrix('y', NX, 0));
     for (const d of [8.6, 10.6, 12.4]) band(S.T, 'y', Y0 - d, 2.07, NX, 0, 0.04);
     const down = axisMatrix('y', NX, 0);
     fittings(S.D, down, Y0 - 13.35, Y0 - 7.48, 2.05, diagonal, true);
