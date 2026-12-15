@@ -106,6 +106,7 @@ H の ISS の軌道は、作った日の 約 4 週間先までしか無く、予
 | M-RS・M-PO・M-PI | NASA の各モジュールのページ（ラスヴェット・ポイスク・ピアース）— https://www.nasa.gov/international-space-station/rassvet-mini-research-module/ 、https://www.nasa.gov/international-space-station/poisk-mini-research-module-2-yezof/ 、https://www.nasa.gov/international-space-station/pirs-docking-compartment/ |
 | M-PMM・M-BEAM・M-Q・M-COL | NASA の各モジュールのページ（PMM・BEAM・クエスト・コロンバス）— https://www.nasa.gov/international-space-station/permanent-multipurpose-module/ 、https://www.nasa.gov/international-space-station/bigelow-expandable-activity-module-beam/ 、https://www.nasa.gov/mission_pages/station/structure/elements/joint-quest-airlock 、https://nasa.gov/international-space-station/columbus-laboratory-module |
 | J | JAXA「きぼう」の船内実験室・船内保管室・船外実験プラットフォーム — https://iss.jaxa.jp/kibo/about/kibo/jpm/ 、https://iss.jaxa.jp/kibo/about/kibo/jlp/ 、https://iss.jaxa.jp/kibo/about/kibo/jef/ 。船外実験プラットフォームの実験装置の標準の大きさと、2016-02 の構成の写真 — https://iss.jaxa.jp/en/kiboexp/ef/ （2026-12-16 に確かめた） |
+| J2 | JAXA「KIBO Exposed Facility User Handbook」— https://iss.jaxa.jp/kibo/library/fact/data/JFE_HDBK_all_E.pdf 。取り付け口 12 の並び（Fig 2.2.1-1、上から見た図。進行方向の側が #1・3・5・7、後ろの側が #2・4・6・8、先の端が #9・10、上の面が #11・12）と、系の機器の置き場（#7 通信のアンテナ、#10 HTV の船外パレット、#12 は入れ替えの時の仮置き場）。図は画像にできなかったので、PDF の描画命令から番号の文字の座標を読んだ（2026-12-16） |
 | DLR | DLR（ドイツ航空宇宙センター）「Data and modules」（トラスの区画の長さ）— https://www.dlr.de/en/research-and-transfer/projects-and-missions/iss/data-and-modules 。表には明らかな誤記（P1 の打ち上げが 2022 年、S5 が S1 と同じ長さなど）があるので、NASA・JAXA のページに値のある所は、そちらを使った |
 | B-PMA3・B-IDA | NASA のブログ「Weekend Robotics Work Sets Up Thursday Spacewalk」（2017-03-27。PMA-3 を前日の日曜に移した）— https://www.nasa.gov/blogs/spacestation/2017/03/27/weekend-robotics-work-sets-up-thursday-spacewalk/ 、「Watch Spacewalkers Install New Commercial Docking Port on NASA TV」（2019-08-20。IDA-3 を 8 月 21 日の船外活動で取り付ける予定、IDA-2 は 2016 年の夏に取り付け）— https://www.nasa.gov/blogs/spacestation/2019/08/20/watch-spacewalkers-install-new-commercial-docking-port-on-nasa-tv/ |
 | CS | collectSPACE（報道。二次資料）「プリチャル」の到着の記事（大きさと、ナウカの地球の側の口）— https://www.collectspace.com/news/news-112621a-prichal-nodal-module-space-station.html |
@@ -126,7 +127,7 @@ H の ISS の軌道は、作った日の 約 4 週間先までしか無く、予
 | トランクウィリティ | 長さ 22 ft（6.71 m）、直径 14 ft | **6.71 m（前は 7.3）**、4.27 m（前は 4.48） | M-N3 |
 | きぼう 船内実験室 | 長さ 11.2 m、外径 4.4 m | 同じ | J |
 | きぼう 船内保管室 | 長さ 4.2 m、外径 4.4 m | 4.2 m（前は 4.0） | J |
-| きぼう 船外実験プラットフォーム | 幅 5.0 m・長さ 5.2 m・高さ 3.8 m。装置を付ける場所が 12。装置の標準の大きさ 0.8 × 1.0 × 1.85 m。写真では、装置は縁から外へ横向きに張り出す | 5.0 × 5.2 m、厚さ 1.0 m（推定）。取り付け口 12（長い 2 辺に 4 つずつ、先の端に 2 つ、上の面に 2 つ。並びは推定）、そのうち 9 つの縁に標準の大きさの装置を横向きに付けた | J |
+| きぼう 船外実験プラットフォーム | 幅 5.0 m・長さ 5.2 m・高さ 3.8 m。装置を付ける場所が 12。装置の標準の大きさ 0.8 × 1.0 × 1.85 m。写真では、装置は縁から外へ横向きに張り出す | 5.0 × 5.2 m、厚さ 1.0 m（推定）。取り付け口 12（長い 2 辺に 4 つずつ、先の端に 2 つ、上の面に 2 つ。並びは J2 の図の番号の位置から読んだ）、そのうち 9 つの縁に標準の大きさの装置を横向きに付けた。どの口に何が載っているかは推定 | J、J2 |
 | コロンバス | 長さ 22.6 ft（6.89 m）、直径 14.7 ft（4.48 m） | 同じ | M-COL |
 | PMM（レオナルド） | 長さ 21.7 ft（6.61 m）、外径 14.76 ft（4.50 m） | 同じ | M-PMM |
 | BEAM | 長さ 13.2 ft（4.02 m）、直径 10.6 ft（3.23 m） | 同じ（前は 4.1 m） | M-BEAM |
