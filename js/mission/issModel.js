@@ -481,18 +481,23 @@ export function createIss() {
       };
       for (let k = 0; k < 6; k++) {
         const am = (k + 0.5) * Math.PI / 3, nr = new THREE.Vector3(Math.sin(am), 0, Math.cos(am));
-        // 蝶番: 窓の上の縁より少し上（錐台の上の端の近く）、枠の面の外
-        const yh = yMid - 0.04, Rh = (0.78 + 0.64 * (yh - yBot) / 0.75) * Math.cos(Math.PI / 6) + 0.05;
-        const o = new THREE.Vector3(cx, yh, cz).addScaledVector(nr, Rh);
-        // 開いた戸の、水平からの跳ね上げの角度 [rad]（これより大きいと、円筒の部分の裾の広がりに戸が当たる）
-        const phi = 0.3;
+        // 蝶番: 窓の上の縁の近く（錐台の上の端）の枠から、2 本の腕で円筒の外（半径 1.48 m）まで出した所。写真の戸は、
+        // 円筒の横に沿って斜めに高く立つ（腕の長さと角度は推定）。腕が無いと、跳ね上げた戸が円筒の裾に当たる
+        const yh = yMid - 0.04, Rf = (0.78 + 0.64 * (yh - yBot) / 0.75) * Math.cos(Math.PI / 6) + 0.05;
+        const foot = new THREE.Vector3(cx, yh, cz).addScaledVector(nr, Rf);
+        const o = new THREE.Vector3(cx, yMid + 0.02, cz).addScaledVector(nr, 1.6);
+        // 開いた戸の、水平からの跳ね上げの角度 [rad]（写真の見た目から 約 55°）
+        const phi = 0.96;
         const ey = nr.clone().multiplyScalar(Math.cos(phi)).addScaledVector(up, Math.sin(phi));          // 蝶番から自由な縁へ
         const ez = nr.clone().multiplyScalar(Math.sin(phi)).addScaledVector(up, -Math.cos(phi));         // 窓に向いていた面（外・下向き）
         const ex = new THREE.Vector3().crossVectors(ey, ez);
         // 台形（蝶番の側が広い）。角を少し落とす
         shutter([[-0.5, 0], [0.5, 0], [0.33, 0.72], [-0.33, 0.72]], o, ex, ey, ez);
-        // 蝶番の腕（戸の両わきから、枠へ）
-        for (const s of [-0.42, 0.42]) box(T, ...o.clone().addScaledVector(ex, s).addScaledVector(nr, -0.03).toArray(), 0.05, 0.05, 0.05);
+        // 蝶番の腕（戸の両わきの蝶番から、窓の上の枠へ）
+        for (const s of [-0.42, 0.42]) {
+          T.add(...strut(foot.clone().addScaledVector(ex, s), o.clone().addScaledVector(ex, s), 0.025, 6));
+          box(T, ...o.clone().addScaledVector(ex, s).toArray(), 0.06, 0.06, 0.06);
+        }
       }
       // 真下の丸い窓の戸: 縁の 1 か所（後ろ = −X の側。推定）を蝶番に、ほぼ真下へ垂れるように開く（窓の面から 100°）
       {
