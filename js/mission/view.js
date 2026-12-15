@@ -11,6 +11,7 @@ import { buildMission, phaseAt, missionEvents, padState, flyDebris, R_EARTH, T0,
 import { THREE } from '../render/engine.js';
 import { vecToScene, M2U, U2M } from '../render/coords.js';
 import { airShell } from '../render/planets.js';
+import { track } from '../render/busy.js';
 import { Plasma, plasmaLevel, entryHeat, EsmGlow, descentTime } from './plasma.js';
 import { EARTH, MOON, SUN, BODIES } from '../sim/bodies.js';
 import { YEAR, unixMsToSim } from '../sim/constants.js';
@@ -1017,10 +1018,16 @@ function start(eventId = 'launch') {
   if (building) return;
   toast('アルテミス II の軌道を計算しています…', 8000);
   $('missionStart').disabled = true;
+  // 計算が終わって始めるまでを「途中」と数える（画面の確認が、計算の途中を撮らないように。js/render/busy.js）
+  let finished;
+  track(new Promise(resolve => { finished = resolve; }));
   // 次のフレームで始める（知らせを先に描くため）。計算は 1 秒ほどで、少しずつ進める
-  setTimeout(() => {
+  // 計算の途中で例外になった時も「途中」を終える（数が 0 に戻らないと、画面の確認が上限まで待ってから失敗にする。
+  // 例外そのものは投げ直すので、コンソールのエラーとして見える）
+  const guarded = f => () => { try { f(); } catch (e) { finished(); throw e; } };
+  setTimeout(guarded(() => {
     building = buildMission(sys);
-    const pump = () => {
+    const pump = guarded(() => {
       const t0 = performance.now();
       let r;
       do { r = building.next(); } while (!r.done && performance.now() - t0 < 30);
@@ -1034,9 +1041,10 @@ function start(eventId = 'launch') {
       const L = mission.log;
       toast(`軌道を計算しました（月面から ${Math.round(L.flyby.altitude / 1000).toLocaleString()} km を通過、軌道修正 ${L.otcDv.toFixed(1)} m/s と ${L.rtcDv.toFixed(1)} m/s）`, 6000);
       activate(eventId);
-    };
+      finished();
+    });
     pump();
-  }, 60);
+  }), 60);
 }
 
 function renderSteps() {

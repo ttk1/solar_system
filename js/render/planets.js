@@ -17,6 +17,7 @@ import { bodyMatrix } from '../sim/orientation.js';
 import { DAY } from '../sim/constants.js';
 import { LOGDEPTH_VERT_PARS, LOGDEPTH_VERT, LOGDEPTH_FRAG_PARS, LOGDEPTH_FRAG, NOISE_GLSL } from './engine.js';
 import { M2U, toScene, orientationToQuaternion } from './coords.js';
+import { track } from './busy.js';
 // 月明かり（地球の夜の側の雲と地表を照らす）の強さは js/sim/moonlight.js（満月・満ち欠け・距離の式と出典）、
 // 見た目の持ち上げは sky.js の MOON_LIFT（地表の空・地面と共通）
 import { moonlightRatio } from '../sim/moonlight.js';
@@ -655,7 +656,7 @@ export class Bodies {
   }
 
   _load(url) {
-    if (!this._texCache.has(url)) this._texCache.set(url, loadTexture(url, this.engine.renderer));
+    if (!this._texCache.has(url)) this._texCache.set(url, track(loadTexture(url, this.engine.renderer)));
     return this._texCache.get(url);
   }
   _setMap(i, tex) {

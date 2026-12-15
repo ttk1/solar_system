@@ -13,6 +13,7 @@ import { simToUnixMs } from './sim/constants.js';
 import { moonlightRatio } from './sim/moonlight.js';
 import { THREE } from './render/engine.js';
 import { U2M } from './render/coords.js';
+import { busyCount } from './render/busy.js';
 
 const afterStart = initPanel();
 app.start();
@@ -133,12 +134,28 @@ function missionState() {
 // 確認用（tools/e2e.mjs と、ブラウザのコンソールから使う）
 window.__app = {
   app, mission, iss, issSky,
+  /**
+   * カメラの姿勢（位置・向き・画角・絵の中心のずれ。銀河スケールのカメラと、ISS の船内の目の位置も）を、6 桁に丸めた文字列で。tools/e2e.mjs が、カメラが止まるまで待つのに使う。
+   * 再生中（太陽系か銀河の時間が進んでいる）は、止まらないので null
+   */
+  cameraPose: () => {
+    // 銀河スケールの表示の間は、太陽系の時間は止まっている（frame が進めない）ので、銀河の再生だけを見る
+    if (app.S.galaxy ? app.S.galaxy.playing : app.S.running) return null;
+    const cams = [app.engine.camera, app.engine.localCamera, app.S.galaxy?.camera].filter(Boolean);
+    // 投影の 8・9 番目は、絵の中心のずれ（パネルを避けて寄せる。js/app.js の updateViewShift）。ISS の船内の目の位置も足す
+    // （宇宙のカメラの位置は 1 AU ほどの値なので、6 桁では船内を歩く数 cm の動きが見えない）
+    // 位置（12〜14 番目）は 12 桁: 太陽から 1 AU ほど離れた所では、6 桁だと 1,000 km より小さい動き（天体へ寄っていく最後）が見えない
+    const fmt = (v, i) => +v.toPrecision(i >= 12 && i <= 14 ? 12 : 6);
+    const rows = cams.map(c => [...c.matrixWorld.elements, c.fov, c.projectionMatrix.elements[8], c.projectionMatrix.elements[9]].map(fmt));
+    if (iss.active) rows.push(iss.eyeExact.map(v => +v.toPrecision(6)));
+    return rows.map(r => r.join(',')).join('|');
+  },
   /** いまの状態の要約 */
   state: () => ({
     bodies: BODIES.length, comets: COMETS.length,
     time: new Date(simToUnixMs(app.sys.t)).toISOString(),
     running: app.S.running, speedLog: round(app.S.speedLog, 100), surface: app.S.surface, focus: app.S.focus, hdr: app.engine.hdr,
-    jumping: !!app.S.jump, searching: !!app.S.search,
+    jumping: !!app.S.jump, searching: !!app.S.search, busy: busyCount(), toast: document.getElementById('toast').classList.contains('show'),
     look: { yaw: Math.round(app.S.yaw * 180 / Math.PI), pitch: Math.round(app.S.pitch * 180 / Math.PI), fov: app.S.fov, cameraFov: app.engine.camera.fov },
     mission: mission.active,
     issSky: issSky.state,

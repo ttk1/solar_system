@@ -14,6 +14,8 @@
 //   --wait ミリ秒           --shot の場面で、撮る前に待つ時間（既定 1500）
 //   --size 幅x高さ          画面の大きさ（既定 1280x800）
 //   --state                 撮った時の window.__app.state() を出す（場面の日時・向きを詰める時、check の値を決める時に）
+//   --jobs N                N 個の場面を並べて回す（1〜8、既定 3）。止めた場面は、カメラと絵の中心が止まってから撮る（1 つずつ回した時と同じ絵になるように）
+//   --still                 撮った後も 20 コマ描かせて撮り直し、絵が変わらないかを最後に出す（撮る時の決め方を確かめる時に）
 //
 // 確かめること（どの場面でも）: ページが「準備完了」（<html data-ready="1">）になる、コンソールにエラー・警告が無い、
 // CSP 違反が無い、このサーバー以外への通信が無い。場面ごとの check は、ページの中の window.__app を読んで判定する。
@@ -327,7 +329,17 @@ const SCENES = [
     check: s => (s.iss?.camera === 'inside' && Math.abs(s.iss.eye[2] + 7.41) < 0.02 ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
   { name: 'iss-walk', what: 'ISS 船内: ユニティから「進む」→ 見ている向き（前）へ、道筋の上を進む', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&iplace=node1', wait: 16000,
     // ISS の表示は、データを読んでから始まる。場所に着いたのを見てから、進む入力を入れる
-    before: () => { const t = setInterval(() => { if (window.__app.iss.place === 'node1') { clearInterval(t); window.__app.iss.walk(1); } }, 200); },
+    // 一定の所（x > -6.9 m）を越えたら入力を離す。毎コマ見るので、コマの遅さによらず同じ所で止まる（撮る前の待ちが、止まるのを待つ）
+    before: () => {
+      const iss = window.__app.iss;
+      let on = false;
+      const f = () => {
+        if (!on && iss.place === 'node1') { on = true; iss.walk(1); }
+        if (on && iss.eyeExact[0] > -6.9) { iss.walk(0); return; }
+        requestAnimationFrame(f);
+      };
+      requestAnimationFrame(f);
+    },
     check: s => (s.iss?.camera === 'inside' && s.iss.eye[0] > -7.0 && Math.abs(s.iss.eye[1] + 5) < 1e-6 && Math.abs(s.iss.eye[2]) < 1e-6
       ? null : `進んでいない・道筋から外れた: ${JSON.stringify(s.iss)}`) },
   { name: 'iss-click', what: 'ISS 船内: デスティニーから、奥のハッチの先をクリック → 道筋をたどってハーモニーの中へ進む（ドラッグでは進まない）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&ieye=3.5,-5,0&iaz=0&iel=1.51', wait: 45000,
@@ -335,17 +347,22 @@ const SCENES = [
       const cv = document.querySelector('canvas');
       cv.setPointerCapture = () => {};              // 作りもののポインターは、捕まえられない（例外になる）ので外す
       const send = (type, x, y) => cv.dispatchEvent(new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', button: 0, clientX: x, clientY: y, bubbles: true }));
-      const t = setInterval(() => {
-        const iss = window.__app.iss;
-        if (iss.eye?.[0] !== 3.5) return;
-        clearInterval(t);
-        const x = innerWidth / 2, y = innerHeight / 2, e0 = JSON.stringify(iss.eye);
+      // 押すのは、見ている向き（画面の上の、絵の中心）。絵の中心は、パネルを避けて画面のまん中からずれ、少しずつ寄るので、
+      // カメラとずれが 3 コマ続けて止まってから、投影から求める（画面のまん中を押すと、寄る途中の速さで行き先が変わる）
+      let last = null, same = 0;
+      const f = () => {
+        const iss = window.__app.iss, pose = window.__app.cameraPose();
+        if (iss.eye?.[0] !== 3.5 || pose !== last) { last = pose; same = 0; requestAnimationFrame(f); return; }
+        if (++same < 3) { requestAnimationFrame(f); return; }
+        const P = window.__app.app.engine.camera.projectionMatrix.elements;
+        const x = (1 - P[8]) / 2 * innerWidth, y = (1 + P[9]) / 2 * innerHeight + 60, e0 = JSON.stringify(iss.eye);
         send('pointerdown', x, y); send('pointermove', x + 40, y); send('pointermove', x, y); send('pointerup', x, y);
         setTimeout(() => {
           if (JSON.stringify(iss.eye) !== e0) console.error('ドラッグで進んでしまった');
           send('pointerdown', x, y); send('pointerup', x, y);
         }, 2500);
-      }, 200);
+      };
+      requestAnimationFrame(f);
     },
     check: s => (s.iss?.place === 'node2' && s.iss.eye[0] > 5.1 && Math.abs(s.iss.eye[1] + 5) < 1e-6 && Math.abs(s.iss.eye[2]) < 1e-6 ? null : `進んでいない: ${JSON.stringify(s.iss)}`) },
   { name: 'iss-kibo', what: 'ISS 船内: きぼう（奥の壁に、エアロックと 2 つの窓）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&iplace=jem', wait: 12000,
@@ -392,7 +409,7 @@ for (const name of QUICK) assert.ok(SCENES.some(s => s.name === name), `QUICK �
 
 // ---- 引数 ----
 const args = process.argv.slice(2);
-const opt = { only: null, shots: [], page: 'index.html', evals: [], wait: 1500, size: [1280, 800], list: false };
+const opt = { only: null, shots: [], page: 'index.html', evals: [], wait: 1500, size: [1280, 800], list: false, jobs: 3 };
 for (let i = 0; i < args.length; i++) {
   const a = args[i], next = () => args[++i];
   if (a === '--only') {
@@ -411,6 +428,8 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--size') opt.size = next().split('x').map(Number);
   else if (a === '--list') opt.list = true;
   else if (a === '--state') opt.state = true;
+  else if (a === '--still') opt.still = true;
+  else if (a === '--jobs') { opt.jobs = Number(next()); if (!Number.isInteger(opt.jobs) || opt.jobs < 1 || opt.jobs > 8) { console.error('--jobs は 1〜8'); process.exit(2); } }
   else { console.error(`不明な引数: ${a}`); process.exit(2); }
 }
 if (opt.list) {
@@ -420,6 +439,12 @@ if (opt.list) {
 let scenes = [];
 if (!opt.shots.length || opt.only) scenes = SCENES.filter(s => !opt.only || opt.only.includes(s.name));
 for (const s of opt.shots) scenes.push({ name: s.name, what: 'その場の場面', query: s.query, wait: opt.wait, page: opt.page, evals: opt.evals, adhoc: true });
+// 同じ名前が 2 つあると、並べた時に同じ shots/<名前>.png へ書き合う（--still の <名前>-later.png とも）
+{
+  const files = scenes.flatMap(s => (opt.still ? [s.name, `${s.name}-later`] : [s.name]));
+  const dup = files.filter((f, i) => files.indexOf(f) !== i);
+  if (dup.length) { console.error(`同じ名前の場面がある: ${[...new Set(dup)].join(', ')}`); process.exit(2); }
+}
 
 // ソフトウェア描画で必ず出る、害の無い知らせ
 const EXPECTED = /Automatic fallback to software WebGL|GPU stall due to ReadPixels|GL Driver Message \(OpenGL, Performance/;
@@ -511,6 +536,9 @@ async function openBrowser(chromiumPath, [width, height]) {
     for (const domain of ['Page', 'Runtime', 'Log', 'Network']) await cdp.send(`${domain}.enable`);
     await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 600 });
     await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    // 揺らぎ用の時刻（太陽の粒・星のまたたきなど。js/app.js の STILL_CLOCK）を、決まった値に止める。
+    // 毎回同じ位相になるので、撮り直した絵の見比べ（tools/shotdiff.mjs）で、揺らぎが違いに出ない
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__e2eStillClock = 100;' });
 
     const evaluate = async expression => {
       const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
@@ -521,8 +549,85 @@ async function openBrowser(chromiumPath, [width, height]) {
   } catch (e) { await close(); throw e; }
 }
 
+const FRAMES = n => `new Promise(r => { let k = 0; const f = () => (++k >= ${n} ? r(true) : requestAnimationFrame(f)); requestAnimationFrame(f); })`;
+/** 決まった時間の後も、読み込みが終わらずに待ち足した場面（最後に知らせる） */
+const lateLoads = [];
+/** 決まった時間の後も、カメラが動いていて待ち足した場面 */
+const lateMotion = [];
+/** --still の結果 */
+const stillReport = [];
+// カメラが止まるのを待ち足す上限（止まらない動きの続く場面でも、ここで撮る）
+const MOTION_MAX_MS = 20_000;
+
+/**
+ * 撮る時を決めて撮る: 場面の wait の時間と、描画のコマが 3 つ進むこと（前からの決まり）。そのうえで、画像・データ・モジュールの
+ * 読み込みとミッションの計算（window.__app.state().busy。js/render/busy.js）が残っていれば、終わるまで待ち足して 3 コマ描かせる
+ * （遅い時に、読み込みの途中を撮らない）
+ */
+/** ページの中の式を、上限つきで評価する（Chromium が応答しない時に、ここで止まらない）。上限を過ぎたら例外 */
+const evalWithin = (b, expr, ms) => Promise.race([b.evaluate(expr), sleep(ms).then(() => { throw new Error(`ページが応答しない（${ms / 1000} 秒）: ${expr.slice(0, 60)}`); })]);
+/** n コマ描かれるのを待つ。描かれたら true、ms のうちに描かれなければ false（止まった証拠にはしない） */
+const framesWithin = (b, n, ms) => Promise.race([b.evaluate(FRAMES(n)), sleep(Math.max(0, ms)).then(() => false)]);
+
+async function settle(b, scene) {
+  await Promise.all([sleep(scene.wait ?? 1500), framesWithin(b, 3, 30_000)]);
+  // 読み込みが上限までに終わらない時・数を読めない時は、読み込みの途中の絵になるので、場面の失敗にする
+  const busy = () => evalWithin(b, 'window.__app ? window.__app.state().busy : 0', 30_000);
+  if (await busy()) {
+    const t0 = Date.now();
+    while (await busy()) {
+      if (Date.now() - t0 > 60_000) throw new Error(`読み込みが 60 秒で終わらない（残り ${await busy()} 件）`);
+      await sleep(250);
+    }
+    await framesWithin(b, 3, 30_000);
+    lateLoads.push(`${scene.name}（${((Date.now() - t0) / 1000).toFixed(1)} 秒）`);
+  }
+  // 知らせ（トースト）が出ていれば、消えるまで待つ（壁時計の数秒で消えるので、並べて遅くなると、撮る時に出ていたり
+  // 消えていたりする。search-solar の到着の知らせで起きた）。消えない時は、そのまま撮る
+  const toast = () => evalWithin(b, 'window.__app ? window.__app.state().toast : false', 30_000);
+  for (const t0 = Date.now(); await toast() && Date.now() - t0 < 15_000;) await sleep(250);
+  // 止めた場面は、カメラが止まるまで待ち足す（3 コマ続けて同じ姿勢）。ソフトウェア描画では 1 コマに進む時間が 0.1 秒に
+  // 抑えられ（js/app.js の frame）、移る・寄るといった動きが壁時計より遅れて進む。並べて回すと 1 コマがさらに遅くなるので、
+  // 決まった時間だけでは、動きの途中を撮ることがある。再生中の場面（cameraPose が null）は、今までどおり決まった時間で撮る。
+  // 上限（MOTION_MAX_MS）は、待ち足す全体の時間。コマが描かれないまま読んだ姿勢は、止まった証拠に数えない
+  const pose = () => evalWithin(b, 'window.__app?.cameraPose ? window.__app.cameraPose() : null', 30_000);
+  let last = await pose();
+  if (last !== null) {
+    const t0 = Date.now(), left = () => MOTION_MAX_MS - (Date.now() - t0);
+    let same = 0, moved = false;
+    while (same < 2 && left() > 0) {
+      const drawn = await framesWithin(b, 1, left());
+      const p = await pose();
+      if (p === null) break;
+      if (!drawn) { moved = true; break; }
+      if (p === last) same++; else { same = 0; moved = true; }
+      last = p;
+    }
+    if (moved) lateMotion.push(`${scene.name}（${((Date.now() - t0) / 1000).toFixed(1)} 秒${same < 2 ? '、止まらなかった' : ''}）`);
+  }
+  return (await b.cdp.send('Page.captureScreenshot', { format: 'png' })).data;
+}
+
+/**
+ * --still: 撮った後も 20 コマ描かせて撮り直し、絵が変わらないかを見る（撮る時を決める仕組みの確かめ。止めた場面で
+ * 絵が変わり続けるなら、cameraPose が拾っていない動きがある）。変わっていたら、後の絵を <名前>-later.png に置く。
+ * 場面の判定（check・--state）は、撮った時の状態で先に済ませてから呼ぶ
+ */
+async function stillCheck(b, scene, shot) {
+  const { decodePng, diffImages } = await import('./shotdiff.mjs');
+  const pose = () => evalWithin(b, 'window.__app?.cameraPose ? window.__app.cameraPose() : null', 30_000);
+  const p0 = await pose();
+  const drawn = await framesWithin(b, 20, 60_000);
+  const later = (await b.cdp.send('Page.captureScreenshot', { format: 'png' })).data;
+  const d = diffImages(decodePng(Buffer.from(shot, 'base64')), decodePng(Buffer.from(later, 'base64')));
+  const p1 = await pose();
+  stillReport.push(`${scene.name}: ${drawn ? '20 コマ後' : '60 秒のうちに 20 コマ描かれなかった。その時'}の絵の差 ${d.overPct.toFixed(3)} %（カメラ ${p0 === p1 ? '同じ' : '動いた'}${p0 === null ? '・再生中' : ''}）`);
+  if (d.overPct > 0) await writeFile(join(SHOTS, `${scene.name}-later.png`), Buffer.from(later, 'base64'));
+}
+
 async function runScene(chromiumPath, scene) {
   const t0 = Date.now();
+  let bootMs = 0, settleMs = 0;
   const b = await openBrowser(chromiumPath, scene.size ?? opt.size);
   const failures = [];
   try {
@@ -539,7 +644,9 @@ async function runScene(chromiumPath, scene) {
       }
       throw new Error('準備完了にならない（90 秒）');
     };
+    const tOpen = Date.now();
     await open(scene.query ?? '');
+    bootMs = Date.now() - tOpen;
     if (scene.reopenShare) {
       const share = new URLSearchParams(await b.evaluate('window.__app.state().share'));
       assert.ok(share.get('mission') === 'at' && share.has('t'), '日時つきのミッションの共有リンクが無い');
@@ -547,19 +654,18 @@ async function runScene(chromiumPath, scene) {
     }
     for (const code of scene.evals ?? []) await b.evaluate(code);
     if (scene.before) await b.evaluate(`(${scene.before})()`);
-    // 描画が落ち着くのを待つ: 決まった時間と、描画のコマが 3 つ進むこと
-    await Promise.all([sleep(scene.wait ?? 1500), Promise.race([
-      b.evaluate('new Promise(r => { let k = 0; const f = () => (++k >= 3 ? r(true) : requestAnimationFrame(f)); requestAnimationFrame(f); })'),
-      sleep(30_000),
-    ])]);
-    const { data } = await b.cdp.send('Page.captureScreenshot', { format: 'png' });
+    const tSettle = Date.now();
+    const data = await settle(b, scene);
+    settleMs = Date.now() - tSettle;
     await writeFile(join(SHOTS, `${scene.name}.png`), Buffer.from(data, 'base64'));
-    if (opt.state) console.log(`    state ${scene.name}: ${JSON.stringify(await b.evaluate('window.__app ? window.__app.state() : null'))}`);
+    // 判定は、撮った時の状態で（--still の追加の描画より前に読む）
+    const state = await b.evaluate('window.__app ? window.__app.state() : null');
+    if (opt.state) console.log(`    state ${scene.name}: ${JSON.stringify(state)}`);
     if (scene.check) {
-      const state = await b.evaluate('window.__app ? window.__app.state() : null');
       const why = state ? scene.check(state) : '状態を読めない（window.__app が無い）';
       if (why) failures.push(why);
     }
+    if (opt.still) await stillCheck(b, scene, data);
   } catch (e) {
     failures.push(`例外: ${e.message}`);
   } finally {
@@ -571,11 +677,11 @@ async function runScene(chromiumPath, scene) {
     await b.close();
   }
   const sec = ((Date.now() - t0) / 1000).toFixed(1);
+  // 並べて回すと、ほかの場面の出力と混ざらないよう、1 場面ぶんを 1 回で書く
   if (failures.length) {
-    console.log(`NG  ${scene.name}（${scene.what}、${sec} 秒）`);
-    for (const f of failures) console.log(`      ${f}`);
+    console.log([`NG  ${scene.name}（${scene.what}、${sec} 秒）`, ...failures.map(f => `      ${f}`)].join('\n'));
   } else {
-    console.log(`OK  ${scene.name}（${scene.what}、${sec} 秒）→ shots/${scene.name}.png`);
+    console.log(`OK  ${scene.name}（${scene.what}、${sec} 秒。うちページの準備 ${(bootMs / 1000).toFixed(1)}・撮るまで ${(settleMs / 1000).toFixed(1)}）→ shots/${scene.name}.png`);
   }
   return failures.length === 0;
 }
@@ -584,9 +690,17 @@ await mkdir(WORK, { recursive: true });
 const server = createStaticServer('/work');
 await new Promise(resolve => server.listen(PORT, '127.0.0.1', resolve));
 const chromiumPath = await findChromium();
+// 場面を opt.jobs 個ずつ並べて回す（Chromium は場面ごとに別。待つ場面が長いものから始めて、終わりの待ちを減らす）
+const t0 = Date.now();
+const queue = opt.jobs > 1 ? [...scenes].sort((a, b) => (b.wait ?? 1500) - (a.wait ?? 1500)) : [...scenes];
 let ng = 0;
-for (const scene of scenes) if (!(await runScene(chromiumPath, scene))) ng++;
+await Promise.all(Array.from({ length: Math.min(opt.jobs, queue.length) }, async () => {
+  for (let scene; (scene = queue.shift());) if (!(await runScene(chromiumPath, scene))) ng++;
+}));
 server.close();
-console.log(`\n画面の確認: ${scenes.length - ng} / ${scenes.length} 場面 OK${ng ? `、NG ${ng}` : ''}`);
+if (lateLoads.length) console.log(`\n決まった時間の後も読み込みが残っていて、待ち足した場面: ${lateLoads.join(', ')}`);
+if (lateMotion.length) console.log(`\n決まった時間の後も、カメラが動いていて待ち足した場面: ${lateMotion.join(', ')}`);
+if (stillReport.length) console.log(`\n撮った後の絵の変化（--still）:\n  ${stillReport.join('\n  ')}`);
+console.log(`\n画面の確認: ${scenes.length - ng} / ${scenes.length} 場面 OK${ng ? `、NG ${ng}` : ''}（${((Date.now() - t0) / 1000).toFixed(0)} 秒、${opt.jobs} 並列）`);
 assert.ok(true);
 process.exit(ng ? 1 : 0);

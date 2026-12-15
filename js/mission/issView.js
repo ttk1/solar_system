@@ -10,6 +10,7 @@ import { engine, sys, bodies, S, settings, labels } from '../app.js';
 import { createLocalLighting } from './lighting.js';
 import { THREE } from '../render/engine.js';
 import { vecToScene, M2U } from '../render/coords.js';
+import { track } from '../render/busy.js';
 import { EARTH, MOON, SUN } from '../sim/bodies.js';
 import { YEAR, DAY, DEG, simToUnixMs, unixMsToSim } from '../sim/constants.js';
 import { earthMatrix, surfaceDirection } from '../sim/orientation.js';
@@ -71,7 +72,7 @@ const Q_INTERIOR = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix
   new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0)));
 
 function load() {
-  loading ??= Promise.all([import('./iss.js'), import('./issModel.js'), import('./issInterior.js'), import('./issModules.js')])
+  loading ??= track(Promise.all([import('./iss.js'), import('./issModel.js'), import('./issInterior.js'), import('./issModules.js')]))
     .then(([orbit, model, interior, modules]) => {
       mod = { ...orbit, createIss: model.createIss, createCupola: interior.createCupola, createStationInterior: modules.createStationInterior };
       return mod;
@@ -887,6 +888,8 @@ export function initIss() {
     /** 船内の、いまいる場所の名前と、目の位置（機体の座標 [m]）。確認用 */
     get place() { return inner && cam === 'inside' ? currentPlace().id : null; },
     get eye() { return [eyeM.x, eyeM.y, eyeM.z].map(v => Math.round(v * 100) / 100); },
+    /** 確認用: 丸めない目の位置 [m]。歩いている間はコマごとに変わる（tools/e2e.mjs が、止まるのを待つのに使う） */
+    get eyeExact() { return [eyeM.x, eyeM.y, eyeM.z]; },
     /** 確認用: 進む（+1）・下がる（−1）・止まる（0）の入力を入れる */
     walk(input) { setWalk(Math.sign(input)); },
   };

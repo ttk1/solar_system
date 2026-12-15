@@ -8,6 +8,7 @@
 import * as THREE from '../../vendor/three/three.module.min.js';
 import { LOGDEPTH_VERT_PARS, LOGDEPTH_VERT, LOGDEPTH_FRAG_PARS, LOGDEPTH_FRAG } from './engine.js';
 import { SKY_RADIUS, equatorialToScene, equatorialVecToScene } from './coords.js';
+import { track } from './busy.js';
 
 const MAS = 4.84813681e-9;   // 1 ミリ秒角 [rad]
 
@@ -72,7 +73,7 @@ export class StarField {
     this._lineMats = [];
     this._labels = [];
     this._addRandomStars();
-    this.ready = Promise.all([this._loadCatalog(), this._loadConstellations()]);
+    this.ready = track(Promise.all([this._loadCatalog(), this._loadConstellations()]));
   }
 
   // データが読めるまで（読めない時はずっと）の、乱数の星空

@@ -10,6 +10,7 @@ import { engine, sys, bodies, S, settings, labels, stars, sky } from '../app.js'
 import { THREE } from '../render/engine.js';
 import { vecToScene } from '../render/coords.js';
 import { SkyDot } from '../render/skyDot.js';
+import { track } from '../render/busy.js';
 import { EARTH, SUN } from '../sim/bodies.js';
 import { YEAR, DEG, simToUnixMs } from '../sim/constants.js';
 import { $, toast, fmtDateJST, fmtAzimuth } from '../ui/dom.js';
@@ -30,11 +31,11 @@ let shown = false, note = '';
 let stepAvg = 0;                        // 1 コマに進む秒数を、ならした値
 
 function load() {
-  loading ??= import('./issPass.js').then(async pass => {
+  loading ??= track(import('./issPass.js').then(async pass => {
     const orbit = await import('./iss.js');
     mod = { ...orbit, ...pass };
     return mod;
-  });
+  }));
   return loading;
 }
 

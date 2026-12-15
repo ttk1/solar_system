@@ -691,6 +691,9 @@ export function cancelApproach() {
 function approachToOrbit() {
   const a = approach, earth = bodies.position(EARTH);
   approach = null;
+  // 降下帯のいちばん上（z = 0 の高さ）にぴったり置く。抜けた時の z は、最後のコマの歩幅で 0〜0.0005 の間に散るので、
+  // そのままだと、着いた後の距離が、コマの速さ（端末の速さ・負荷）で少しずつ違ってくる
+  camera.position.copy(earth).addScaledVector(upS, bodies.radius[EARTH] + (surfaceCamAlt() + apHeight(0) - EYE_HEIGHT) * M2U);
   sky.mesh.visible = false; ground.mesh.visible = false; engine.localActive = false;
   camera.up.set(0, 1, 0);
   camera.fov = a.fovHigh; camera.near = 0.001; camera.updateProjectionMatrix();
@@ -1153,10 +1156,16 @@ let frames = 0;
 // 絵の中心を、パネルやカードに隠れていない領域の中央へずらす（左にパネルがあると、注目した天体が
 // 画面の中央ではなく、空いている所の中央に来る）。投影をずらすだけなので、ラベルもつつく判定もそのまま合う
 // 縦も同じ: 下の再生バーのぶん、中心を少し上へ寄せる
-let viewShift = 0, viewShiftTarget = 0, viewShiftY = 0, viewShiftYTarget = 0, viewShiftW = 0, viewShiftH = 0;
-function updateViewShift() {
+// 寄る速さと、パネルの位置を読み直す間隔は、コマ数ではなく経過時間で決める（以前は 1 コマに 14 % ずつ・15 コマごとで、
+// 画面の書き換えの速さ（60 Hz・144 Hz）で寄る速さが変わり、コマの遅い画面の確認では、寄りきる前に撮っていた）。
+// 値は 60 コマ/秒の時に前と同じになるように選んだ: 1 秒に 9（1 コマ 1/60 秒で 14 %）、0.25 秒ごと
+let viewShift = 0, viewShiftTarget = 0, viewShiftY = 0, viewShiftYTarget = 0, viewShiftW = 0, viewShiftH = 0, viewShiftAge = Infinity;
+const VIEW_SHIFT_RATE = 9, VIEW_SHIFT_RECHECK = 0.25;
+function updateViewShift(realDt) {
   const w = engine.width, h = engine.height;
-  if (frames % 15 === 0) {
+  viewShiftAge += realDt;
+  if (viewShiftAge >= VIEW_SHIFT_RECHECK) {
+    viewShiftAge = 0;
     let left = 0, right = 0, bottom = 0;
     if (w >= 900) {
       const p = $('panel').getBoundingClientRect();
@@ -1176,13 +1185,17 @@ function updateViewShift() {
     viewShiftYTarget = bottom / 2;
   }
   const d = viewShiftTarget - viewShift, dy = viewShiftYTarget - viewShiftY;
-  if (Math.abs(d) < 0.5 && Math.abs(dy) < 0.5 && w === viewShiftW && h === viewShiftH) return;
-  viewShift = Math.abs(d) < 0.5 ? viewShiftTarget : viewShift + d * 0.14;
-  viewShiftY = Math.abs(dy) < 0.5 ? viewShiftYTarget : viewShiftY + dy * 0.14;
+  // 着いたら（0.5 画素より近づいたら）、目標にぴったり合わせて止まる（手前で止めると、着くまでのコマ数で端数が残る）
+  if (viewShift === viewShiftTarget && viewShiftY === viewShiftYTarget && w === viewShiftW && h === viewShiftH) return;
+  const k = 1 - Math.exp(-VIEW_SHIFT_RATE * realDt);
+  viewShift = Math.abs(d) < 0.5 ? viewShiftTarget : viewShift + d * k;
+  viewShiftY = Math.abs(dy) < 0.5 ? viewShiftYTarget : viewShiftY + dy * k;
   viewShiftW = w; viewShiftH = h;
   for (const cam of [camera, engine.localCamera]) cam.setViewOffset(w, h, -viewShift, viewShiftY, w, h);
 }
 
+// 確認用: 揺らぎ用の時刻を止める値（tools/e2e.mjs が、ページの読み込みの前に入れる。ふだんは無い）
+const STILL_CLOCK = Number.isFinite(globalThis.__e2eStillClock) ? globalThis.__e2eStillClock : null;
 function frame(now) {
   requestAnimationFrame(frame);
   // 経過時間は 0〜0.1 秒に収める。上限は、タブに戻った直後に飛びすぎないように。下限は、最初のコマで負になることが
@@ -1190,9 +1203,11 @@ function frame(now) {
   // 負のままだと、視点の移動の計算が範囲の外へ出て、カメラの位置が 1 コマだけ NaN になる）
   const realDt = Math.max(0, Math.min((now - last) / 1000, 0.1));
   last = now;
-  const time = now / 1000;
+  // 揺らぎ用の時刻（太陽の粒・コロナ、星のまたたき、噴射やプラズマのゆらぎ、海の揺れの位相）。経過時間には使わない。
+  // 画面の確認（tools/e2e.mjs）だけは、決まった値に止める: 止めた場面の絵が変わらなくなり、落ち着いたら撮れる。毎回同じ絵にもなる
+  const time = STILL_CLOCK ?? now / 1000;
   engine.resize();
-  updateViewShift();
+  updateViewShift(realDt);
 
   // 銀河スケールの表示の間は、太陽系の時間・カメラ・ラベルを止めて、その表示だけを描く
   if (S.galaxy) {
