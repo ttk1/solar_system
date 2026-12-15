@@ -225,6 +225,47 @@ test('地表から見上げる ISS: 昼の通過は「見えない」。大気�
   assert.equal(s.visible, false, '昼なのに見える');
 });
 
+test('地表から見上げる ISS: 探索は、2 秒刻みで総当たりした「見える通過」を漏らさず、余分も出さない（3 地点・6 日）', () => {
+  // 影から出た直後に高い所にいて、数秒で 10° を切る通過のように、探索の刻み（20 秒）の点がどれも見える窓に入らない
+  // 通過を漏らさないこと（2026-12-16 の東京の通過で起きた。Heavens-Above の予報と突き合わせて見つけた。docs/iss.md）
+  // 日時は実績の範囲（取り直しても変わらない）。この 6 日には、守りを外すと漏れる通過がある（2025-12-12 のシドニー、
+  // 見えている間の最大 10.6°）
+  const t0 = utc('2025-12-10T00:00:00Z');
+  const span = 6 * DAY, sun = [0, 0, 0], tol = 0.1 * DEG;
+  const sunAt = sunDirSampler(systemAt('2025-12-10T00:00:00Z'), t0, t0 + span + DAY);
+  let total = 0;
+  for (const [lat, lon] of [TOKYO, [51.5, -0.13], [-33.87, 151.21]]) {
+    // 総当たり: 地平線の上にいる間を 1 つの通過とし、見えている間の最大の仰角を数える
+    const brute = [];
+    let cur = null;
+    for (let t = t0; t <= t0 + span; t += 2) {
+      const s = issSkyAt(t, lat, lon, sunAt(t, sun));
+      if (s.alt > 0) {
+        cur ??= { t, max: -1, tMax: t };
+        if (s.visible && s.alt > cur.max) { cur.max = s.alt; cur.tMax = t; }
+      } else if (cur) { brute.push(cur); cur = null; }
+    }
+    const found = [];
+    for (let t = t0; ;) {
+      const r = runSync(searchVisiblePass(t, lat, lon, sunAt, { days: (t0 + span - t) / DAY }));
+      if (!r.pass || r.pass.tMax > t0 + span - 60) break;
+      found.push(r.pass);
+      t = r.pass.tEnd + 60;
+    }
+    const where = `緯度 ${lat}°`;
+    for (const b of brute.filter(b => b.max >= MIN_PASS_ALT + tol && b.tMax < t0 + span - 900)) {
+      assert.ok(found.some(p => Math.abs(p.tMax - b.tMax) < 600), `${where}: ${iso(b.tMax)}（見えている間の最大 ${(b.max / DEG).toFixed(2)}°）の通過を探索が漏らした`);
+    }
+    for (const p of found) {
+      const b = brute.find(b => Math.abs(p.tMax - b.tMax) < 600);
+      assert.ok(b && b.max >= MIN_PASS_ALT - tol, `${where}: 探索が見つけた ${iso(p.tMax)} の通過は、総当たりでは見える最大が 10° に届かない`);
+    }
+    total += found.length;
+  }
+  // 南半球の冬（シドニーの 6 月）は、見える通過が無い週がある。3 地点を合わせて数える
+  assert.ok(total >= 6, `見える通過が 3 地点で ${total} 回しかない`);
+});
+
 test('地表から見上げる ISS: データの範囲の外と、緯度の高い地点では探さない', () => {
   const { sunAt } = skyContext();
   assert.equal(runSync(searchVisiblePass(ISS_RANGE.end + DAY, ...TOKYO, sunAt)).reason, 'range');

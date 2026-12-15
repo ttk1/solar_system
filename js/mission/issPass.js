@@ -179,6 +179,13 @@ export function* searchVisiblePass(t0, lat, lon, sunDirAt, o = {}) {
       continue;
     }
     if (!inPass) continue;
+    // 見えている間の最大は、刻みの点の間の、見え始め・見え終わりにあることがある（高い所で影から出て、すぐに minAlt を
+    // 切る通過。刻みの点では、見えている点がどれも minAlt に届かない）。境目を詰めて確かめる
+    if (best && best.alt < minAlt) {
+      for (const e of [visEdge(visibleAt, firstVis.a, firstVis.b), visEdge(visibleAt, lastVis.a, lastVis.b)]) {
+        if (visibleAt(e) && sky.alt > best.alt) best = { t: e, alt: sky.alt };
+      }
+    }
     // 通過が終わった: 見えている間の最大の仰角が minAlt 以上なら、それを詳しく求めて返す
     if (best && best.alt >= minAlt) return { pass: refine(best, firstVis, lastVis, visibleAt, lat, lon, sunDirAt, dark), reason: null, until };
     inPass = false; best = null; firstVis = null; lastVis = null;
@@ -186,16 +193,17 @@ export function* searchVisiblePass(t0, lat, lon, sunDirAt, o = {}) {
   return { pass: null, reason: 'none', until };
 }
 
+/** a と b で見える・見えないが違う。境目を 2 分法で詰め、見える側の時刻を返す */
+function visEdge(visibleAt, a, b) {
+  const va = visibleAt(a);
+  for (let i = 0; i < 9; i++) { const m = (a + b) / 2; if (visibleAt(m) === va) a = m; else b = m; }
+  return va ? a : b;
+}
+
 /** 見つかった通過を詳しく求める: 見え始め・見え終わり（境目を 2 分法で 0.1 秒まで）と、いちばん高い時（1 秒刻み） */
 function refine(best, firstVis, lastVis, visibleAt, lat, lon, sunDirAt, dark) {
-  const edge = (a, b) => {
-    // a と b で見える・見えないが違う。境目を詰める
-    const va = visibleAt(a);
-    for (let i = 0; i < 9; i++) { const m = (a + b) / 2; if (visibleAt(m) === va) a = m; else b = m; }
-    return va ? a : b;
-  };
-  const tStart = edge(firstVis.a, firstVis.b);
-  const tEnd = edge(lastVis.a, lastVis.b);
+  const tStart = visEdge(visibleAt, firstVis.a, firstVis.b);
+  const tEnd = visEdge(visibleAt, lastVis.a, lastVis.b);
   const sun = [0, 0, 0], sky = { dir: [0, 0, 0] };
   const at = t => issSkyAt(t, lat, lon, sunDirAt(t, sun), { dark, out: sky });
   let tMax = best.t, altMax = -1;

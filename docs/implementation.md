@@ -44,7 +44,7 @@
 | `js/ui/galaxyPanel.js` | 「銀河」タブと、銀河スケールの表示の間の下のバー（`GalaxyView` の段階・事実・読み出しを並べ、操作をつなぐ） |
 | `vendor/three/` | 同梱した Three.js（出所は同じ場所の README） |
 | `data/`・`textures/` | 恒星カタログ・星座線、テクスチャ（出所は README のクレジット） |
-| `tools/` | 検査（`check.mjs`）、画面の確認（`e2e.mjs`）、静的サーバー（`serve.mjs`）、データの生成（恒星・星座線、ISS の軌道 = `make_iss.mjs`・`measure_iss.mjs`）、月の位置の測定（`measure_moon.mjs`）、確認用のページ（`tools/dev/`） |
+| `tools/` | 検査（`check.mjs`）、画面の確認（`e2e.mjs`）、静的サーバー（`serve.mjs`）、データの生成（恒星・星座線、ISS の軌道 = `make_iss.mjs`・`measure_iss.mjs`）、ISS の見える通過の一覧（外部の予報との突き合わせ用。`list_iss_passes.mjs`）、月の位置の測定（`measure_moon.mjs`）、確認用のページ（`tools/dev/`） |
 | `tests/` | `node:test` のテスト（物理・暦・時刻・探索・ミッション・ISS・銀河）。`tests/long/` は時間のかかるもの（`scripts/test.sh --long` の時だけ）。`iss_ref.mjs` は、ISS のデータと一緒に作られる参照値（生成物） |
 | `scripts/` | 上の道具を、固定したイメージの使い捨てコンテナで動かす入口 |
 
