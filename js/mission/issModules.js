@@ -262,15 +262,14 @@ function hatchTexture() {
     g.addColorStop(0, '#84888d'); g.addColorStop(0.36, '#d0d1ce'); g.addColorStop(0.74, '#b5babd'); g.addColorStop(1, '#787c83');
     ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
     mottle(ctx, w, h, r, 80, q => [126 + q() * 72, 128 + q() * 74, 131 + q() * 70], 0.28, 5, 39);
-    // 放射状の補強の筋（中心から縁へ）
-    ctx.strokeStyle = 'rgba(70,74,80,0.35)'; ctx.lineWidth = 1.5;
+    // 放射状の補強の筋（中心から縁へ）。陰の帯の上に、光を受ける側の細い明るい縁。どちらも淡く
+    // （濃い線を重ねていた時は、寄ると細かい縞が並んで騒がしかった。凹凸の絵にもこの絵を使うので、強さが倍に効く）
     for (let i = 0; i < 24; i++) {
       const a = i / 24 * 2 * Math.PI;
-      ctx.beginPath(); ctx.moveTo(cx + 40 * Math.cos(a), cy + 40 * Math.sin(a)); ctx.lineTo(cx + 140 * Math.cos(a), cy + 140 * Math.sin(a)); ctx.stroke();
       ctx.save(); ctx.translate(cx, cy); ctx.rotate(a);
       const length = 114 / Math.max(Math.abs(Math.sin(a)), Math.abs(Math.cos(a))) - 40;
-      ctx.fillStyle = '#3639475a'; ctx.fillRect(38, -2.1, length, 4.2);
-      ctx.fillStyle = '#f2f2eaac'; ctx.fillRect(38, -1.6, length, 1.5);
+      ctx.fillStyle = '#3639471c'; ctx.fillRect(38, -2.4, length, 4.8);
+      ctx.fillStyle = '#f2f2ea48'; ctx.fillRect(38, -1.4, length, 1.2);
       ctx.fillStyle = '#565960'; ctx.beginPath(); ctx.arc(length + 34, 5, 1.4, 0, 7); ctx.fill();
       ctx.restore();
     }
