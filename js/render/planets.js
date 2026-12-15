@@ -183,6 +183,17 @@ const BODY_FRAG = /* glsl */`
              + texture2DLodEXT(tex, vec2(p3.x, p3.y), lod).rgb * w3.x * w3.y;
       return max(c, 0.0);     // 3 次の補間は、くっきりした境目の脇でわずかに負へ振れる
     }
+    // 3 次の B スプラインで読む（線形の補間 4 回の重ね合わせ）。重みが負にならないので、暗い背景の上の明るい点（街の灯り）の
+    // まわりに暗い輪ができない（Catmull-Rom は行き過ぎて輪ができる）。拡大した点は、四角ではなく丸いにじみになる
+    vec3 sampleSmooth(sampler2D tex, vec2 uv, vec2 size, float lod) {
+      vec2 sp = uv * size - 0.5, i = floor(sp), f = sp - i, f2 = f * f, f3 = f2 * f;
+      vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0, w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+      vec2 w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0, w3 = f3 / 6.0;
+      vec2 g0 = w0 + w1, g1 = w2 + w3;
+      vec2 h0 = (i - 0.5 + w1 / g0) / size, h1 = (i + 1.5 + w3 / g1) / size;
+      return g0.y * (g0.x * texture2DLodEXT(tex, vec2(h0.x, h0.y), lod).rgb + g1.x * texture2DLodEXT(tex, vec2(h1.x, h0.y), lod).rgb)
+           + g1.y * (g0.x * texture2DLodEXT(tex, vec2(h0.x, h1.y), lod).rgb + g1.x * texture2DLodEXT(tex, vec2(h1.x, h1.y), lod).rgb);
+    }
     // 海らしさ（青が赤・緑より勝っている所）。下の海の照り返しと同じ決め方
     float wetness(vec3 c) { return smoothstep(0.0, 0.07, c.b - max(c.r, c.g)); }
     // 1 画素より細かい陸の模様を、同じ画像を縮めて敷いたものの「細かい明暗だけ」（明るさの高い周波数の成分）から取る。
@@ -380,10 +391,11 @@ const BODY_FRAG = /* glsl */`
       // ぼんやりした明かりだけが透ける（画像の縮小版 = ミップマップを 3 段粗く読んで、にじんだ光にする）
       float night = clamp(smoothstep(0.08, -0.12, ndl) + (1.0 - vis) * step(0.0, ndl), 0.0, 1.0);
       vec3 nl = texture2D(uNight, vUv).rgb;
-      // 低い軌道から（地表の細部と同じ所だけ）は、灯りも 3 次の補間で読む（線形の補間では、拡大した画素が四角くにじむ）
+      // 低い軌道から（地表の細部と同じ所だけ）は、灯りを 3 次の B スプラインで読む（線形の補間では、拡大した画素が四角くにじむ。
+      // Catmull-Rom では、暗い背景の上の灯りのまわりに暗い輪ができた）
       if (mag > 0.0 && night > 0.0) {
         float tppN = tpp * uNightSize.x / uMapSize.x;
-        nl = mix(nl, sampleSharp(uNight, vUv, uNightSize, max(log2(max(tppN, 1e-4)), 0.0)), mag);
+        nl = mix(nl, sampleSmooth(uNight, vUv, uNightSize, max(log2(max(tppN, 1e-4)), 0.0)), mag);
       }
       vec3 lights = nl * (1.0 - 0.9 * cloud) + texture2D(uNight, vUv, 3.0).rgb * (0.22 * cloud);
       col += lights * uHasNight * night * 1.3;
