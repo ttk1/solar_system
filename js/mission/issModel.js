@@ -317,9 +317,21 @@ export function createIss() {
   {
     const cx = UNITY_X, cz = NODE3_Z, yTop = Y0 - 2.2, yMid = yTop - 0.75, yBot = yMid - 0.75;
     P.add(revolve([[1.2, yMid], [1.48, yMid + 0.1], [1.48, yTop]], { seg: 24 }), axisMatrix('y', cx, cz));
+    // 枠は白い断熱材で覆う（写真 iss028e016246）。布の絵は m の単位で貼る。角は、縫い合わせて丸くふくらんだ形
     const frame = new THREE.CylinderGeometry(1.42, 0.78, 0.75, 6, 1, true).toNonIndexed();
     frame.computeVertexNormals();
-    T.add(frame, TRS(cx, (yMid + yBot) / 2, cz));
+    for (let i = 0, uv = frame.attributes.uv, q = frame.attributes.position; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 6.6, q.getY(i));
+    W.add(frame, TRS(cx, (yMid + yBot) / 2, cz));
+    const blanket = (pts, r, n = 8) => {
+      const path = new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(...p)), false, 'catmullrom', 0.1);
+      const g = new THREE.TubeGeometry(path, n, r, 8);
+      for (let i = 0, uv = g.attributes.uv; i < uv.count; i++) uv.setXY(i, uv.getX(i) * path.getLength(), uv.getY(i) * 2 * Math.PI * r);
+      W.add(g);
+    };
+    for (let k = 0; k < 6; k++) {
+      const a = k * Math.PI / 3, at = (R, y) => [cx + R * Math.sin(a), y, cz + R * Math.cos(a)];
+      blanket([at(1.40, yMid), at(1.09, (yMid + yBot) / 2), at(0.76, yBot)], 0.045);
+    }
     // 台形の窓（6 枚）。枠の面から少し浮かせた、暗いガラス
     for (let k = 0; k < 6; k++) {
       const a0 = k * Math.PI / 3, a1 = a0 + Math.PI / 3, am = (a0 + a1) / 2;
@@ -330,17 +342,42 @@ export function createIss() {
       };
       const inset = 0.2;
       const q = [p(a0 + inset * 0.7, yMid - 0.1), p(a1 - inset * 0.7, yMid - 0.1), p(a1 - inset, yBot + 0.1), p(a0 + inset, yBot + 0.1)];
-      // 枠の面から外へ 2 cm 浮かせる（同じ面に重ねると、ちらつく）
-      const out = [Math.sin(am) * 0.02, 0, Math.cos(am) * 0.02];
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(q.flatMap(v => [v[0] + out[0], v[1], v[2] + out[2]]), 3));
-      g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
-      g.setIndex([0, 2, 1, 0, 3, 2]);
-      g.computeVertexNormals();
-      GL.add(g);
+      // 枠の面から外へ d だけ浮かせた四角の面（同じ面に重ねると、ちらつく）
+      const sheet = (quads, d) => {
+        const g = new THREE.BufferGeometry(), n = quads.length / 4;
+        g.setAttribute('position', new THREE.Float32BufferAttribute(quads.flatMap(v => [v[0] + Math.sin(am) * d, v[1], v[2] + Math.cos(am) * d]), 3));
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(Array.from({ length: n }, () => [0, 0, 1, 0, 1, 1, 0, 1]).flat(), 2));
+        g.setIndex(Array.from({ length: n }, (_, i) => [0, 2, 1, 0, 3, 2].map(v => v + 4 * i)).flat());
+        g.computeVertexNormals();
+        return g;
+      };
+      GL.add(sheet(q, 0.035));          // 金属の枠の内側の縁とそろえる（間があくと、下の白い布が細く見える）
+      // 窓の縁の金属の枠: ガラスのまわりの面と、断熱材まで落ちる外側の縁
+      const mid = [0, 1, 2].map(i => q.reduce((s, v) => s + v[i], 0) / 4);
+      const outer = q.map(v => v.map((c, i) => mid[i] + (c - mid[i]) * 1.13));
+      const start = T.p.length;
+      for (let i = 0; i < 4; i++) {
+        const j = (i + 1) % 4;
+        T.add(sheet([outer[i], outer[j], q[j], q[i]], 0.035));
+        const lip = outer.map(v => [v[0] - Math.sin(am) * 0.045, v[1], v[2] - Math.cos(am) * 0.045]);
+        T.add(sheet([lip[i], lip[j], outer[j], outer[i]], 0.035));
+      }
+      T.paint(start, 0x8f9499);
     }
-    GL.add(new THREE.CircleGeometry(0.42, 24), TRS(cx, yBot - 0.02, cz, H, 0, 0));
-    T.add(new THREE.RingGeometry(0.42, 0.78, 24), TRS(cx, yBot - 0.01, cz, H, 0, 0));
+    GL.add(new THREE.CircleGeometry(0.42, 36), TRS(cx, yBot - 0.048, cz, H, 0, 0));
+    {
+      // 真下の窓のまわり: 断熱材の面と、金属の輪
+      const ring = new THREE.RingGeometry(0.42, 0.78, 24);
+      for (let i = 0, uv = ring.attributes.uv, q = ring.attributes.position; i < uv.count; i++) uv.setXY(i, q.getX(i), q.getY(i));
+      W.add(ring, TRS(cx, yBot - 0.01, cz, H, 0, 0));
+      // 六角の枠の下端（辺の中央で半径 0.675）と丸い輪の間を、上の側からもふさぐ
+      W.add(new THREE.RingGeometry(0.66, 0.78, 36), TRS(cx, yBot - 0.002, cz, -H, 0, 0));
+      W.add(new THREE.TorusGeometry(0.76, 0.04, 6, 36), TRS(cx, yBot, cz, H, 0, 0));
+      const start = T.p.length;
+      T.add(new THREE.CylinderGeometry(0.5, 0.5, 0.04, 36, 1, true), TRS(cx, yBot - 0.03, cz));
+      T.add(new THREE.RingGeometry(0.41, 0.5, 36), TRS(cx, yBot - 0.05, cz, H, 0, 0));
+      T.paint(start, 0x8f9499);
+    }
     // よろい戸（窓を微小な破片から守る戸）を、開いた状態で。写真（iss028e016246。船外活動から見上げたキューポラ）に寄せた:
     // 台形の窓の戸は、窓の上の縁（円筒の側）を蝶番にして外へ跳ね上げ、花びらのように斜め上・外向きに開く。
     // 開いた戸の、窓に向いていた面は黒に近い紺。真下の丸い窓の戸は、丸い板（明るい灰色）で、縁の 1 か所を蝶番にして、
