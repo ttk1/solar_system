@@ -256,9 +256,12 @@ const GLOW_FRAG = /* glsl */`
     vec2 sp = spiralArms(vG);
     float armIn = clamp(sp.x, 0.0, 1.0);          // 腕の中か（むらを掛ける前）
     // むら（数百〜数千光年の大きさ）: 腕の光を、かたまりの連なりにする（幅を広げて、明暗をはっきりさせる）
-    float clump = fbm(vec3(vG * 1.6, 0.0));
+    // 大きなむらだけだと、数万光年の縮尺で、にじんだ雲の形に見える。細かいむら（約 150 光年）を重ねて、
+    // 星の雲のざらつきにする。塵の筋にも細かいむらを掛け、縁をほぐす
+    float fine = fbm(vec3(vG * 6.5, 4.4));
+    float clump = 0.7 * fbm(vec3(vG * 1.6, 0.0)) + 0.3 * fine;
     float arms = sp.x * clamp(0.35 + 1.3 * clump, 0.2, 1.8);
-    float lane = dustLane(vG, sp.y);
+    float lane = dustLane(vG, sp.y) * (0.55 + 0.9 * fine);
     // 若い星の集まり（腕の上の、青白い小さなかたまり）
     float knots = smoothstep(0.6, 0.82, fbm(vec3(vG * 3.3, 7.7))) * clamp(arms, 0.0, 1.0);
     // 星を生む領域（HII）の赤い光: 腕の中心の上に、青白いかたまりより小さく、まばらに。塵の筋の上には出さない
