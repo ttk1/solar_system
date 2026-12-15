@@ -135,6 +135,49 @@ function insulation() {
   return { map, normalMap };
 }
 
+// 金色の断熱材（カプトンの箔）の、細かなしわ。たるみの正弦波を強めると、規則的な斜めの筋が木目に見えるので、
+// 不規則な小さな面（ボロノイの区画）ごとに向きを変え、それぞれが別の向きへ光を返すようにする。
+// 区画は格子ごとに 2 点を置き、端でつながるように折り返して探す。
+function foil() {
+  // 傾きを強めると、黒い宇宙を映す面が増えて豹柄に見える。
+  const n = 256, g = 20, cell = n / g, random = rng(91), pts = [];
+  for (let j = 0; j < g; j++) for (let i = 0; i < g; i++) {
+    for (let k = 0; k < 2; k++) {
+      pts.push({ x: (i + random()) * cell, y: (j + random()) * cell, i, j,
+        nx: (random() - 0.5) * 0.36, ny: (random() - 0.5) * 0.36 });
+    }
+  }
+  const at = (i, j) => ((j + g) % g) * g + ((i + g) % g);
+  const data = new Uint8Array(n * n * 4), sin = Math.sin;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const ci = Math.floor(x / cell), cj = Math.floor(y / cell);
+    let d1 = Infinity, d2 = Infinity, best = null;
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+      const base = 2 * at(ci + di, cj + dj);
+      for (let k = 0; k < 2; k++) {
+        const p = pts[base + k];
+        // 折り返した先の点は、格子の番号の差から位置をずらす。
+        const px = p.x + (ci + di - p.i) * cell, py = p.y + (cj + dj - p.j) * cell;
+        const d = (px - x) ** 2 + (py - y) ** 2;
+        if (d < d1) { d2 = d1; d1 = d; best = p; } else if (d < d2) d2 = d;
+      }
+    }
+    // 区画の境目（折り目）の近くは、向きを平らへ戻して稜線を細く見せる。
+    const edge = Math.min(1, (Math.sqrt(d2) - Math.sqrt(d1)) / 1.5);
+    const u = x * Math.PI / 128, v = y * Math.PI / 128, k = 4 * (y * n + x);
+    data[k] = 128 + 127 * (best.nx * edge + 0.05 * sin(2 * u + v));
+    data[k + 1] = 128 + 127 * (best.ny * edge + 0.05 * sin(2 * v - u));
+    data[k + 2] = data[k + 3] = 255;
+  }
+  const normalMap = new THREE.DataTexture(data, n, n);
+  normalMap.wrapS = normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.generateMipmaps = true;
+  normalMap.minFilter = THREE.LinearMipmapLinearFilter;
+  normalMap.magFilter = THREE.LinearFilter;
+  normalMap.needsUpdate = true;
+  return normalMap;
+}
+
 // 左半分は表のセル、右半分は裏の基板。
 function cells(kind) {
   const roll = kind === 'rosa', ru = kind === 'ru', random = rng(47);
@@ -215,7 +258,7 @@ export function outerMaterials() {
     box: std(lid(), 0.52, 0.88, 0.64),
     dark: std({ color: 0x30343a, roughness: 0.39, metalness: 0.17 }, 1.45, 1, 0.72),
     glass: std({ color: 0x05070c, roughness: 0.18 }, 1.28, 1, 1.2, true),
-    gold: std({ ...cloth, color: 0xe2b361, normalScale: new THREE.Vector2(2.5, 2.5), roughness: 0.31, metalness: 0.66 }, 1.22, 1, 1.65),
+    gold: std({ map: cloth.map, normalMap: foil(), color: 0xe2b361, normalScale: new THREE.Vector2(1, 1), roughness: 0.31, metalness: 0.66 }, 1.22, 1, 1.65),
     solar: solar('us'), rosa: solar('rosa'), solarRu: solar('ru'),
     radiator: std({ map: radiator, roughnessMap: channels, roughness: 1, side: THREE.DoubleSide }, 0.38, 0.72, 0.32),
   };
