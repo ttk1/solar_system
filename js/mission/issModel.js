@@ -221,16 +221,19 @@ export function createIss() {
     const inset = lo === X.unity[0] ? 0.6 : 0.7;
     for (const x of [lo + inset, hi - inset]) rim(D, along, x, 2.135);
   }
-  // 結合アダプター（PMA。黒い円錐）
-  DK.add(revolve([[1.0, X.pma1[0]], [0.75, X.pma1[0] + 0.5], [1.1, X.pma1[1]]], { seg: 48 }), axisMatrix('x', Y0, 0));
-  DK.add(revolve([[1.1, X.pma2[0]], [0.75, X.pma2[1] - 0.5], [0.85, X.pma2[1]]], { seg: 48 }), axisMatrix('x', Y0 + 0.2, 0));
+  // 結合アダプター（PMA）: 白っぽい断熱材に覆われた円錐で、モジュールに付く側に黒い輪（結合の機構）が見える
+  // （写真 s130e008517・iss022e066406。布の絵は m の単位で貼る）
+  W.add(revolve([[1.0, X.pma1[0]], [0.75, X.pma1[0] + 0.5], [1.1, X.pma1[1] - 0.15]], { seg: 48, tile: 1 }), axisMatrix('x', Y0, 0));
+  band(DK, 'x', X.pma1[1] - 0.08, 1.1, Y0, 0, 0.08);
+  W.add(revolve([[1.1, X.pma2[0] + 0.15], [0.75, X.pma2[1] - 0.5], [0.85, X.pma2[1]]], { seg: 48, tile: 1 }), axisMatrix('x', Y0 + 0.2, 0));
+  band(DK, 'x', X.pma2[0] + 0.08, 1.1, Y0 + 0.2, 0, 0.08);
   band(T, 'x', X.pma2[1], 0.85, Y0 + 0.2, 0, 0.08);
   // 国際ドッキングアダプター（IDA。商業乗員輸送機が着く口）: 白い短い筒と、先の灰色の輪（大きさは推定: 長さ 1.1 m、直径 1.6 m）
   const ida = (S, axis, a0, dir, c1, c2) => {
     const a1 = a0 + dir * 1.1, m = axisMatrix(axis, c1, c2), lo = Math.min(a0, a1), hi = Math.max(a0, a1);
     const rr = dir > 0 ? [[0.85, lo], [0.8, lo + 0.25], [0.8, hi - 0.25], [0.7, hi]] : [[0.7, lo], [0.8, lo + 0.25], [0.8, hi - 0.25], [0.85, hi]];
     S.W.add(revolve(rr, { seg: 48 }), m);
-    // IDA の黒い縁は輪とまとめ、PMA の黒い円錐には移設の前後で同じ材質を使う。
+    // IDA の黒い縁は、輪と同じ材質にまとめる。
     const start = S.T.p.length;
     S.T.add(revolve(dir > 0 ? [[0.7, hi], [0.5, hi]] : [[0.5, lo], [0.7, lo]], { seg: 48 }), m);
     S.T.paint(start, 0x202328);
@@ -247,11 +250,13 @@ export function createIss() {
   // PMA-3: 2017-03-26 まではトランクウィリティの外側の端、その後はハーモニーの天頂。その先に、2019 年から IDA-3
   {
     const S = part(DATES.pma3);
-    S.DK.add(revolve([[1.1, Y0 + 2.2], [0.75, Y0 + 4.0], [0.85, Y0 + 4.5]], { seg: 48 }), axisMatrix('y', HARMONY_X, 0));
+    S.W.add(revolve([[1.1, Y0 + 2.35], [0.75, Y0 + 4.0], [0.85, Y0 + 4.5]], { seg: 48, tile: 1 }), axisMatrix('y', HARMONY_X, 0));
+    band(S.DK, 'y', Y0 + 2.28, 1.1, HARMONY_X, 0, 0.08);
     band(S.T, 'y', Y0 + 4.5, 0.85, HARMONY_X, 0, 0.08);
     ida(part(DATES.ida3), 'y', Y0 + 4.5, 1, HARMONY_X, 0);
     const O = part(-Infinity, DATES.pma3);
-    O.DK.add(revolve([[0.85, Z.node3[0] - 2.3], [0.75, Z.node3[0] - 1.8], [1.1, Z.node3[0]]], { seg: 48 }), axisMatrix('z', UNITY_X, Y0));
+    O.W.add(revolve([[0.85, Z.node3[0] - 2.3], [0.75, Z.node3[0] - 1.8], [1.1, Z.node3[0] - 0.15]], { seg: 48, tile: 1 }), axisMatrix('z', UNITY_X, Y0));
+    band(O.DK, 'z', Z.node3[0] - 0.08, 1.1, UNITY_X, Y0, 0.08);
     band(O.T, 'z', Z.node3[0] - 2.3, 0.85, UNITY_X, Y0, 0.08);
   }
 
@@ -463,9 +468,13 @@ export function createIss() {
   // （区画の長さの割合は、天頂の側から撮った写真の見た目からの推定）
   const zv = X.zvezda[0], ZV_NODE = X.zvezda[1] - 1.1;
   RU.add(revolve([[0, zv], [0.65, zv]], { seg: 48 }), axisMatrix('x', Y0, 0));
-  RU.add(revolve([[0.65, zv], [0.65, zv + 0.45], [2.07, zv + 1.0], [2.07, zv + 7.0], [1.45, zv + 7.6], [1.45, zv + 11.1]], { seg: 48, tile: 2.4 }), axisMatrix('x', Y0, 0));
+  RU.add(revolve([[0.65, zv], [0.65, zv + 0.45], [2.07, zv + 1.0], [2.07, zv + 7.0], [1.45, zv + 7.6], [1.45, zv + 11.1], [0.9, zv + 11.5]], { seg: 48, tile: 2.4 }), axisMatrix('x', Y0, 0));
   band(DK, 'x', zv + 0.2, 0.68, Y0, 0, 0.07);
-  RU.add(new THREE.SphereGeometry(1.1, 20, 14), TRS(ZV_NODE, Y0, 0));
+  RU.add(new THREE.SphereGeometry(1.1, 32, 20), TRS(ZV_NODE, Y0, 0));
+  // 細い区画の端は、球形の結合部へ絞って閉じる（開いたままだと、すき間から空が透ける）。球とザーリャの前の口は、
+  // 短い首とドッキングの輪でつなぐ（首の太さは推定）
+  RU.add(revolve([[0.75, ZV_NODE + 0.8], [0.75, X.zarya[0]]], { seg: 48 }), axisMatrix('x', Y0, 0));
+  band(DK, 'x', X.zarya[0] - 0.12, 0.8, Y0, 0, 0.07);
   for (const d of [2.5, 4.4, 6.3]) band(T, 'x', zv + d, 2.09, Y0, 0, 0.04);
   fittings(D, along, zv + 1.1, zv + 6.9, 2.07, diagonal, true);
   fittings(D, along, zv + 7.67, zv + 11, 1.45, [0.53, 2.53, 3.76, 5.78], true);
