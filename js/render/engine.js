@@ -15,6 +15,30 @@
 import * as THREE from '../../vendor/three/three.module.js';
 import { OrbitControls } from '../../vendor/three/OrbitControls.js';
 
+// 影の縁のぼかし（PCF）を、決まった 4×4 の格子で読むようにする。同梱の版（0.187）は、画素ごとにノイズで回した
+// 5 点だけを読み、縁が細かい点々の模様になる（キューポラの円筒の上の影で目立った。0.161 の PCFSoft はノイズを
+// 使わなかった）。格子の 16 点は、比較つきの双線形で読むので、半径 2 画素ほどのぼかしなら段も出ない。
+// 置き換えるのは平面の影（太陽の平行光）の関数だけ。点光源の影（使っていない）はそのまま。
+{
+  const chunk = THREE.ShaderChunk.shadowmap_pars_fragment;
+  const head = 'float phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;';
+  const i = chunk.indexOf(head);
+  const j = i < 0 ? -1 : chunk.indexOf(') * 0.2;', i);
+  if (j < 0 || !chunk.slice(i, j).includes('vogelDiskSample( 4, 5, phi )')) {
+    console.error('engine: 影のチャンクに置き換え先が無い（Three.js の版で変わった）');
+  } else {
+    THREE.ShaderChunk.shadowmap_pars_fragment = chunk.slice(0, i) + `
+      shadow = 0.0;
+      for ( int sy = 0; sy < 4; sy ++ ) {
+        for ( int sx = 0; sx < 4; sx ++ ) {
+          vec2 o = ( vec2( float( sx ), float( sy ) ) - 1.5 ) / 1.5;
+          shadow += texture( shadowMap, vec3( shadowCoord.xy + o * radius, shadowCoord.z ) );
+        }
+      }
+      shadow *= 1.0 / 16.0;` + chunk.slice(j + ') * 0.2;'.length);
+  }
+}
+
 const FS_VERT = /* glsl */`
   varying vec2 vUv;
   void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
@@ -109,7 +133,7 @@ export class Engine {
     // 影（シャドウマップ）。影を落とす光は近景のシーン（機体・機内）にだけ置く（js/mission/lighting.js）。
     // 宇宙のシーンには影を落とす光が無いので、そちらの描画には影響しない
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFShadowMap;   // 同梱の版に PCFSoft は無い（PCF が円盤状の標本で縁をぼかす）
+    renderer.shadowMap.type = THREE.PCFShadowMap;   // 同梱の版に PCFSoft は無い（縁のぼかしは、このファイルの先頭で格子の 16 点に替えた）
     container.appendChild(renderer.domElement);
 
     this.scene = new THREE.Scene();
