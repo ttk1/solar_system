@@ -39,7 +39,28 @@ DATA=js/mission/issData.js
 REF=tests/iss_ref.mjs
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# 置き換えを始めてからテストが通るまで（replacing=1）に、どこで止まっても（コピーの失敗・Ctrl-C・テストの失敗）、
+# 元の 2 ファイルに戻す。戻せなかった時は、控えを消さずに場所を知らせる
+replacing=0
+had_ref=0
+restore() {
+  cp "$work/bak/issData.js" "$DATA" &&
+    if [ "$had_ref" = 1 ]; then cp "$work/bak/iss_ref.mjs" "$REF"; else rm -f "$REF"; fi
+}
+on_exit() {
+  trap '' INT TERM          # 戻している最中に、もう一度 Ctrl-C で止まらないように
+  if [ "$replacing" = 1 ]; then
+    if restore; then
+      echo "途中で止まったので、2 つのファイルを元に戻した。" >&2
+    else
+      echo "元に戻せなかった。控えは $work/bak に残してある（$DATA・$REF を手で戻す）。" >&2
+      return
+    fi
+  fi
+  rm -rf "$work"
+}
+trap on_exit EXIT
+trap 'exit 130' INT TERM
 mkdir "$work/in" "$work/out" "$work/bak"
 chmod 777 "$work/out"            # コンテナの中の利用者（1000）が書けるように（中身は生成物だけ）
 WORK=$(cd "$work" && { pwd -W 2>/dev/null || pwd; })
@@ -93,18 +114,17 @@ run node tools/measure_iss.mjs /in/vec6h.txt --gate || { echo "誤差の測定�
 
 echo "== 置き換える（$DATA・$REF）"
 cp "$DATA" "$work/bak/issData.js"
-had_ref=0
-[ -f "$REF" ] && { cp "$REF" "$work/bak/iss_ref.mjs"; had_ref=1; }
+if [ -f "$REF" ]; then cp "$REF" "$work/bak/iss_ref.mjs"; had_ref=1; fi
+replacing=1
 cp "$work/out/issData.js" "$DATA"
 cp "$work/out/iss_ref.mjs" "$REF"
 
 echo "== テスト（bash scripts/test.sh）"
 if ! bash scripts/test.sh; then
-  cp "$work/bak/issData.js" "$DATA"
-  if [ "$had_ref" = 1 ]; then cp "$work/bak/iss_ref.mjs" "$REF"; else rm -f "$REF"; fi
-  echo "テストが通らなかったので、2 つのファイルを元に戻した。" >&2
-  exit 1
+  echo "テストが通らなかった。" >&2
+  exit 1                    # 元に戻すのは on_exit
 fi
+replacing=0
 
 echo
 echo "置き換えた: $DATA（$(wc -c < "$DATA" | tr -d ' ') バイト）、$REF（作った日 $revised、終わり $(val stopDate)）"

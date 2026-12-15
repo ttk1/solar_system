@@ -234,11 +234,13 @@ printf '%s' "$out" | grep -q 'update-dependencies' && echo "OK   31 日後に依
 printf '%s' "$out" | grep -q 'repo-review' && echo "NG   31 日後に定期レビューを知らせた" || echo "OK   31 日後には定期レビューを知らせない"
 out=$(REMIND_NOW=$((now + 91 * 86400)) bash .claude/hooks/doc_reminder.sh remind </dev/null)
 printf '%s' "$out" | grep -q 'repo-review' && echo "OK   91 日後に定期レビューを知らせる" || echo "NG   91 日後に定期レビューを知らせない"
-git commit -q --allow-empty -m "deps: 見直し（上げるものなし）"
-out=$(REMIND_NOW=$((now + 20 * 86400)) bash .claude/hooks/doc_reminder.sh remind </dev/null)
+# 見直しのコミットは、スキルを足した日より後の日付で作る（同じ時刻だと、件名から前回を探す処理を外しても通ってしまう）。
+# 確かめる時刻は、スキルを足した日から数えると期限を過ぎ、見直しの日から数えると期限の中になる所
+GIT_COMMITTER_DATE="@$((now + 25 * 86400)) +0000" git commit -q --allow-empty -m "deps: 見直し（上げるものなし）"
+out=$(REMIND_NOW=$((now + 45 * 86400)) bash .claude/hooks/doc_reminder.sh remind </dev/null)
 printf '%s' "$out" | grep -q 'update-dependencies' && echo "NG   deps: のコミットの後なのに知らせた" || echo "OK   deps: のコミットで時計が戻る"
-git commit -q --allow-empty -m "review: 定期レビュー（指摘なし）"
-out=$(REMIND_NOW=$((now + 80 * 86400)) bash .claude/hooks/doc_reminder.sh remind </dev/null)
+GIT_COMMITTER_DATE="@$((now + 60 * 86400)) +0000" git commit -q --allow-empty -m "review: 定期レビュー（指摘なし）"
+out=$(REMIND_NOW=$((now + 120 * 86400)) bash .claude/hooks/doc_reminder.sh remind </dev/null)
 printf '%s' "$out" | grep -q 'repo-review' && echo "NG   review: のコミットの後なのに知らせた" || echo "OK   review: のコミットで時計が戻る"
 
 echo "== doc_reminder (ISS の軌道データの古さ)"

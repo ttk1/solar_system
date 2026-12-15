@@ -108,7 +108,7 @@ NASA/JPL の実データを初期値に、太陽系の天体の運動を重力�
   - **Docker イメージ 2 つ**（Node、Playwright）: `scripts/_images.sh` に版とダイジェストで固定。手元にあるものだけを使い、黙って pull しない。
   - **テクスチャ**: Solar System Scope（CC BY 4.0）の画像を `textures/` に同梱。
   - **恒星・星座線のデータ**: HYG Database（CC BY-SA 4.0）と d3-celestial（BSD-3-Clause）から生成した `data/*.json` を同梱。元データを取得するのは再生成の時だけ。
-  - **NASA/JPL HORIZONS API**: 初期値と、検証用の参照値（数値データ）。コードに転記する値は、出所（問い合わせの形）を README か `docs/implementation.md` に残す。ISS の軌道（状態ベクトルの列）だけは、`scripts/update-iss.sh` で定期的に取り直して、`js/mission/issData.js` と `tests/iss_ref.mjs` を生成する（応答の解析はネットワークなしのコンテナで、数としてだけ読む。過去の部分が変わっていたら採用せずに止まる）。この 2 つは生成物で、手で書き換えない。
+  - **NASA/JPL HORIZONS API**: 初期値と、検証用の参照値（数値データ）。コードに転記する値は、出所（問い合わせの形）を README か `docs/implementation.md` に残す。ISS の軌道（状態ベクトルの列）だけは、`scripts/update-iss.sh` で定期的に取り直して、`js/mission/issData.js` と `tests/iss_ref.mjs` を生成する（応答の解析はネットワークなしのコンテナで、数としてだけ読む。過去の部分の位置が許容幅を超えて変わっていたら採用せずに止まる。詳細は `docs/iss.md`）。この 2 つは生成物で、手で書き換えない。
   - **時刻と月の物理の公表値**（IERS のうるう秒の表、NASA の ΔT の式、DE441 のヘッダーの定数）: 数値を `js/sim/` に転記するだけ。出典と取得日はコードのコメント。うるう秒の表には期限があるので、30 日ごとの見直しで延ばす（`update-dependencies` スキル）。
 - **公開（イメージは push）から 7 日以内の版は使わない。** 足す・上げる時は `update-dependencies` スキルに従い、取り込む前に公開日を確かめる。7 日以内の版がどうしても要る時（重大な脆弱性の修正など）は、理由を添えてユーザーに確認する。
 - 固定の仕方: 同梱物は `vendor/three/SHA256SUMS`（`scripts/test.sh` が毎回照合する）、イメージは版のタグとダイジェスト（`@sha256:`）。版を変えていないのにハッシュが変わっていたら、採用せずにユーザーへ報告する。

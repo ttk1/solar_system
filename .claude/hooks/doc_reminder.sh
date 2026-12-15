@@ -29,7 +29,7 @@ ISS_DATA=js/mission/issData.js
 # scripts/*.sh がコンテナに付けるラベル（docker run --label solar_system=1）。変えたら scripts/ と test-hooks.sh も直す
 CONTAINER_LABEL=solar_system
 # 管理している文書（CLAUDE.md の「文書の役割」の表と揃える）と、促す対象から外すもの（管理外のもの・生成物）
-docs_re='^(CLAUDE\.md|README\.md|TODO\.md|docs/.*\.md|\.claude/skills/.*)$'
+docs_re='^(CLAUDE\.md|README\.md|TODO\.md|docs/.*\.md|vendor/three/README\.md|\.claude/skills/.*)$'
 skip_re='^(HANDOFF\.md|\.claude/settings\.local\.json|\.claude/worktrees/.*|shots/.*)$'
 # 促す時の案内（何が変わったら、どの文書か）。JSON に入れるので、" と \ と改行を使わない
 DOC_GUIDE='使い方・機能・操作・クレジットは README.md、構成・確かめ方・設計判断・精度の検証結果は docs/implementation.md、対策と残るリスク・取り込む元は docs/security.md、今後も効く方針・はまりどころは CLAUDE.md、手順はスキル、残った作業は TODO.md、この PC の状態は HANDOFF.md（管理外）'

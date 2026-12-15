@@ -22,7 +22,7 @@ description: 太陽系シミュレーター（solar_system）リポジトリ全�
 bash scripts/test.sh                        # 構文・同梱物のハッシュ・物理と暦のテスト
 bash scripts/e2e.sh                         # コンソールのエラー・CSP 違反・外部への通信が 0
 bash scripts/test-hooks.sh                  # NG 0 件
-git config core.hooksPath                   # .githooks であること（違えば、ユーザーに勧める）
+# core.hooksPath は打たない（読むだけでも許可の確認が出る）。有効かは、セッションの始めの hook の警告で分かる（commit-check スキルの 1）
 docker ps -a --filter label=solar_system    # 停止したまま残ったコンテナが無いこと
 ```
 

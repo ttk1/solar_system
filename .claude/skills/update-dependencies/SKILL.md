@@ -49,7 +49,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --pull never --network none --label solar_sys
      ```
 
      `tag_last_pushed` が push 日、`digest` が固定に使うダイジェスト。`24-alpine` のような動くタグは直近に作り直されていることがあるので、**push から 7 日以上たっているもの**を選ぶ（細かい版の入ったタグのほうが作り直されにくい）。Node の系列の寿命（公式のリリースの予定表）も見る。
-   - Playwright（Microsoft のレジストリ）: タグの一覧は `https://mcr.microsoft.com/v2/playwright/tags/list`、ダイジェストは各タグの manifest で見る。このレジストリの公開の API でタグの push 日が分かるかは、使う時に公式の文書で確かめる（記憶で書かない）。分からなければ、その版の GitHub のリリース（`https://api.github.com/repos/microsoft/playwright/releases/tags/v<版>` の `published_at`）が 7 日以上前であることを目安にし、目安であることを報告に書く。
+   - Playwright（Microsoft のレジストリ）: タグの一覧は `https://mcr.microsoft.com/v2/playwright/tags/list`、ダイジェストは各タグの manifest で見る。このレジストリの公開の API でタグの push 日が分かるかは、使う時に公式の文書で確かめる（記憶で書かない）。分からなければ上げない（GitHub のリリースの公開日は、ソフトウェアの日付で、イメージがその後に作り直されていても分からない）。どうしても上げる理由がある時は、その版の GitHub のリリース（`https://api.github.com/repos/microsoft/playwright/releases/tags/v<版>` の `published_at`）と、イメージの push 日が確かめられないことを添えて、ユーザーに確認する。
 3. `scripts/_images.sh` の該当する行を `名前:タグ@sha256:…` の形で書き換える。
 4. `docker pull <名前>:<タグ>@sha256:…` で取り込む（確認が出る。`docker_guard.sh` が暗黙の pull を止めるので、pull はこの形で明示する）。新しく pull したイメージは、ユーザーに報告する。
 5. 下の「上げた後に確かめるもの」へ。Playwright を上げると Chromium の版が変わり、e2e の操作（CDP の呼び方、Chromium の実行ファイルの場所、起動のオプション）が合わなくなることがある。`tools/e2e.mjs` が Chromium を見つけて起動できることから確かめる。

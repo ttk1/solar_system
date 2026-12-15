@@ -93,6 +93,9 @@ const SCENES = [
     check: s => (s.milkyway ? '切ったのに天の川が出ている' : null) },
   { name: 'surface-day', what: '地表モード: 東京の昼（上に、方位の帯）', query: '?t=2026-06-21T03:00Z&jump=1&surface=1&yaw=180&pitch=40', wait: 3000,
     check: s => (/^南 180°/.test(s.compass ?? '') && /仰角 40°/.test(s.compass) ? null : `方位の帯 ${JSON.stringify(s.compass)}`) },
+  // 共有リンクの値は信頼できない入力: 操作で動かせる範囲（仰角 −28.6〜90°、画角 1.5〜110°）に切られたままになること
+  { name: 'surface-clamp', what: '地表モード: 範囲の外の仰角・画角のリンク（切られて、真上を画角 110° で見る）', query: '?t=2026-06-21T03:00Z&jump=1&surface=1&yaw=180&pitch=200&fov=500', wait: 3000,
+    check: s => (s.surface && s.look.pitch === 90 && s.look.fov === 110 && s.look.cameraFov === 110 ? null : `地表 ${s.surface}、向き ${JSON.stringify(s.look)}`) },
   { name: 'surface-day-noair', what: '地表モード: 東京の昼、大気を切る（昼の星と星座線。太陽のそばの星座が見える）', query: '?t=2026-06-21T03:00Z&jump=1&surface=1&air=0&const=1&look=sun&fov=60', wait: 3000 },
   // 降下帯（俯瞰と地表の間。ふだんはホイールで昇り降りする）。ここでは、自動の昇り降りで端から端まで通す
   { name: 'surface-rise', what: '地表モードから出る → 降下帯を上がって、いた地点（東京）を中心に地球を見下ろす', query: '?t=2026-06-21T03:00Z&jump=1&surface=1&yaw=180&pitch=20', wait: 40000,
@@ -384,7 +387,14 @@ const args = process.argv.slice(2);
 const opt = { only: null, shots: [], page: 'index.html', evals: [], wait: 1500, size: [1280, 800], list: false };
 for (let i = 0; i < args.length; i++) {
   const a = args[i], next = () => args[++i];
-  if (a === '--only') opt.only = next().split(',');
+  if (a === '--only') {
+    // 名前の誤記で、何も確かめずに「0 / 0 OK」で終わらないように、知らない名前は止める
+    const v = next();
+    const names = v ? v.split(',') : [];
+    const unknown = names.filter(n => !SCENES.some(s => s.name === n));
+    if (!names.length || unknown.length) { console.error(`知らない場面: ${unknown.join(', ') || '（名前が無い）'}（一覧は --list）`); process.exit(2); }
+    opt.only = [...(opt.only ?? []), ...names];
+  }
   else if (a === '--quick') opt.only = QUICK;
   else if (a === '--shot') { const v = next(); const k = v.indexOf('='); opt.shots.push({ name: v.slice(0, k), query: v.slice(k + 1) }); }
   else if (a === '--page') opt.page = next();

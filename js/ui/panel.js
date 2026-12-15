@@ -368,10 +368,14 @@ function applyUrl() {
   if (g != null) sys.gMul = Math.max(0, Math.min(10, g));
   const sb = num('starbright'); if (sb != null) stars.setBrightness(Math.max(0.3, Math.min(4, sb)));
   const bl = num('bloom'); if (bl != null) engine.bloom = Math.max(0, Math.min(2, bl));
-  const yaw = num('yaw'), pitch = num('pitch'), fov = num('fov');
+  // 範囲は、操作で動かせる範囲（js/app.js のドラッグ・ホイール）と同じ。ここで一度だけ切り、地表モードに入った後もこの値を使う
+  const yaw = num('yaw');
+  const pitchRaw = num('pitch'), fovRaw = num('fov');
+  const pitch = pitchRaw == null ? null : Math.max(-0.5, Math.min(Math.PI / 2 - 0.001, pitchRaw * DEG));
+  const fov = fovRaw == null ? null : Math.max(1.5, Math.min(110, fovRaw));
   if (yaw != null) S.yaw = yaw * DEG;
-  if (pitch != null) S.pitch = Math.max(-0.5, Math.min(Math.PI / 2 - 0.001, pitch * DEG));
-  if (fov != null) S.fov = Math.max(1.5, Math.min(110, fov));
+  if (pitch != null) S.pitch = pitch;
+  if (fov != null) S.fov = fov;
 
   return () => {
     // ISS の表示から始めるリンク（iss=1）と、ミッションの共有リンク（mission=at）は、それぞれの表示の側
@@ -383,7 +387,7 @@ function applyUrl() {
         // 確認用: look=sun / look=moon で、その天体の方を向く
         const look = qp.get('look');
         if (yaw != null) S.yaw = yaw * DEG;
-        if (pitch != null) S.pitch = pitch * DEG;
+        if (pitch != null) S.pitch = pitch;
         if (fov != null) S.fov = fov;
         if (look === 'sun') app.lookAtBody(SUN, fov ?? undefined);
         if (look === 'moon') app.lookAtBody(MOON, fov ?? undefined);

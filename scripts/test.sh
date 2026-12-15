@@ -20,7 +20,12 @@ grep_pat=
 files='tests/*.test.mjs'
 while [ $# -gt 0 ]; do
   case "$1" in
-    --only) only=$2; shift 2 ;;
+    --only)
+      case "${2:-}" in
+        check|test) only=$2 ;;
+        *) echo "--only には check か test を指定する（指定: ${2:-なし}）" >&2; exit 2 ;;
+      esac
+      shift 2 ;;
     --grep) grep_pat=$2; shift 2 ;;
     --long) files='tests/*.test.mjs tests/long/*.test.mjs'; shift ;;
     *) echo "不明な引数: $1" >&2; exit 2 ;;
