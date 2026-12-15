@@ -151,6 +151,66 @@ const BODY_FRAG = /* glsl */`
       return 0.3 + 1.4 * big;
     }
   #endif
+  #ifdef EARTH
+    // 地表の細部（低い所から見下ろす時だけ。ISS・アルテミス II・降下帯）。8K の画像でも 1 画素が 約 5 km で、高度 400 km
+    // から見ると、そのままの読み方（線形の補間）では、海岸線も陸の模様もぼやける。どこに何があるかは画像のままにして、
+    //  1. 画像を、線形より鋭い補間（Catmull-Rom の 3 次）で読む（画素のあいだの形を、両隣の傾きから作る）
+    //  2. 海岸: 陸と海の混ざった画素を、まわりの画素から「陸の色」と「海の色」に分け、混ざりの割合が半分の所で
+    //     くっきり塗り分ける（境目の位置は画像のまま。1 画素より細かい凹凸だけを、模様で足す）
+    //  3. 陸: 1 画素より細かい明るさのむらを、平均が変わらないように重ねる（まわりの画素の差が大きい所ほど強く）
+    // 細かい形（2 の凹凸と 3 のむら）は見せかけで、実際の地形ではない。画面の 1 画素が画像の 1 画素より大きい所（遠い所・
+    // 地平線の近く）では、どれも元の読み方に戻る（ちらつかないように）
+    uniform float uSurfDetail;     // 0〜1（地心からの距離で決める。CPU 側）
+    uniform vec2 uMapSize;         // 昼の画像の大きさ [画素]
+    vec3 sampleSharp(sampler2D tex, vec2 uv, vec2 size, float lod) {
+      // Catmull-Rom を、線形の補間 9 回の重ね合わせで読む（16 回読む代わり）
+      vec2 sp = uv * size, t1 = floor(sp - 0.5) + 0.5, f = sp - t1;
+      vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+      vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+      vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+      vec2 w3 = f * f * (-0.5 + 0.5 * f);
+      vec2 w12 = w1 + w2;
+      vec2 p0 = (t1 - 1.0) / size, p3 = (t1 + 2.0) / size, p12 = (t1 + w2 / w12) / size;
+      vec3 c = texture2DLodEXT(tex, vec2(p0.x, p0.y), lod).rgb * w0.x * w0.y
+             + texture2DLodEXT(tex, vec2(p12.x, p0.y), lod).rgb * w12.x * w0.y
+             + texture2DLodEXT(tex, vec2(p3.x, p0.y), lod).rgb * w3.x * w0.y
+             + texture2DLodEXT(tex, vec2(p0.x, p12.y), lod).rgb * w0.x * w12.y
+             + texture2DLodEXT(tex, vec2(p12.x, p12.y), lod).rgb * w12.x * w12.y
+             + texture2DLodEXT(tex, vec2(p3.x, p12.y), lod).rgb * w3.x * w12.y
+             + texture2DLodEXT(tex, vec2(p0.x, p3.y), lod).rgb * w0.x * w3.y
+             + texture2DLodEXT(tex, vec2(p12.x, p3.y), lod).rgb * w12.x * w3.y
+             + texture2DLodEXT(tex, vec2(p3.x, p3.y), lod).rgb * w3.x * w3.y;
+      return max(c, 0.0);     // 3 次の補間は、くっきりした境目の脇でわずかに負へ振れる
+    }
+    // 海らしさ（青が赤・緑より勝っている所）。下の海の照り返しと同じ決め方
+    float wetness(vec3 c) { return smoothstep(0.0, 0.07, c.b - max(c.r, c.g)); }
+    // 1 画素より細かい陸の模様を、同じ画像を縮めて敷いたものの「細かい明暗だけ」（明るさの高い周波数の成分）から取る。
+    // 地形は大きさによらず似た形を繰り返す（尾根・谷・川の枝分かれ）ので、値ノイズの丸いむらより、地表らしい筋になる。
+    // 縮めた画像は、南北は折り返して敷く（折り目は極の氷の上に来るので、目立たない）。東西は繰り返すが、画像の東西の端
+    // （日付変更線）は少し食い違っていて、細かい明暗だけを取ると、継ぎ目が縮めた枚数ぶんの直線になって見える。そこで、
+    // 半周期ずらした 2 枚を、それぞれの継ぎ目で重みが 0 になるように混ぜる
+    float hpAt(sampler2D tex, vec2 s, float lod) {
+      vec2 u = vec2(s.x, 1.0 - abs(fract(s.y * 0.5) * 2.0 - 1.0));
+      vec3 lw = vec3(0.333);
+      return dot(texture2DLodEXT(tex, u, lod).rgb, lw) - dot(texture2DLodEXT(tex, u, lod + 2.5).rgb, lw);
+    }
+    float detailHP(sampler2D tex, vec2 uv, float k, vec2 off, float tpp) {
+      vec2 s = uv * k + off;
+      float lod = max(log2(max(tpp * k, 1e-4)), 0.0);     // 縮めて敷いた画像の、画面の 1 画素に当たる段（拡大の時は 0）
+      float wa = sin(3.14159265 * fract(s.x)); wa *= wa;  // 1 枚目の継ぎ目（s.x が整数）で 0
+      float a = hpAt(tex, s, lod), b = hpAt(tex, s + vec2(0.5, 0.29), lod);
+      return (a * wa + b * (1.0 - wa)) / sqrt(wa * wa + (1.0 - wa) * (1.0 - wa));   // 混ぜて弱まる分を戻す
+    }
+    // 1 画素より細かい模様（平均 0、だいたい ±0.5）。fp は、画面の 1 画素がいちばん粗い段の何個ぶんか。画素より細かくなった段は消す
+    float subTexel(vec3 p, float fp) {
+      float s = 0.0, a = 0.5;
+      for (int k = 0; k < 4; k++) {
+        s += a * (vnoise(p) - 0.5) * (1.0 - smoothstep(0.3, 0.8, fp));
+        p = p * 2.03 + 7.1; fp *= 2.03; a *= 0.55;
+      }
+      return s * 1.6;
+    }
+  #endif
   #ifdef MOON
     uniform float uBump;
   #endif
@@ -162,6 +222,55 @@ const BODY_FRAG = /* glsl */`
     vec3 L = uSunDir;
     vec3 V = normalize(uCamPos - vP);
     vec3 albedo = mix(uColor, texture2D(uMap, vUv).rgb, uHasMap);
+    #ifdef EARTH
+      // 地表の細部（上の sampleSharp・wetness・subTexel の説明）。画面の上の微分は、分岐の外で取る
+      vec2 texel = vUv * uMapSize;
+      float tpp = max(length(dFdx(texel)), length(dFdy(texel)));   // 画面の 1 画素が、画像の何画素ぶんか
+      vec3 qs = normalize(vP) * 2600.0;                             // いちばん粗い段が 約 2.5 km（画像の 1 画素の半分ほど）
+      float fpS = length(fwidth(qs));
+      float mag = uHasMap > 0.5 ? uSurfDetail * (1.0 - smoothstep(0.8, 1.6, tpp)) : 0.0;
+      // 効かない所（遠い・地平線の近く）は読まない。分岐の中の読み出しは、どれも段（LOD）を明示する（暗黙の微分を使わない）
+      if (mag > 0.0) {
+        float lod0 = max(log2(max(tpp, 1e-4)), 0.0);
+        // 3 次の補間に、画像そのものの輪郭の強調（アンシャープマスク: ぼかした画像との差を足す）を重ねる。強めるのは画像に
+        // ある明暗だけなので、地形の位置は変わらない
+        vec3 cb = sampleSharp(uMap, vUv, uMapSize, lod0);
+        vec3 cs = max(cb + (cb - texture2DLodEXT(uMap, vUv, lod0 + 1.5).rgb) * 0.55, 0.0);
+        vec2 tx = 1.0 / uMapSize;
+        vec3 c1 = texture2DLodEXT(uMap, vUv + vec2(tx.x, 0.0), lod0).rgb, c2 = texture2DLodEXT(uMap, vUv - vec2(tx.x, 0.0), lod0).rgb;
+        vec3 c3 = texture2DLodEXT(uMap, vUv + vec2(0.0, tx.y), lod0).rgb, c4 = texture2DLodEXT(uMap, vUv - vec2(0.0, tx.y), lod0).rgb;
+        // まわりのうち、いちばん陸らしい色といちばん海らしい色（境目の位置は、強調する前の補間 cb で決める。強調の
+        // 行き過ぎで、画像に無い境目を作らないように）
+        vec3 land = cb, sea = cb;
+        float wl = wetness(cb), ws = wl;
+        float w1 = wetness(c1), w2 = wetness(c2), w3 = wetness(c3), w4 = wetness(c4);
+        if (w1 < wl) { wl = w1; land = c1; } if (w1 > ws) { ws = w1; sea = c1; }
+        if (w2 < wl) { wl = w2; land = c2; } if (w2 > ws) { ws = w2; sea = c2; }
+        if (w3 < wl) { wl = w3; land = c3; } if (w3 > ws) { ws = w3; sea = c3; }
+        if (w4 < wl) { wl = w4; land = c4; } if (w4 > ws) { ws = w4; sea = c4; }
+        // 海岸: 混ざりの割合 f（陸 0 〜 海 1。補間の上では位置に比例する）が半分の所で塗り分ける。境目は、画素の半分ほどまでの
+        // 細かな凹凸で揺らす。縁のぼかしは画面の 1 画素ぶん（ぎざぎざにしない）
+        vec3 dc = sea - land;
+        float f = clamp(dot(cb - land, dc) / max(dot(dc, dc), 1e-5), 0.0, 1.0);
+        float aa = clamp(tpp * 0.6, 0.03, 0.5);
+        vec3 coast = mix(land, sea, smoothstep(0.5 - aa, 0.5 + aa, f + subTexel(qs, fpS) * 0.45));
+        vec3 col = mix(cs, coast, smoothstep(0.35, 0.7, ws - wl));
+        // 陸のむら: まわりの画素の明るさの差が大きい所（山・川・畑の入り組んだ所）ほど強く。海と氷・雪の平らな所は弱く
+        // 縮める倍率は整数（地球を一周した所で、敷いた模様がつながる）
+        float dry = 1.0 - wetness(col);
+        if (dry > 0.01) {
+          vec3 lw = vec3(0.333);
+          float lc = dot(col, lw);
+          float contrast = max(max(abs(dot(c1, lw) - lc), abs(dot(c2, lw) - lc)), max(abs(dot(c3, lw) - lc), abs(dot(c4, lw) - lc)));
+          float hp = 0.7 * clamp(detailHP(uMap, vUv, 4.0, vec2(0.13, 0.77), tpp), -0.12, 0.12)
+                   + clamp(detailHP(uMap, vUv, 13.0, vec2(0.37, 0.11), tpp), -0.12, 0.12)
+                   + 0.6 * clamp(detailHP(uMap, vUv, 41.0, vec2(0.71, 0.53), tpp), -0.12, 0.12);
+          // 暗くしすぎない（明るさの倍率に下限。黒い点や負の色を作らない）
+          col *= max(1.0 + hp * dry * clamp(2.5 + contrast * 14.0, 2.5, 5.5), 0.35);
+        }
+        albedo = mix(albedo, col, mag);
+      }
+    #endif
 
     #ifdef MOON
       // 月面の起伏: 明るさの勾配を高さの勾配に見立てて法線を傾ける（近くで見た時に、欠け際のクレーターが浮き出る）。
@@ -569,6 +678,7 @@ export class Bodies {
             uRingMap: { value: BLACK }, uHasRing: { value: 0 },
             uRingInner: { value: b.rings ? b.rings.inner : 1 }, uRingOuter: { value: b.rings ? b.rings.outer : 2 },
             uNight: { value: BLACK }, uHasNight: { value: 0 }, uClouds: { value: BLACK }, uHasClouds: { value: 0 }, uCloudShift: { value: 0 }, uCloudDetail: { value: 0 }, uCloudClock: { value: new THREE.Vector2() },
+            uSurfDetail: { value: 0 }, uMapSize: { value: new THREE.Vector2(2048, 1024) },
             uMoonDir: { value: new THREE.Vector3(1, 0, 0) }, uMoonLight: { value: this.moonLight },
             uBump: { value: 2.2 },
           },
@@ -662,6 +772,7 @@ export class Bodies {
   _setMap(i, tex) {
     const u = this._materials[i].uniforms;
     u.uMap.value = tex; u.uHasMap.value = 1;
+    if (u.uMapSize && tex.image?.width) u.uMapSize.value.set(tex.image.width, tex.image.height);
   }
 
   /**
@@ -804,6 +915,10 @@ export class Bodies {
         const d = u.uCamPos.value.length();
         const k = Math.max(0, Math.min(1, (1.6 - d) / 0.45));
         u.uCloudDetail.value = k * k * (3 - 2 * k);
+        // 地表の細部は、もう少し遠くから（地心から 3 半径より近くで出始め、1.3 半径より近くで全部）。画面の上で画像の 1 画素が
+        // 画面の 1 画素より小さい所では、シェーダーの側で元の読み方に戻る
+        const ks = Math.max(0, Math.min(1, (3 - d) / 1.7));
+        u.uSurfDetail.value = ks * ks * (3 - 2 * ks);
         // 月明かり（夜の側の雲と地表）。向きと強さは、物理の位置（倍精度、誇張表示で動かす前）から
         const p = sys.p, e3 = EARTH * 3, m3 = MOON * 3;
         const mx = p[m3] - p[e3], my = p[m3 + 1] - p[e3 + 1], mz = p[m3 + 2] - p[e3 + 2];   // 地球 → 月

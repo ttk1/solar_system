@@ -953,6 +953,9 @@ function activate(eventId) {
   // 惑星の軌跡は、ミッションの間は描かない（js/app.js の frame。地球のそばでは長い筋になるだけ）
   app.setSetting('real', true);
   app.hooks.onSurface();
+  // 地球の画像を 8K にする（打ち上げ・地球を回る軌道・再突入では、2K の画像（1 画素 約 20 km）だと地表がぼやける。
+  // ISS の表示と同じ）。スマホ・タブレットでは、読み込む量とメモリーを考えて、そのまま（「高画質」のスイッチで選べる）
+  if (!matchMedia('(pointer: coarse)').matches) bodies.setEarthDetail(true);
   setLinesVisible(true);
   $('mission').classList.remove('hidden');
   selectTab('mission');
@@ -1006,6 +1009,7 @@ function close() {
   camera.up.set(0, 1, 0);
   camera.fov = saved.fov; camera.near = 0.001; camera.updateProjectionMatrix();
   S.focus = null; app.hooks.onFocus();
+  bodies.setEarthDetail(false);
   app.setSetting('real', saved.real);
   app.hooks.onSurface();
   app.setSpeedLog(saved.speedLog);

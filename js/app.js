@@ -497,14 +497,14 @@ function placeGround() {
  * 地表モードと、降下帯の低い所（3,000 km より下）では、地球の画像を 8K にする（ISS の表示と同じ。2K は 1 画素 約 20 km で、
  * 数百 km からは海岸線がにじむ。足元の地面の海と陸の境目も、8K なら 約 5 km の確かさになる）。
  * スマホ・タブレットでは、読み込む量とメモリーを考えて切り替えない（「高画質」のスイッチで選べる）。
- * ミッション・ISS の表示の間は、向こうが決めるので触らない
+ * ミッション・ISS の表示の間は、向こうが決めるので触らない。比べる相手は、いまの実際の状態（手元に覚えた値だと、
+ * ミッションが閉じる時に外したのに気づかず、地表モードへ直に戻った時に 2K のままになる）
  */
-let earthDetailMine = false;
 const coarsePointer = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 function syncEarthDetail() {
   if (S.mission) return;
   const want = !coarsePointer && (S.surface || (!!approach && apHeight(approach.z) < 3e6));
-  if (want !== earthDetailMine) { earthDetailMine = want; bodies.setEarthDetail(want); }
+  if (want !== !!bodies.earthDetail) bodies.setEarthDetail(want);
 }
 /** 地球の画像を読み終えた・高画質に切り替えた時は、地面を読み直す（調べるのは 0.3 秒に 1 回。遅い端末でもコマ数によらず） */
 let groundCheckT = 0;
