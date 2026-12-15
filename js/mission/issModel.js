@@ -288,9 +288,17 @@ export function createIss() {
       }
     }
   }
-  // 「きぼう」のロボットアーム（10 m）
-  T.add(...strut(V(HARMONY_X + 1.9, Y0 + 1.2, -13.2), V(HARMONY_X + 2.6, Y0 + 2.4, -16.5), 0.11, 8));
-  T.add(...strut(V(HARMONY_X + 2.6, Y0 + 2.4, -16.5), V(HARMONY_X + 1.2, Y0 + 1.3, -19.6), 0.1, 8));
+  // 「きぼう」のロボットアーム（親アーム 約 10 m。JAXA）: 船内実験室の外側の端の円錐の上に根元の台を置き、肩 → 肘 →
+  // 手首と 2 本の腕でプラットフォームの上へ伸ばし、先の手を下へ向ける。カナダアーム 2 と同じ材質と関節の球。
+  // 畳んだ時の姿勢と、腕・関節の太さは推定
+  {
+    const hx = HARMONY_X, sh = V(hx + 0.8, Y0 + 1.9, -13.15), el = V(hx + 2.4, Y0 + 2.6, -17.3), wr = V(hx + 1.6, Y0 + 1.4, -20.6);
+    W.add(new THREE.CylinderGeometry(0.3, 0.36, 0.7, 20), TRS(hx + 0.8, Y0 + 1.5, -13.15));
+    for (const [a, b] of [[sh, el], [el, wr]]) base.ARM.add(...strut(a, b, 0.15, 12));
+    for (const p of [sh, el, wr]) T.add(new THREE.SphereGeometry(0.21, 14, 10), TRS(p.x, p.y, p.z));
+    W.add(new THREE.CylinderGeometry(0.17, 0.17, 0.6, 16), TRS(wr.x, wr.y - 0.42, wr.z));
+    block(D, 0x6e757c, TRS(wr.x, wr.y - 0.76, wr.z), 0.3, 0.1, 0.3);
+  }
 
   // ---- 欧州の実験棟「コロンバス」（ハーモニーの右舷。長さ 22.6 ft = 6.89 m、直径 14.7 ft = 4.48 m）----
   // 外側の端は、扇形のパネルを並べた浅い円錐とドーム（写真 iss057e055409。ドームの高さは推定）
