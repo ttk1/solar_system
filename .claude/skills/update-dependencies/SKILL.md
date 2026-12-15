@@ -33,7 +33,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --pull never --network none --label solar_sys
 
 1. 版の一覧と公開日を見る。`https://registry.npmjs.org/three` の `time` に各版の公開日時、`dist-tags.latest` に最新の版がある。最新の版が 7 日以内なら、7 日以上たった版を選ぶ。既知の脆弱性は、GitHub の Advisory（`https://api.github.com/advisories?ecosystem=npm&affects=three`）で見る。
 2. 上げるかどうかを決める。Three.js は版（r 番号）ごとに、色空間・ライトの単位・シェーダーのチャンクの名前・`examples/jsm` の API が変わりうる。このアプリは標準のマテリアルに `onBeforeCompile` で自作のシェーダーを差し込んでいる所があり、チャンクの名前が変わると黙って効かなくなる。上げる前に、その版までのリリースノートと移行の手引き（公式の wiki の Migration Guide）で、使っている機能に当たる変更を拾う。**上げるのは提案してから。**
-3. `bash scripts/vendor-three.sh <版>`（確認が出る）。スクリプトが、公開日が 7 日より前かを確かめ、tarball を取得し、sha512 をレジストリの integrity と照合し、必要な 3 ファイルだけを取り出し、`OrbitControls.js` の import の指定先を書き換え、`SHA256SUMS` と `vendor/three/README.md` を書く。途中で止まったら、理由（公開日・ハッシュの不一致）を読んで、迂回せずに報告する。**ハッシュが合わない配布物は採用しない。**
+3. `bash scripts/vendor-three.sh <版>`（確認が出る）。スクリプトが、レジストリのメタデータをネットワークなしのコンテナで読み（`tools/npm_meta.mjs`。形の違う応答は止める）、公開日が 7 日より前かを確かめ、tarball を取得し、sha512 をレジストリの integrity と照合し、必要な 3 ファイルだけを取り出し、`OrbitControls.js` の import の指定先を書き換え、`SHA256SUMS` と `vendor/three/README.md` を書く。途中で止まったら、理由（公開日・ハッシュの不一致）を読んで、迂回せずに報告する。**ハッシュが合わない配布物は採用しない。**
 4. `git diff --stat -- vendor` で、変わったのが `vendor/three/` の中だけであること、`OrbitControls.js` の書き換えが import の行だけであることを確かめる（`git diff -- vendor/three/OrbitControls.js` は、版が変われば中身も変わる。`vendor/three/README.md` に書かれた「書き換えた箇所」と合っているかを見る）。同梱物を手で直さない。
 5. ライセンスが変わっていないか（`vendor/three/LICENSE`）。README のバッジ・ファイル構成の節の版の表記を直す。
 6. 下の「上げた後に確かめるもの」へ。描画が変わりうるので、`visual-check` スキルで、上げる前に撮ったスクリーンショットと見比べる（上げる前に `shots/` を別の名前で残しておく）。

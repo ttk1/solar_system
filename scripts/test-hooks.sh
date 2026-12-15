@@ -290,7 +290,7 @@ git config commit.gpgsign false
 
 # scripts/*.sh がコンテナを起動する形（オプションが抜けたら NG。隔離を弱める変更に気付くため）
 echo "== scripts のコンテナの起動の形"
-for f in test e2e serve update-iss; do
+for f in test e2e serve update-iss vendor-three; do
   # 行の継続をつないで、コンテナを起動する行を取り出す
   line=$(sed -e ':a' -e '/\\$/{N;s/\\\n/ /;ba}' "$REPO/scripts/$f.sh" | grep -E '(^|[[:space:]])docker run ')
   [ -n "$line" ] || { echo "NG   scripts/$f.sh にコンテナの起動が見つからない"; continue; }

@@ -6,10 +6,14 @@
 # やること: (1) npm レジストリのメタデータで、その版の公開日が 7 日より前であることを確かめる、
 # (2) tarball を取得して、sha512 をレジストリの integrity と照合する、(3) 必要な 3 ファイルだけを名前を指定して
 # 取り出す、(4) OrbitControls.js の import 元を機械的に 1 か所書き換える、(5) SHA256SUMS と README.md を書く。
-# ホストで動くのは curl・tar・openssl・sha256sum・grep・sed・date だけ（取得したコードは実行しない）。
+# ホストで動くのは curl・tar・openssl・sha256sum・grep・sed・date と、docker を呼ぶことだけ（取得したコードは実行しない）。
+# 取得した JSON の解析は、使い捨てのコンテナ（ネットワークなし・リポジトリと入力は読み取り専用でマウント・非 root）の中の tools/npm_meta.mjs で行う。
 # 上げた後は、update-dependencies スキルの手順で test・e2e とスクリーンショットの見比べを行う。
 set -eu
 cd "$(dirname "$0")/.."
+. scripts/_images.sh
+ROOT=$(pwd -W 2>/dev/null || pwd)
+need_image "$NODE_IMAGE"
 
 ver=${1:?使い方: bash scripts/vendor-three.sh <版>}
 case "$ver" in *[!0-9.]*) echo "版の形が違う: $ver" >&2; exit 2 ;; esac
@@ -18,13 +22,20 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 echo "== メタデータを取得（three@$ver）"
-curl -fsS "https://registry.npmjs.org/three/$ver" -o "$work/meta.json"
-curl -fsS "https://registry.npmjs.org/three" -o "$work/all.json"
-integrity=$(grep -o '"integrity":"sha512-[^"]*"' "$work/meta.json" | head -n 1 | sed 's/.*"integrity":"\(.*\)"/\1/')
-tarball=$(grep -o '"tarball":"[^"]*"' "$work/meta.json" | head -n 1 | sed 's/.*"tarball":"\(.*\)"/\1/')
-license=$(grep -o '"license":"[^"]*"' "$work/meta.json" | head -n 1 | sed 's/.*"license":"\(.*\)"/\1/')
-published=$(grep -o "\"$ver\":\"[0-9T:.Z-]*\"" "$work/all.json" | head -n 1 | sed 's/.*:"\(.*\)"/\1/')
-[ -n "$integrity" ] && [ -n "$published" ] || { echo "メタデータを読めない" >&2; exit 1; }
+mkdir "$work/in"
+curl -fsS "https://registry.npmjs.org/three/$ver" -o "$work/in/meta.json"
+curl -fsS "https://registry.npmjs.org/three" -o "$work/in/all.json"
+# JSON の解析は、ネットワークなし・読み取り専用のコンテナの中で（tools/npm_meta.mjs が型と形を検査して、値だけを返す）
+WORK_IN=$(cd "$work/in" && { pwd -W 2>/dev/null || pwd; })
+meta=$(MSYS_NO_PATHCONV=1 docker run --rm --pull never --network none --label "$DOCKER_LABEL" \
+  --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
+  -v "$ROOT:/work:ro" -v "$WORK_IN:/in:ro" -w /work "$NODE_IMAGE" \
+  node tools/npm_meta.mjs "$ver" /in/meta.json /in/all.json) || { echo "メタデータの検査で止まった。何も書き換えていない" >&2; exit 1; }
+val() { printf '%s\n' "$meta" | sed -n "s/^$1=//p" | head -n 1; }
+integrity=$(val integrity); tarball=$(val tarball); license=$(val license); published=$(val published)
+# コンテナの出力も、決まった形の時だけ使う（この後、curl・date・README に入る）
+case "$integrity" in sha512-*) ;; *) echo "integrity を読めない" >&2; exit 1 ;; esac
+case "$published" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*Z) ;; *) echo "公開日を読めない" >&2; exit 1 ;; esac
 case "$tarball" in https://registry.npmjs.org/three/-/three-"$ver".tgz) ;; *) echo "tarball の場所が想定と違う: $tarball" >&2; exit 1 ;; esac
 [ "$license" = MIT ] || { echo "ライセンスが MIT ではない: $license（確かめてから進める）" >&2; exit 1; }
 

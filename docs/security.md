@@ -46,7 +46,7 @@ index.html（CSP: 同じオリジンだけ）            ホスト: docker・git
 | --- | --- |
 | Node で動くもの（テスト、データの生成、静的サーバー、Chromium の操作）は、すべてコンテナの中で動かす。ホストに Node・Python・依存を入れない | `scripts/*.sh`、`CLAUDE.md` の「守ること」 |
 | Claude Code がホストで `node`・`npm`・`npx`・`python`・`pip`・`uv` などを動かさないよう拒否する（コマンドの頭が一致する時だけ止まる。うっかりを止める歯止めで、保証ではない） | `.claude/settings.json` |
-| 取得した JSON などの解析は、使い捨てのコンテナ（ネットワークなし）で行う。ホストの道具で展開するのは、照合の済んだ tarball から名前を指定して取り出す時だけ | `scripts/vendor-three.sh`、`update-dependencies` スキル |
+| 取得した JSON などの解析は、使い捨てのコンテナ（ネットワークなし）で行う。ホストの道具で展開するのは、照合の済んだ tarball から名前を指定して取り出す時だけ | `scripts/vendor-three.sh`（`tools/npm_meta.mjs` が型と形を検査する）・`scripts/update-iss.sh`、`update-dependencies` スキル |
 
 ### 3. コンテナの中でも、できることを絞る
 
