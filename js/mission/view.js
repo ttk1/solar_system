@@ -134,8 +134,8 @@ function compute(force = false) {
     // 離床の直後は真上、速度が付いたら大気に対する速度の向き
     const k = Math.min(1, Math.max(0, (s - 6) / 20));
     nose.copy(upS).multiplyScalar(1 - k).addScaledVector(vAir.clone().normalize(), k).normalize();
-  } else if (t >= EVENTS.smSep) {
-    // 再突入（サービスモジュールを切り離した後から）〜着水の後（js/mission/entryAttitude.js）。窓のある側（下の z。外観の窓の方位
+  } else if (t >= EVENTS.smSep + CM_RAISE) {
+    // 再突入（サービスモジュールを切り離して CM_RAISE 秒の後から）〜着水の後（js/mission/entryAttitude.js）。窓のある側（下の z。外観の窓の方位
     // Models.WINDOW_AZ をそこへ向ける）を揚力の側に置く（どちらの側かは推定。docs/mission.md）
     const sp = mission.log.splash;
     const wet = phase.id === 'splash';
@@ -328,6 +328,14 @@ const ENTRY_SLEW = 16 * Math.PI / 180;
 const SHIELD_BELOW_EYE = 1.5;
 /** サービスモジュールを切り離す何秒前に、切り離しの姿勢（進行方向）へ移り始めるか（推定） */
 const SM_PREP = 180;
+/**
+ * サービスモジュールを切り離してから、耐熱シールドを再突入へ向けるまで [s]。NASA の再突入の実況
+ * （https://www.nasa.gov/blogs/missions/2026/04/10/artemis-ii-flight-day-10-re-entry-live-updates/）で、切り離しは
+ * 7:33 p.m. EDT、7:37 p.m. の項に「Orion performed the crew module raise burn, adjusting the spacecraft's orientation
+ * to align its heat shield for re-entry」。時刻は、イベント表（docs/mission.md の H）の「Crew module raise burn」
+ * 23:36 UTC（切り離しの 3 分後。実況の 7:37 は、済んだ後に載せた時刻と見る）。それまでは切り離しの姿勢のまま
+ */
+const CM_RAISE = 180;
 /** ICPS から離れ始めてから、宙返りを始めるまで [s]（推定。機体どうしが十分に離れてから） */
 const PROX_FLIP = 200;
 
