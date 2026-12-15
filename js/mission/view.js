@@ -66,6 +66,7 @@ const HEAD_FOV = 78, HEAD_PITCH = -0.3;
 const head = { yaw: 0, pitch: HEAD_PITCH, fov: HEAD_FOV };
 const frameQ = new THREE.Quaternion();         // 外からのカメラの基準の向き（地球の近くは局所水平、遠くは黄道の系）
 const baseQ = new THREE.Quaternion();          // 機内の基準の向き（窓の正面）
+const cabinQ = new THREE.Quaternion();         // 基準に波の揺れを加えた向き。次のコマの追従には混ぜない
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3();
 const vAirS = new THREE.Vector3();             // 大気に対する速度 [m/s]（近景のシーンの座標。compute が決める）
@@ -125,8 +126,13 @@ function compute(force = false) {
     // 揚力の向きに ENTRY_TRIM だけ傾けた姿勢（迎角）で飛ぶ。揚力の向きは、速度のまわりにバンク角だけ回す
     // （0 = 真上、正 = 進行方向の右）。窓のある側（機体の +Z）を揚力の側に置く（どちらの側かは推定。docs/mission.md）。
     // パラシュートが開いて遅くなると、機首（頂部）を真上へ
-    const v = _e1.copy(vAir).normalize();
-    const lu = _e2.copy(upS).addScaledVector(v, -upS.dot(v)).normalize();     // 速度に直交する上
+    const v = _e1.copy(vAir);
+    if (v.lengthSq() < 1e-12) v.copy(upS).negate();
+    v.normalize();
+    const lu = _e2.copy(upS).addScaledVector(v, -upS.dot(v));     // 速度に直交する上
+    // 真下へ降りていると「上」が決まらないので、速度に直交する北を使う
+    if (lu.lengthSq() < 1e-12) lu.copy(northS).addScaledVector(v, -northS.dot(v));
+    lu.normalize();
     const right = _e3.crossVectors(v, lu);                                     // 進行方向の右
     const bank = entryBank(t);
     if (phase.id === 'entry') bankShown = bank;
@@ -188,6 +194,19 @@ function compute(force = false) {
 // ---------------------------------------------------------------------------
 // カメラ
 // ---------------------------------------------------------------------------
+/** 回収中に窓から見せる向き（仰角・方位・切り替えは見立て）。真上を向く機首の水平成分は使わない */
+function recoveryLook(sp, fwd) {
+  // 減速用（軸から 0.1 rad、真上に近い）の間は高めに、主（0.21 rad）が出たら少し下げて見上げる
+  const drogue = sys.t < sp.mainT, chutes = sys.t < sp.mainT + Models.MAIN_OPEN + 20;
+  const el = (drogue ? 78 : chutes ? 70 : -8) * Math.PI / 180;
+  if (chutes) fwd.copy(drogue ? vehicle.recovery.drogueAxis : vehicle.recovery.mainAxis).applyQuaternion(attitude);
+  else if (sunDirS.dot(upS) > 0) fwd.copy(sunDirS);
+  else fwd.copy(northS);
+  fwd.addScaledVector(upS, -fwd.dot(upS));
+  if (fwd.lengthSq() < 1e-8) fwd.copy(northS);
+  fwd.normalize().multiplyScalar(Math.cos(el)).addScaledVector(upS, Math.sin(el));
+}
+
 function updateCamera(realDt) {
   compute();
   // 姿勢は、決まった速さ（シミュレーションの時間で 1 秒に SLEW_RATE まで）で向きを変える。巡航の姿勢と噴射・観測の姿勢の
@@ -228,12 +247,15 @@ function updateCamera(realDt) {
   } else if (cam === 'pilot') {
     // 窓の正面をどこへ向けるか
     let mode = look;
-    if (mode === 'auto') {
+    const sp = mission.log.splash;
+    const recovery = mode === 'auto' && sp && sys.t >= sp.drogueT;
+    if (mode === 'auto' && !recovery) {
       const dMoon = bodies.position(MOON).distanceTo(craftS) * U2M;
       mode = phase.id === 'outbound' || phase.id === 'flyby' ? 'moon' : phase.id === 'return' ? 'earth' : dMoon < 6e7 ? 'moon' : 'horizon';
     }
     const fwd = _a;
-    if (mode === 'moon') fwd.copy(moonDirS);
+    if (recovery) recoveryLook(sp, fwd);
+    else if (mode === 'moon') fwd.copy(moonDirS);
     else if (mode === 'earth') fwd.copy(earthDirS);
     else if (mode === 'forward') fwd.copy(noseS);
     else {
@@ -253,9 +275,18 @@ function updateCamera(realDt) {
     up.normalize();
     const right = _c.crossVectors(fwd, up).normalize();
     _q.setFromRotationMatrix(_m4.makeBasis(right, up, _d.copy(fwd).multiplyScalar(-1)));
-    if (jumped) baseQ.copy(_q); else baseQ.slerp(_q, Math.min(1, realDt * 1.2));
+    const follow = recovery ? 1 - Math.exp(-0.55 * realDt) : Math.min(1, realDt * 1.2);
+    if (jumped) baseQ.copy(_q); else baseQ.slerp(_q, follow);
+    cabinQ.copy(baseQ);
+    if (sp && sys.t >= sp.t) {
+      // update より先なので、外装の回転を読まず、同じ描画時刻（requestAnimationFrame の時刻）から求める。
+      // 機体の軸での傾きを近景の軸へ写し、窓と目を一緒に揺らす
+      const rock = Models.rockAt(document.timeline.currentTime / 1000);
+      _q.setFromEuler(rock.rotation).premultiply(attitude).multiply(_qNear.copy(attitude).invert());
+      cabinQ.premultiply(_q);
+    }
     // 頭の向き（ドラッグで見回す）
-    camera.quaternion.copy(baseQ).multiply(_q.setFromEuler(new THREE.Euler(head.pitch, head.yaw, 0, 'YXZ')));
+    camera.quaternion.copy(cabinQ).multiply(_q.setFromEuler(new THREE.Euler(head.pitch, head.yaw, 0, 'YXZ')));
     camera.position.copy(craftS).addScaledVector(noseS, focus * M2U);
     localCamera.position.set(0, 0, 0);
     setFov(head.fov);
@@ -344,7 +375,10 @@ function update(realDt, time) {
   placeDebris(inside, overview);
   // 再突入の後: パラシュート・浮き袋・焼けた外装・海面（js/mission/models.js の setRecovery。姿勢を決めた後に呼ぶ）
   const sp = mission.log.splash;
-  vehicle.setRecovery?.(sp ? { t, drogueT: sp.drogueT, mainT: sp.mainT, splashT: sp.t, burn: heatAt(t), altitude, up: upS, sunDir: sunDirS, horizon: sky.horizonColor, time } : null);
+  vehicle.setRecovery(sp && config === 'cm' ? {
+    t, drogueT: sp.drogueT, mainT: sp.mainT, splashT: sp.t, burn: heatAt(t), altitude, up: upS, sunDir: sunDirS,
+    horizon: sky.horizonColor, time, inside, overview,
+  } : null);
   // 再突入の光（js/mission/plasma.js）: 耐熱シールドの前に立ち、大気に対する速度の向きに沿って後ろへ尾を引く。
   // 機内からは、目の位置から機首と反対へ SHIELD_BELOW_EYE の所にシールドがあるとして置く（窓の外に光の膜と尾が見える）
   const pl = phase.id === 'entry' && !overview ? plasmaLevel(altitude, vAirS.length()) : 0;
@@ -356,7 +390,7 @@ function update(realDt, time) {
   plasma.set(pl, _pO, _pU, time, inside);
   if (cockpit) {
     cockpit.group.visible = inside;
-    cockpit.group.quaternion.copy(baseQ);
+    cockpit.group.quaternion.copy(cabinQ);
     cockpit.setCovered(t < EVENTS.lasJettison);
     cockpit.setCabinLight?.(cabinLamp ? 1 : 0);
     // 目の位置（席か、窓のそば）。ズームでは変えない（下の eye の説明）
@@ -697,11 +731,12 @@ function build3d() {
   vehicle = Models.createLaunchVehicle();
   site = Models.createLaunchSite();
   cockpit = Models.createCockpit();
+  cockpit.group.name = 'cockpit';
   cockpit.group.visible = false;
   debrisGroup = new THREE.Group();
   plasma = new Plasma();
   esmGlow = new EsmGlow();
-  localScene.add(vehicle.group, site.group, cockpit.group, debrisGroup, plasma.group, esmGlow.group);
+  localScene.add(vehicle.group, vehicle.recovery.group, site.group, cockpit.group, debrisGroup, plasma.group, esmGlow.group);
   if (Models.createLocalLighting) {
     lighting = Models.createLocalLighting();
     localScene.add(lighting.group);
@@ -898,9 +933,12 @@ function activate(eventId) {
   if (urlOpts) {
     const o = urlOpts;
     urlOpts = null;
-    // 共有リンク（mission=at）: 日時を、ミッションの期間の中へ切ってから移る
-    if (o.at != null) { app.jumpTo(Math.max(mission.tStart, Math.min(mission.tEnd, o.at)), { instant: true }); prevT = NaN; }
-    if (o.dt) { app.jumpTo(sys.t + o.dt, { instant: true }); prevT = NaN; }
+    // 共有リンクと出来事からの秒数指定は、着水後の海上も 1 時間まで開ける
+    if (o.at != null || o.dt) {
+      const t = o.at != null ? Math.max(mission.tStart, o.at) : sys.t + o.dt;
+      app.jumpTo(Math.min(mission.tEnd + 3600, t), { instant: true });
+      prevT = NaN;
+    }
     if (o.speed != null) app.setSpeedLog(o.speed);
     // URL の値は、決まった候補・範囲の中の数の時だけ使う
     if (['chase', 'pilot', 'orbit'].includes(o.cam)) setCam(o.cam);
@@ -929,7 +967,7 @@ function close() {
   S.mission = null;
   engine.localActive = false;
   // 近景のシーンは地表モードの地面も使うので、機体・発射台・機内は隠しておく
-  for (const o of [vehicle, site, cockpit, plasma, esmGlow]) if (o) o.group.visible = false;
+  for (const o of [vehicle, vehicle?.recovery, site, cockpit, plasma, esmGlow]) if (o) o.group.visible = false;
   if (debrisGroup) debrisGroup.visible = false;
   (lighting?.group ?? fallbackSun).visible = false;
   sky.mesh.visible = false;
@@ -1115,7 +1153,7 @@ export function initMission() {
   const m = qp.get('mission');
   if (m) {
     const num = k => { const v = parseFloat(qp.get(k)); return qp.has(k) && Number.isFinite(v) ? v : null; };
-    urlOpts = { dt: parseFloat(qp.get('mdt')) || 0, cam: qp.get('mcam'), look: qp.get('mlook'), pause: qp.get('mpause') === '1', lamp: qp.get('mlamp') };
+    urlOpts = { dt: num('mdt'), cam: qp.get('mcam'), look: qp.get('mlook'), pause: qp.get('mpause') === '1', lamp: qp.get('mlamp') };
     if (m === 'at') {
       const tMs = Date.parse(qp.get('t') ?? '');
       const sp = num('speed');

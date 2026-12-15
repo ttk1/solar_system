@@ -1090,7 +1090,7 @@ function buildCm(M) {
 // attachment to the crown」）。ふくらんだ時の見かけの直径（元の直径の 約 0.7 倍）、3 つの開き方の角度、吊りひもが
 // 集まる点の高さ、減速用の長さは推定
 const MAIN = { D: 35.4, L: 80.8, tilt: 0.21, hub: 30 };
-const MAIN_OPEN = 15;      // 主パラシュートが段階を踏んで全開になるまで [s]（推定。js/mission/artemis2.js の MAIN_SPAN の説明に合わせた）
+export const MAIN_OPEN = 15;      // 主パラシュートが段階を踏んで全開になるまで [s]（推定。js/mission/artemis2.js の MAIN_SPAN の説明に合わせた）
 const FBC_LEAD = 2;        // 前方の覆いを外してから減速用を開くまで [s]（推定）
 const BAG_DELAY = 20, BAG_TIME = 90;   // 着水から浮き袋がふくらみ始めるまで・ふくらみきるまで [s]（推定）
 const DROGUE = { D: 7.0, L: 34, tilt: 0.1, hub: 18 };
@@ -1104,6 +1104,7 @@ function buildChutes(M) {
     // 開く向き: 軸から tilt だけ外へ傾ける（右手系の回転だけを使う）
     root.rotation.set(Math.sin(angle) * spec.tilt, 0, -Math.cos(angle) * spec.tilt);
     const open = new THREE.Group();                       // 横に広げる/すぼめる（開きぐあい）
+    open.name = spec === MAIN ? 'main' : 'drogue';
     open.position.y = spec.L - H * 1.12;
     root.add(open);
     const canopy = new THREE.Mesh(revolve(domeProfile(R, 0, H, -14, 84, 16), { smooth: true, seg: 48, vMap: [-H * 0.25, H] }), M.chute);
@@ -1127,16 +1128,22 @@ function buildChutes(M) {
     riser.frustumCulled = false;
     root.add(riser);
     group.add(root);
-    return { root, open };
+    return { root, open, riser, hub: spec.hub };
   };
   const mains = [0, 1, 2].map(k => make(MAIN, k / 3 * Math.PI * 2 + 0.4));
   const drogues = [0, 1].map(k => make(DROGUE, k * Math.PI + 0.4));
   /** drogue: 減速用を出すか。main: 主パラシュートの開き（0 = 出さない、0〜1 = 開いていく途中、1 = 全開） */
-  function set(drogue, main) {
+  function set(drogue, main, inside = false) {
     group.visible = drogue || main > 0;
     for (const d of drogues) d.root.visible = drogue;
+    for (const m of mains) m.root.visible = main > 0;
+    if (!group.visible) return;
+    // 機内は窓の向きを変えるので、吊りひもが壁を貫かないよう根元の 3 m を省く。集まる点は動かさない
+    for (const { riser, hub } of drogue ? drogues : mains) {
+      riser.position.y = inside ? 3 : 0;
+      riser.scale.y = 1 - riser.position.y / hub;
+    }
     for (const m of mains) {
-      m.root.visible = main > 0;
       // 開いた面積の割合（3.5 % → 11 % → 100 %）の平方根を、横の広がりにする
       const area = main < 0.4 ? 0.035 : main < 0.8 ? 0.11 : 0.11 + 0.89 * Math.min(1, (main - 0.8) / 0.2);
       const f = Math.sqrt(area);
@@ -1144,7 +1151,9 @@ function buildChutes(M) {
     }
   }
   set(false, 0);
-  return { group, set };
+  const axisOf = c => new THREE.Vector3(0, 1, 0).applyQuaternion(c.root.quaternion);
+  const mainAxis = axisOf(mains[0]), drogueAxis = axisOf(drogues[0]);
+  return { group, set, mainAxis, drogueAxis };
 }
 
 // ---------------------------------------------------------------------------
@@ -1172,7 +1181,7 @@ const SEA_FRAG = /* glsl */`
   ${LOGDEPTH_FRAG_PARS}
   ${NOISE_GLSL}
   uniform vec3 uHorizon, uSunDir;
-  uniform float uDaylight, uTime, uRadius, uFoamR;
+  uniform float uDaylight, uTime, uRadius, uFoamR, uFoam;
   varying vec3 vPos;
   varying vec3 vView;
   varying vec3 vAxX, vAxY, vAxZ;
@@ -1224,7 +1233,7 @@ const SEA_FRAG = /* glsl */`
     col += vec3(1.0, 0.95, 0.85) * (pow(rs, 400.0) * 7.0 + pow(rs, 40.0) * 0.18) * uDaylight;
     // 白い泡: 機体の縁のまわり（波に揺られてできる）と、まばらな白波
     float foamN = fbm(vec3(p * 1.6, uTime * 0.5));
-    float ringF = exp(-max(dist - uFoamR, 0.0) / 0.9) * step(uFoamR - 0.3, dist);
+    float ringF = clamp(uFoam, 0.0, 1.0) * exp(-max(dist - uFoamR, 0.0) / 0.9) * step(uFoamR - 0.3, dist);
     float foam = clamp(ringF * smoothstep(0.35, 0.65, foamN) * 1.2, 0.0, 1.0);
     foam += smoothstep(0.8, 0.86, fbm(vec3(p * 0.11, uTime * 0.04))) * smoothstep(0.55, 0.75, foamN) * 0.18 * fine;
     col = mix(col, vec3(0.82, 0.86, 0.88) * (0.15 + 0.85 * uDaylight), clamp(foam, 0.0, 1.0));
@@ -1258,10 +1267,11 @@ function buildSea() {
     vertexShader: SEA_VERT, fragmentShader: SEA_FRAG, transparent: true,
     uniforms: {
       uHorizon: { value: new THREE.Color(0.55, 0.68, 0.85) }, uSunDir: { value: new THREE.Vector3(0, 1, 0) },
-      uDaylight: { value: 1 }, uTime: { value: 0 }, uRadius: { value: radius }, uFoamR: { value: CM_R + 0.05 },
+      uDaylight: { value: 1 }, uTime: { value: 0 }, uRadius: { value: radius }, uFoamR: { value: CM_R + 0.05 }, uFoam: { value: 0 },
     },
   });
   const mesh = new THREE.Mesh(g, mat);
+  mesh.name = 'sea';
   mesh.frustumCulled = false;
   mesh.renderOrder = -2;
   mesh.visible = false;
@@ -1301,10 +1311,19 @@ const JETTISON_PARTS = {
   srbs: ['srbL', 'srbR'], las: ['las'], fairings: ['fairing0', 'fairing1', 'fairing2'], core: ['core'], icps: ['icps'], sm: ['esm'],
 };
 
+/** 着水後の上下と傾き。波長 40 m 前後の波の周期（約 5 秒）に合わせた見立て。描画の時刻 [s] だけで決める */
+export function rockAt(time) {
+  return {
+    heave: 0.09 * Math.sin(1.25 * time),
+    rotation: new THREE.Euler(0.035 * Math.sin(0.83 * time + 0.4), 0, 0.03 * Math.sin(0.61 * time + 1.3)),
+  };
+}
+
 /**
  * SLS Block 1 ＋ Orion の全体を作る。
  * @returns {{
  *   group: THREE.Group, height: number,
+ *   recovery: {group: THREE.Group, mainAxis: THREE.Vector3, drogueAxis: THREE.Vector3},
  *   setConfig(name: string): void, focusY(name?: string): number,
  *   setThrust(t: {srb?: number, core?: number, icps?: number, esm?: number}): void,
  *   update(dt: number, time: number, pressure: number): void,
@@ -1336,7 +1355,11 @@ export function createLaunchVehicle() {
   // 影を落とさない
   const chutes = buildChutes(M);
   const sea = buildSea();
-  group.add(chutes.group, sea);
+  // 機内で外装を隠しても窓の外に残す。機体と同じ軸で、原点だけを視点に合わせてずらす
+  const recovery = { group: new THREE.Group(), mainAxis: chutes.mainAxis, drogueAxis: chutes.drogueAxis };
+  recovery.group.name = 'recovery';
+  recovery.group.visible = false;
+  recovery.group.add(chutes.group, sea);
 
   let config = 'stack';
   let deploy = 0;
@@ -1426,13 +1449,14 @@ export function createLaunchVehicle() {
   let recovering = false;
   /**
    * o: null（出さない）か {t, drogueT, mainT, splashT: 時刻 [s], burn: 外装の焼けの進み（0〜1）, altitude: 高度 [m], up: その場の上（近景のシーンの座標）,
-   *    sunDir: 太陽の向き（同じ座標）, horizon: 地平線の色, time: 揺らぎ用の時刻 [s]}。
+   *    sunDir: 太陽の向き（同じ座標）, horizon: 地平線の色, time: 揺らぎ用の時刻 [s], inside: 機内か, overview: 軌道全体か}。
    * 機体の姿勢（group.quaternion）を決めた後に呼ぶ（海面を水平に置くため）
    */
   function setRecovery(o) {
     if (!o || config !== 'cm') {
       if (recovering) {
         recovering = false;
+        recovery.group.visible = false;
         cm.setRecovery();
         chutes.set(false, 0);
         sea.visible = false;
@@ -1448,22 +1472,25 @@ export function createLaunchVehicle() {
     const fbcOff = after(drogueT - FBC_LEAD);
     const inflate = splashed ? Math.min(1, Math.max(0, (t - splashT - BAG_DELAY) / BAG_TIME)) : 0;
     cm.setRecovery({ burn: o.burn ?? 0, charred: fbcOff, fbcOff, bags: inflate * inflate * (3 - 2 * inflate) });
-    chutes.set(after(drogueT) && !after(mainT), after(mainT) && !splashed ? Math.min(1, (t - mainT) / MAIN_OPEN) : 0);
-    // 着水の後は、波に揺られる（上下と傾き。周期は、波長 40 m 前後の波の 5 秒ほどに合わせた目安）
+    chutes.set(after(drogueT) && !after(mainT), after(mainT) && !splashed ? Math.min(1, (t - mainT) / MAIN_OPEN) : 0, o.inside);
     restore(cm.part);
     if (splashed) {
-      const tm = o.time ?? 0;
-      cm.part.position.y += 0.09 * Math.sin(1.25 * tm);
-      cm.part.rotation.set(0.035 * Math.sin(0.83 * tm + 0.4), 0, 0.03 * Math.sin(0.61 * tm + 1.3));
+      const rock = rockAt(o.time ?? 0);
+      cm.part.position.y += rock.heave;
+      cm.part.rotation.copy(rock.rotation);
     }
     // 海面: その場の上に垂直な面を、クルーモジュールの喫水線から高度だけ下に置く
     sea.visible = o.altitude < 20000 && !!o.up;
+    recovery.group.visible = !o.overview && (sea.visible || chutes.group.visible);
+    recovery.group.quaternion.copy(group.quaternion);
+    recovery.group.position.set(0, o.inside ? -FOCUS_Y[config] : 0, 0).applyQuaternion(group.quaternion);
     if (sea.visible) {
       _qi.copy(group.quaternion).invert();
       _upG.copy(o.up).applyQuaternion(_qi).normalize();
       sea.quaternion.setFromUnitVectors(_Y, _upG);
       sea.position.set(0, CM_WATERLINE, 0).addScaledVector(_upG, -Math.max(0, o.altitude));
       const u = sea.material.uniforms;
+      u.uFoam.value = splashed ? 1 : 0;
       if (o.horizon) u.uHorizon.value.copy(o.horizon);
       if (o.sunDir) {
         u.uSunDir.value.copy(o.sunDir).normalize();
@@ -1480,6 +1507,7 @@ export function createLaunchVehicle() {
 
   return {
     group,
+    recovery,
     height: HEIGHT,
     parts,
     light,

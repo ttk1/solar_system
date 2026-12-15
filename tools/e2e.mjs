@@ -166,6 +166,37 @@ const SCENES = [
       return p && p.level > 0.5 && p.sprites > 0 && p.sprites < p.total && p.light === 0 && /mcam=pilot/.test(s.share)
         ? null : `再突入の光 ${JSON.stringify(s.missionView)}`;
     } },
+  // 「着水」は計算した着水の 150 秒前から。窓の中心と、いちばん近い傘の中心との角度も見る
+  { name: 'mission-drogues-pilot', what: 'アルテミス II: 機内から減速用パラシュートを見上げる', query: '?mission=splash&mdt=-60&mcam=pilot&mpause=1', wait: 9000,
+    check: s => {
+      const m = s.missionView, r = m?.recovery;
+      return m?.inside && r.drogues === 2 && r.mains === 0 && Math.abs(m.windowEl - 78) < 1 && Number.isFinite(m.chuteAngle) && m.chuteAngle < 10
+        ? null : `減速用パラシュート ${JSON.stringify(m)}`;
+    } },
+  { name: 'mission-mains-pilot', what: 'アルテミス II: 機内から全開の主パラシュートを見上げる', query: '?mission=splash&mcam=pilot&mpause=1', wait: 9000,
+    check: s => {
+      const m = s.missionView, r = m?.recovery;
+      return m?.inside && r.drogues === 0 && r.mains === 3 && r.mainOpen === 1 && Math.abs(m.windowEl - 70) < 1 && Number.isFinite(m.chuteAngle) && m.chuteAngle < 10
+        ? null : `主パラシュート ${JSON.stringify(m)}`;
+    } },
+  { name: 'mission-sea-pilot', what: 'アルテミス II: 着水の 10 秒前、機内から水平線を見る', query: '?mission=splash&mdt=140&mcam=pilot&mpause=1', wait: 9000,
+    check: s => {
+      const m = s.missionView, r = m?.recovery;
+      return m?.inside && m.splashDt === -10 && m.altitude > 0 && r.sea && !r.foam && r.seaBelowEye > 0
+        && Math.abs(r.seaBelowEye - m.altitude) < 5 && Math.abs(m.windowEl + 8) < 1 ? null : `機内からの海面 ${JSON.stringify(m)}`;
+    } },
+  { name: 'mission-sea-chase', what: 'アルテミス II: 着水の 10 秒前、外から見る海面に泡の輪が無い', query: '?mission=splash&mdt=140&mcam=chase&mpause=1', wait: 9000,
+    check: s => {
+      const m = s.missionView, r = m?.recovery;
+      return m && !m.inside && m.splashDt === -10 && r.sea && !r.foam && r.mains === 3 ? null : `外からの海面 ${JSON.stringify(m)}`;
+    } },
+  { name: 'mission-splash-share', what: 'アルテミス II: 着水の 120 秒後、機内からの海面を共有リンクで開き直す', query: '?mission=splash&mdt=270&mcam=pilot&mpause=1', reopenShare: true, wait: 9000,
+    check: s => {
+      const m = s.missionView, r = m?.recovery;
+      // 共有リンクの日時は秒未満を切り捨てる
+      return m?.inside && !s.running && Math.abs(m.splashDt - 120) <= 1 && r.sea && r.foam && r.seaBelowEye > 0 && r.seaBelowEye < 5
+        && r.drogues === 0 && r.mains === 0 && Math.abs(m.windowEl + 8) < 4 ? null : `着水後の共有リンク ${JSON.stringify(m)}`;
+    } },
   { name: 'mission-cabin', what: 'アルテミス II: 機内（パイロットの席から左下を見る。機内灯あり。計器盤とスイッチ盤、隣の座席）', query: '?t=2026-04-03T06:00:00Z&mission=at&mcam=pilot&maz=-1.30&mel=-0.60&mzoom=90', wait: 9000,
     check: s => (s.mission && /mcam=pilot/.test(s.share) && !/mlamp=0/.test(s.share) && s.view.kind === 'mission'
       ? null : `ミッション ${s.mission}・リンク ${s.share}・視点 ${JSON.stringify(s.view)}`) },
@@ -418,16 +449,25 @@ async function runScene(chromiumPath, scene) {
   const b = await openBrowser(chromiumPath, scene.size ?? opt.size);
   const failures = [];
   try {
-    await b.cdp.send('Page.navigate', { url: `${ORIGIN}/${scene.page ?? 'index.html'}${scene.query ?? ''}` });
-    // 準備完了（<html data-ready="1">）を待つ。開発用のページ（tools/dev/）も同じ印を出す
-    const deadline = Date.now() + 90_000;
-    let ready = false;
-    while (Date.now() < deadline) {
-      try { ready = await b.evaluate('document.documentElement.dataset.ready === "1"'); } catch { /* 読み込み中 */ }
-      if (ready) break;
-      await sleep(250);
+    const open = async (query, shared = false) => {
+      await b.cdp.send('Page.navigate', { url: `${ORIGIN}/${scene.page ?? 'index.html'}${query}` });
+      // 回収の場面では軌道計算の完了まで待つ。開き直す時は前のページの準備完了を拾わない
+      let ready = 'document.documentElement.dataset.ready === "1"';
+      if (shared || new URLSearchParams(query).get('mission') === 'splash') ready += ' && window.__app?.mission.active';
+      if (shared) ready += ' && new URLSearchParams(location.search).get("mission") === "at"';
+      const deadline = Date.now() + 90_000;
+      while (Date.now() < deadline) {
+        try { if (await b.evaluate(ready)) return; } catch { /* 読み込み中 */ }
+        await sleep(250);
+      }
+      throw new Error('準備完了にならない（90 秒）');
+    };
+    await open(scene.query ?? '');
+    if (scene.reopenShare) {
+      const share = new URLSearchParams(await b.evaluate('window.__app.state().share'));
+      assert.ok(share.get('mission') === 'at' && share.has('t'), '日時つきのミッションの共有リンクが無い');
+      await open('?' + share, true);
     }
-    if (!ready) failures.push('準備完了にならない（90 秒）');
     for (const code of scene.evals ?? []) await b.evaluate(code);
     if (scene.before) await b.evaluate(`(${scene.before})()`);
     // 描画が落ち着くのを待つ: 決まった時間と、描画のコマが 3 つ進むこと
@@ -443,13 +483,14 @@ async function runScene(chromiumPath, scene) {
       const why = state ? scene.check(state) : '状態を読めない（window.__app が無い）';
       if (why) failures.push(why);
     }
+  } catch (e) {
+    failures.push(`例外: ${e.message}`);
+  } finally {
+    // 途中で例外になった時も、コンソールと通信を集める（読み込みのエラーが原因のことがある）
     const bad = b.problems.filter(p => !EXPECTED.test(p));
     for (const p of bad) failures.push(`コンソール: ${p.slice(0, 600)}`);
     const outside = b.requests.filter(u => !u.startsWith(ORIGIN) && !u.startsWith('data:') && !u.startsWith('blob:') && u !== 'about:blank');
     for (const u of outside) failures.push(`外部への通信: ${u}`);
-  } catch (e) {
-    failures.push(`例外: ${e.message}`);
-  } finally {
     await b.close();
   }
   const sec = ((Date.now() - t0) / 1000).toFixed(1);

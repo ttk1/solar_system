@@ -2,6 +2,7 @@
 import * as app from './app.js';
 import { initPanel, buildShareUrl } from './ui/panel.js';
 import { initMission } from './mission/view.js';
+import { R_EARTH } from './mission/artemis2.js';
 import { initIss } from './mission/issView.js';
 import { initIssSky } from './mission/issSky.js';
 import { initGalaxyPanel } from './ui/galaxyPanel.js';
@@ -48,11 +49,43 @@ function missionState() {
   const m = mission.mission, t = app.sys.t, bank = m.entryBankAt(t);
   const scene = app.engine.localScene;
   const shown = o => { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true; };
+  const y = new Float64Array(6);
+  m.stateAt(t, y);
+  const up = new THREE.Vector3(y[0], y[2], -y[1]);
+  const altitude = up.length() - R_EARTH;
+  up.normalize();
+  const cockpit = scene.children.find(g => g.name === 'cockpit');
+  const inside = !!cockpit && shown(cockpit);
+  // 窓の中心は機内の −Z。頭を動かした後のカメラの正面とは別に測る
+  const windowDir = inside ? cockpit.getWorldDirection(new THREE.Vector3()).negate() : null;
+  const recovery = { drogues: 0, mains: 0, mainOpen: 0, sea: false, seaBelowEye: null, foam: false };
+  let chuteAngle = null;
   let cm = null;
   const debris = {};
   let plasma = null, esmGlow = null;
   for (const g of scene.children) {
     if (!g.isGroup || !g.children.length) continue;
+    if (g.name === 'recovery') {
+      // 親が隠れている物は数えない。主傘の開きは布の横幅の倍率、泡は機体を囲む輪だけ
+      g.traverseVisible(o => {
+        if (o.name === 'sea') {
+          recovery.sea = true;
+          const toEye = new THREE.Vector3().subVectors(app.engine.localCamera.position, o.getWorldPosition(new THREE.Vector3()));
+          recovery.seaBelowEye = round(toEye.dot(up), 100);
+          recovery.foam = o.material.uniforms.uFoam.value > 0;
+        } else if (o.name === 'main' || o.name === 'drogue') {
+          if (o.name === 'main') {
+            recovery.mains++;
+            recovery.mainOpen = round(o.scale.x, 1000);
+          } else recovery.drogues++;
+          if (inside) {
+            const dir = o.getWorldPosition(new THREE.Vector3()).sub(app.engine.localCamera.position);
+            chuteAngle = Math.min(chuteAngle ?? 180, round(windowDir.angleTo(dir) * 180 / Math.PI, 10));
+          }
+        }
+      });
+      continue;
+    }
     if (g.name === 'esmGlow') {
       if (shown(g)) {
         const p = g.getWorldPosition(new THREE.Vector3()).project(app.engine.localCamera);
@@ -85,6 +118,9 @@ function missionState() {
     next: [...document.querySelectorAll('#missionTelemetry dt')].map(e => /^次: (.+)/.exec(e.textContent)?.[1]).find(Boolean) ?? null,
     bank: bank === null ? null : round(bank * 180 / Math.PI, 10),
     side: m.log.splash?.guide?.side ?? null,
+    inside, altitude: round(altitude, 100), splashDt: round(t - m.log.splash.t, 100),
+    windowEl: inside ? round(90 - windowDir.angleTo(up) * 180 / Math.PI, 10) : null,
+    chuteAngle, recovery,
     plasma,
     esmGlow,
     debris,
