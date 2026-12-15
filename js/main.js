@@ -119,6 +119,8 @@ function missionState() {
     next: [...document.querySelectorAll('#missionTelemetry dt')].map(e => /^次: (.+)/.exec(e.textContent)?.[1]).find(Boolean) ?? null,
     bank: bank === null ? null : round(bank * 180 / Math.PI, 10),
     side: m.log.splash?.guide?.side ?? null,
+    // 外観の窓の並びの正面と、月の向きのなす角 [度]（月の観測の間は、窓を月へ向ける）
+    windowMoonDeg: round(mission.windowAxis.angleTo(mission.moonDir) * 180 / Math.PI, 10),
     camera: mission.camera, inside, altitude: round(altitude, 100), splashDt: round(t - m.log.splash.t, 100),
     windowEl: inside ? round(90 - windowDir.angleTo(up) * 180 / Math.PI, 10) : null,
     chuteAngle, recovery,

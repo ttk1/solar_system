@@ -31,6 +31,12 @@ const ESM_BOTTOM = 79.2;
 const ESM_TOP = 81.9;
 const CM_BASE = 83.1;             // クルーモジュールの底
 const CM_R = 2.51;                // クルーモジュールの底の半径（直径 5.02 m）
+/**
+ * 窓 4 枚の並びの中心の方位 [rad]（機体の軸のまわり。0 = +X、π/2 = +Z。位置は (cos, ·, sin)）。側面のハッチ（−Z、発射台で
+ * 塔の側）から 97° 回った向き（機内の配置 js/mission/cockpit.js と同じ）。+X から 約 7° で、+Z ではない。
+ * 飛行中の姿勢（js/mission/view.js）は、この向きを「窓の側」として目標へ向ける
+ */
+export const WINDOW_AZ = -Math.PI / 2 + 97 * Math.PI / 180;
 const FBC_Y = 85.4;               // クルーモジュールの前方の覆い（forward bay cover）の継ぎ目の高さ（写真からの目測）
 const CM_WATERLINE = CM_BASE + 0.1;   // 着水して浮いた時の水面の高さ（写真 KED01-0300 では、円錐の下の縁が水面にある）
 const SRB_R = 1.855;              // SRB の半径（直径 3.71 m）
@@ -974,7 +980,7 @@ function buildCm(M) {
   };
   // 配置は機内（cockpit.js）と同じ: 窓 4 枚は乗員の頭の側に横に並び（前の 2 枚が ±15°、側面の 2 枚が ±52°）、
   // 側面のハッチは乗員の右（窓の並びの中心から 97°）。ハッチが塔の側（−Z）を向くので、窓の中心はそこから 97° 回った向き
-  const HATCH_A = -Math.PI / 2, WIN_A = HATCH_A + 97 * Math.PI / 180;
+  const HATCH_A = -Math.PI / 2, WIN_A = WINDOW_AZ;
   for (const da of [-0.26, 0.26]) {
     place(WIN_A + da, 84.78, windowShape(0.5, 0.43, 0.48, 0.08), windowShape(0.64, 0.56, 0.62, 0.13));
   }

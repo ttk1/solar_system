@@ -133,7 +133,8 @@ const SCENES = [
   { name: 'mission-liftoff', what: 'アルテミス II: 離床の 12 秒後（機体・発射台・噴射炎）', query: '?mission=launch&mdt=24&mpause=1', wait: 9000,
     check: s => (s.mission ? null : 'ミッションが始まっていない') },
   { name: 'mission-flyby', what: 'アルテミス II: 月フライバイ（機内から）', query: '?mission=flyby&mdt=2400&mpause=1', wait: 9000,
-    check: s => (s.mission ? null : 'ミッションが始まっていない') },
+    // 月の観測の間は、外観の窓の並びの正面を月へ向ける（姿勢の「窓の側」と、外観の窓の方位 Models.WINDOW_AZ が合っていること）
+    check: s => (s.mission && s.missionView?.windowMoonDeg < 2 ? null : `ミッション ${s.mission}・窓と月のなす角 ${s.missionView?.windowMoonDeg}°`) },
   { name: 'mission-orbit', what: 'アルテミス II: 軌道の全体', query: '?mission=flyby&mcam=orbit&mpause=1', wait: 9000 },
   // 「外から」を引ききった所から、さらに引いて軌道全体へ（上の zoomOutBefore）。着く距離は、月の軌道が収まる距離（月までの 2.7 倍）の、
   // 移る間の 2 段ぶん先

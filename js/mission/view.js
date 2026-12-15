@@ -127,7 +127,7 @@ function compute(force = false) {
   } else if (t >= EVENTS.smSep) {
     // 再突入（サービスモジュールを切り離した後から）: 耐熱シールド（底）を大気に対する進行方向へ向け、
     // 揚力の向きに ENTRY_TRIM だけ傾けた姿勢（迎角）で飛ぶ。揚力の向きは、速度のまわりにバンク角だけ回す
-    // （0 = 真上、正 = 進行方向の右）。窓のある側（機体の +Z）を揚力の側に置く（どちらの側かは推定。docs/mission.md）。
+    // （0 = 真上、正 = 進行方向の右）。窓のある側（下の z。外観の窓の方位 Models.WINDOW_AZ をそこへ向ける）を揚力の側に置く（どちらの側かは推定。docs/mission.md）。
     // パラシュートが開いて遅くなると、機首（頂部）を真上へ
     const v = _e1.copy(vAir);
     if (v.lengthSq() < 1e-12) v.copy(upS).negate();
@@ -165,7 +165,7 @@ function compute(force = false) {
   //   巡航: 機体の後ろ（サービスモジュールのエンジンの側）を太陽へ向ける（tail-to-Sun。熱と電力のための基本の姿勢）
   //   月の観測の時間帯: 主な窓を月へ向ける（そのうえで、できるだけ後ろを太陽へ向けたままにする）
   //   噴射の間: 上のまま（推力の向き）
-  // 姿勢の時系列データは公開されていないので、機首のまわりの回転の角度は分からない。ここでは、窓のある側（機体の +Z）を
+  // 姿勢の時系列データは公開されていないので、機首のまわりの回転の角度は分からない。ここでは、窓のある側（下の z）を
   // 黄道の北の側へ向けて、動かさない（勝手に回って見えないように）
   //   サービスモジュールの切り離しの SM_PREP 秒前から: 進行方向へ（切り離しの姿勢。推定）
   const burning = phase.thrust.esm > 0 || phase.thrust.icps > 0;
@@ -185,14 +185,20 @@ function compute(force = false) {
   }
   noseS.copy(nose);
   if (!z) {
-    // 地球のそば（上昇〜ICPS のそばでの運用）と再突入: 機体の +Z（窓のある側）を、その場の上へ向ける
+    // 地球のそば（上昇〜ICPS のそばでの運用）と再突入: z（窓のある側。SLS とつながっている間は機体の +Z）を、その場の上へ向ける
     z = _b.copy(upS).addScaledVector(noseS, -upS.dot(noseS));
     if (z.lengthSq() < 1e-6) z.copy(northS).multiplyScalar(-1).addScaledVector(noseS, northS.dot(noseS));   // 真上を向いている時は南を基準に
   }
   z.addScaledVector(noseS, -z.dot(noseS)).normalize();
   const x = _c.crossVectors(noseS, z).normalize();
   attitudeTarget.setFromRotationMatrix(_m4.makeBasis(x, noseS, z));
+  // 上の z は「窓の側」として選んだ向き。Orion が単独で飛ぶ間は、実際の窓の方位（Models.WINDOW_AZ。+Z ではなく +X の近く）が
+  // z へ向くよう、機体の軸のまわりに回す。SLS とつながっている間は回さない（発射台でハッチが塔の側を向く形のまま）
+  if (phase.config === 'orion' || phase.config === 'cm') attitudeTarget.multiply(Q_WINDOW);
 }
+// 機体の座標で、窓の方位を +Z へ移す回転（機体の軸 = Y のまわり）
+const Q_WINDOW = new THREE.Quaternion().setFromUnitVectors(
+  new THREE.Vector3(Math.cos(Models.WINDOW_AZ), 0, Math.sin(Models.WINDOW_AZ)), new THREE.Vector3(0, 0, 1));
 
 // ---------------------------------------------------------------------------
 // カメラ
@@ -1190,5 +1196,13 @@ export function initMission() {
     }
     start(STEP[m] ? m : 'launch');
   }
-  return { start, close, setCam, setLook, get mission() { return mission; }, get active() { return active; }, get camera() { return cam; } };
+  return { start, close, setCam, setLook, get mission() { return mission; }, get active() { return active; }, get camera() { return cam; },
+    /** 確認用: 外観の窓の並びの正面の向き（宇宙のシーンの軸の単位ベクトル。機首から windowTilt だけ窓の方位へ傾けた向き） */
+    get windowAxis() {
+      const t = windowTilt(), a = Models.WINDOW_AZ;
+      return new THREE.Vector3(Math.cos(a) * Math.sin(t), Math.cos(t), Math.sin(a) * Math.sin(t)).applyQuaternion(attitude);
+    },
+    /** 確認用: 機体から見た月の向き（宇宙のシーンの軸の単位ベクトル） */
+    get moonDir() { return moonDirS.clone(); },
+  };
 }
