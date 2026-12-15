@@ -217,7 +217,15 @@ function recoveryLook(sp, fwd) {
   fwd.normalize().multiplyScalar(Math.cos(el)).addScaledVector(upS, Math.sin(el));
 }
 
-function updateCamera(realDt) {
+/**
+ * 指数で追いかける向き・長さを、見えない差まで寄ったら目標に合わせる（指数の追従は、いつまでも目標に着かない。止めた場面で
+ * カメラが動き続けて、画面の確認（tools/e2e.mjs）が止まるのを待ちきれず、撮るたびに絵がわずかに違っていた）
+ */
+const SNAP_ANGLE = 1e-6;   // [rad]。100 m 先で 0.1 mm
+function followQ(q, target, k) {
+  if (q.angleTo(target) < SNAP_ANGLE) q.copy(target); else q.slerp(target, k);
+}
+function updateCamera(realDt, time = performance.now() / 1000) {
   compute();
   // 姿勢は、決まった速さ（シミュレーションの時間で 1 秒に SLEW_RATE まで）で向きを変える。巡航の姿勢と噴射・観測の姿勢の
   // 間は、実際の機体と同じく、ゆっくり回って移る（時刻を飛ばした直後は、すぐ合わせる。止めている間は回らない）
@@ -237,10 +245,11 @@ function updateCamera(realDt) {
     // いつも 1 つ目の向きになる: 以前はそうなっていて、地球の近くでもカメラの上が黄道の北のままで、絵が倒れていた）
     _qNear.setFromRotationMatrix(_m4.makeBasis(eastS, upS, _a.copy(northS).multiplyScalar(-1)));
     _q.slerpQuaternions(_qId, _qNear, nearWeight(altitude));
-    if (jumped) frameQ.copy(_q); else frameQ.slerp(_q, Math.min(1, realDt * 0.8));
+    if (jumped) frameQ.copy(_q); else followQ(frameQ, _q, Math.min(1, realDt * 0.8));
     // 形態に合った距離へ（ユーザーが自分で変えていない間だけ）
     const want = CHASE_DIST[phase.config] ?? 100;
-    if (!chase.userDist) chase.dist += (want - chase.dist) * Math.min(1, realDt * 1.5);
+    // （時刻を飛ばした時は、向きと同じく、すぐ合わせる）
+    if (!chase.userDist) chase.dist = jumped || Math.abs(want - chase.dist) < 1e-4 ? want : chase.dist + (want - chase.dist) * Math.min(1, realDt * 1.5);
     // 地面より下へカメラを潜らせない（発射台の近くで、見下ろす角度を保つ）
     const ce = Math.cos(chase.el);
     const off = _a.set(Math.sin(chase.az) * ce, Math.sin(chase.el), Math.cos(chase.az) * ce).multiplyScalar(chase.dist).applyQuaternion(frameQ);
@@ -286,12 +295,12 @@ function updateCamera(realDt) {
     const right = _c.crossVectors(fwd, up).normalize();
     _q.setFromRotationMatrix(_m4.makeBasis(right, up, _d.copy(fwd).multiplyScalar(-1)));
     const follow = recovery ? 1 - Math.exp(-0.55 * realDt) : Math.min(1, realDt * 1.2);
-    if (jumped) baseQ.copy(_q); else baseQ.slerp(_q, follow);
+    if (jumped) baseQ.copy(_q); else followQ(baseQ, _q, follow);
     cabinQ.copy(baseQ);
     if (sp && sys.t >= sp.t) {
-      // update より先なので、外装の回転を読まず、同じ描画時刻（requestAnimationFrame の時刻）から求める。
+      // update より先なので、外装の回転を読まず、同じ揺らぎ用の時刻（js/app.js の frame の time）から求める。
       // 機体の軸での傾きを近景の軸へ写し、窓と目を一緒に揺らす
-      const rock = Models.rockAt(document.timeline.currentTime / 1000);
+      const rock = Models.rockAt(time);
       _q.setFromEuler(rock.rotation).premultiply(attitude).multiply(_qNear.copy(attitude).invert());
       cabinQ.premultiply(_q);
     }

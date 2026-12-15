@@ -16,6 +16,7 @@
 //   --state                 撮った時の window.__app.state() を出す（場面の日時・向きを詰める時、check の値を決める時に）
 //   --jobs N                N 個の場面を並べて回す（1〜8、既定 3）。止めた場面は、カメラと絵の中心が止まってから撮る（1 つずつ回した時と同じ絵になるように）
 //   --still                 撮った後も 20 コマ描かせて撮り直し、絵が変わらないかを最後に出す（撮る時の決め方を確かめる時に）
+//   --max-wait ミリ秒       場面の決まった待ち（wait）を、この長さまでに縮める（待ちを見直す時に。絵は shotdiff.mjs で前と比べる）
 //
 // 確かめること（どの場面でも）: ページが「準備完了」（<html data-ready="1">）になる、コンソールにエラー・警告が無い、
 // CSP 違反が無い、このサーバー以外への通信が無い。場面ごとの check は、ページの中の window.__app を読んで判定する。
@@ -135,12 +136,12 @@ const SCENES = [
       ? null : `日時 ${s.time}・地表 ${s.surface}・再生 ${s.running}・移動中 ${s.jumping}・視線 ${JSON.stringify(s.look)}`) },
   { name: 'lunar-eclipse', what: '皆既月食 2025-03-14（赤銅色の月）', query: '?t=2025-03-14T06:58Z&jump=1&real=1&focus=4', wait: 3000 },
   { name: 'comet', what: '地表モード: 1997 年 4 月、東京の夕空のヘール・ボップ彗星', query: '?t=1997-04-01T10:30Z&jump=1&surface=1&yaw=315&pitch=22&fov=60', wait: 4000 },
-  { name: 'mission-liftoff', what: 'アルテミス II: 離床の 12 秒後（機体・発射台・噴射炎）', query: '?mission=launch&mdt=24&mpause=1', wait: 9000,
+  { name: 'mission-liftoff', what: 'アルテミス II: 離床の 12 秒後（機体・発射台・噴射炎）', query: '?mission=launch&mdt=24&mpause=1', wait: 2000,
     check: s => (s.mission ? null : 'ミッションが始まっていない') },
-  { name: 'mission-flyby', what: 'アルテミス II: 月フライバイ（機内から）', query: '?mission=flyby&mdt=2400&mpause=1', wait: 9000,
+  { name: 'mission-flyby', what: 'アルテミス II: 月フライバイ（機内から）', query: '?mission=flyby&mdt=2400&mpause=1', wait: 2000,
     // 月の観測の間は、外観の窓の並びの正面を月へ向ける（姿勢の「窓の側」と、外観の窓の方位 Models.WINDOW_AZ が合っていること）
     check: s => (s.mission && s.missionView?.windowMoonDeg < 2 ? null : `ミッション ${s.mission}・窓と月のなす角 ${s.missionView?.windowMoonDeg}°`) },
-  { name: 'mission-orbit', what: 'アルテミス II: 軌道の全体', query: '?mission=flyby&mcam=orbit&mpause=1', wait: 9000 },
+  { name: 'mission-orbit', what: 'アルテミス II: 軌道の全体', query: '?mission=flyby&mcam=orbit&mpause=1', wait: 2000 },
   // 「外から」を引ききった所から、さらに引いて軌道全体へ（上の zoomOutBefore）。着く距離は、月の軌道が収まる距離（月までの 2.7 倍）の、
   // 移る間の 2 段ぶん先
   ...[['mission-zoomout', '地球の近く（月遷移噴射の後）', 'tli&mdt=1200'], ['mission-zoomout-moon', '月の近く', 'flyby']].map(([name, where, at]) => ({
@@ -152,11 +153,11 @@ const SCENES = [
     // （すぐ注目すると、計算の速さしだいで、始まる時に外されて落ちる）
     before: () => { const t = setInterval(() => { if (window.__app.mission.active) { clearInterval(t); window.__app.app.setFocus('body', 4); } }, 200); },
     check: s => (s.mission && s.focus?.type === 'body' && s.focus.i === 4 ? null : `ミッション ${s.mission}・注目 ${JSON.stringify(s.focus)}`) },
-  { name: 'mission-earthset', what: 'アルテミス II: 地球の入り（月の縁に沈む地球。時刻は軌道から計算）', query: '?mission=earthset&mdt=150&mpause=1', wait: 9000,
+  { name: 'mission-earthset', what: 'アルテミス II: 地球の入り（月の縁に沈む地球。時刻は軌道から計算）', query: '?mission=earthset&mdt=150&mpause=1', wait: 2000,
     check: s => (s.mission ? null : 'ミッションが始まっていない') },
   // 切り離した物は、自分の軌道で離れていく（js/mission/view.js の placeDebris。state().missionView.debris は、見えている物の位置と、
   // クルーモジュールからの距離 [m]）。出来事の場面（mission=出来事）は、その何秒か前から始まる（view.js の STEP の lead）
-  { name: 'mission-srbsep', what: 'アルテミス II: ブースター分離の 2 秒後（2 本が左右へ離れていく）', query: '?mission=srbSep&mdt=14&mpause=1', wait: 9000,
+  { name: 'mission-srbsep', what: 'アルテミス II: ブースター分離の 2 秒後（2 本が左右へ離れていく）', query: '?mission=srbSep&mdt=14&mpause=1', wait: 2000,
     check: s => {
       const d = s.missionView?.debris ?? {}, L = d.srbL?.p, R = d.srbR?.p;
       const gap = L && R ? Math.hypot(L[0] - R[0], L[1] - R[1], L[2] - R[2]) : 0;
@@ -181,29 +182,29 @@ const SCENES = [
       const m = s.missionView;
       return m?.step === '脱出装置の投棄' && m.next === 'コア段の燃焼終了・分離' && /^T\+00:04:0/.test(m.met) ? null : `ミッション ${JSON.stringify(m)}`;
     } },
-  { name: 'mission-prox', what: 'アルテミス II: ICPS のそばでの操縦の試験（上端の目標へ 約 30 ft まで寄った所。ICPS が目の前）', query: '?mission=prox&mdt=302&mpause=1', wait: 9000,
+  { name: 'mission-prox', what: 'アルテミス II: ICPS のそばでの操縦の試験（上端の目標へ 約 30 ft まで寄った所。ICPS が目の前）', query: '?mission=prox&mdt=302&mpause=1', wait: 2000,
     check: s => {
       const icps = s.missionView?.debris?.icps;
       return icps && icps.d !== null && icps.d < 40 && s.missionView.step === '操縦の試験' ? null : `切り離した物 ${JSON.stringify(s.missionView)}`;
     } },
   // 再突入のバンク: 目標の側へ傾けて突入し、途中で 1 回だけ反対側へ切り替える（view.js の entryBank、artemis2.js の entryBankAt）。
   // 切り替えの時刻は軌道の計算で決まる。出来事の一覧の「機体を反対へ傾ける」（切り替えの 20 秒前から始まる）から入る
-  { name: 'mission-entry-bank1', what: 'アルテミス II: 再突入、バンクの切り替えの 20 秒前（はじめに傾けた側）', query: '?mission=bank&mpause=1', wait: 9000,
+  { name: 'mission-entry-bank1', what: 'アルテミス II: 再突入、バンクの切り替えの 20 秒前（はじめに傾けた側）', query: '?mission=bank&mpause=1', wait: 2000,
     check: s => {
       const m = s.missionView;
       return m && m.bank !== null && Math.sign(m.bank) === m.side && Math.abs(m.bank) > 10 && m.step === '大気圏再突入' ? null : `再突入 ${JSON.stringify(m)}`;
     } },
-  { name: 'mission-entry-bank2', what: 'アルテミス II: 再突入、バンクの切り替えの 30 秒後（反対側へ傾いている）', query: '?mission=bank&mdt=50&mpause=1', wait: 9000,
+  { name: 'mission-entry-bank2', what: 'アルテミス II: 再突入、バンクの切り替えの 30 秒後（反対側へ傾いている）', query: '?mission=bank&mdt=50&mpause=1', wait: 2000,
     check: s => {
       const m = s.missionView;
       return m && m.bank !== null && Math.sign(m.bank) === -m.side && Math.abs(m.bank) > 10 && m.step === '機体を反対へ傾ける' ? null : `再突入 ${JSON.stringify(m)}`;
     } },
-  { name: 'mission-esm', what: 'アルテミス II: 再突入で光るサービスモジュールを外から見る', query: '?mission=at&mpause=1&mcam=chase&maz=3.14&mel=0.3&mzoom=1200&t=2026-04-10T23:54:25Z', wait: 9000,
+  { name: 'mission-esm', what: 'アルテミス II: 再突入で光るサービスモジュールを外から見る', query: '?mission=at&mpause=1&mcam=chase&maz=3.14&mel=0.3&mzoom=1200&t=2026-04-10T23:54:25Z', wait: 2000,
     check: s => {
       const g = s.missionView?.esmGlow;
       return g?.inFrame && g.level > 0.003 && g.sprites > 0 && s.missionView.debris.esm ? null : `ESM の光 ${JSON.stringify(s.missionView)}`;
     } },
-  { name: 'mission-esm-breakup', what: 'アルテミス II: サービスモジュールの分解後、尾を引いて散る破片', query: '?mission=at&mpause=1&mcam=chase&maz=3.14&mel=0.3&mzoom=1200&t=2026-04-10T23:54:32Z', wait: 9000,
+  { name: 'mission-esm-breakup', what: 'アルテミス II: サービスモジュールの分解後、尾を引いて散る破片', query: '?mission=at&mpause=1&mcam=chase&maz=3.14&mel=0.3&mzoom=1200&t=2026-04-10T23:54:32Z', wait: 2000,
     check: s => {
       const g = s.missionView?.esmGlow;
       // 分解前は本体の光の板 7 枚だけ。分解後は本体が消え、破片の列が出る。
@@ -211,13 +212,13 @@ const SCENES = [
     } },
   // 再突入の光（js/mission/plasma.js）: 大気に入って 約 70 秒、いちばん強く光るあたり。外から（シールドが橙に照らされる）と、
   // パイロットの席から（窓の外が光る。目のそばの板は機内を塗りつぶすので出さない）
-  { name: 'mission-plasma', what: 'アルテミス II: 再突入の光（外から。耐熱シールドの前の光と、後ろへ引く尾）', query: '?mission=entry&mdt=160&mpause=1', wait: 9000,
+  { name: 'mission-plasma', what: 'アルテミス II: 再突入の光（外から。耐熱シールドの前の光と、後ろへ引く尾）', query: '?mission=entry&mdt=160&mpause=1', wait: 2000,
     check: s => {
       const p = s.missionView?.plasma;
       // 外からは、板を全部出し、機体を照らす
       return p && p.level > 0.5 && p.sprites === p.total && p.light > 0 && !/mcam=pilot/.test(s.share) ? null : `再突入の光 ${JSON.stringify(s.missionView)}`;
     } },
-  { name: 'mission-plasma-pilot', what: 'アルテミス II: 再突入の光（パイロットの席から。窓の外が橙に光る）', query: '?mission=entry&mdt=160&mpause=1&mcam=pilot', wait: 9000,
+  { name: 'mission-plasma-pilot', what: 'アルテミス II: 再突入の光（パイロットの席から。窓の外が橙に光る）', query: '?mission=entry&mdt=160&mpause=1&mcam=pilot', wait: 2000,
     check: s => {
       const p = s.missionView?.plasma;
       // 機内からは、目のそばの板を出さず（全部より少ない）、遠い板は出す。機内を照らす光は消す
@@ -225,37 +226,37 @@ const SCENES = [
         ? null : `再突入の光 ${JSON.stringify(s.missionView)}`;
     } },
   // 「着水」は計算した着水の 150 秒前から。窓の中心と、いちばん近い傘の中心との角度も見る
-  { name: 'mission-drogues-pilot', what: 'アルテミス II: 機内から減速用パラシュートを見上げる', query: '?mission=splash&mdt=-60&mcam=pilot&mpause=1', wait: 9000,
+  { name: 'mission-drogues-pilot', what: 'アルテミス II: 機内から減速用パラシュートを見上げる', query: '?mission=splash&mdt=-60&mcam=pilot&mpause=1', wait: 2000,
     check: s => {
       const m = s.missionView, r = m?.recovery;
       return m?.inside && r.drogues === 2 && r.mains === 0 && Math.abs(m.windowEl - 78) < 1 && Number.isFinite(m.chuteAngle) && m.chuteAngle < 10
         ? null : `減速用パラシュート ${JSON.stringify(m)}`;
     } },
-  { name: 'mission-mains-pilot', what: 'アルテミス II: 機内から全開の主パラシュートを見上げる', query: '?mission=splash&mcam=pilot&mpause=1', wait: 9000,
+  { name: 'mission-mains-pilot', what: 'アルテミス II: 機内から全開の主パラシュートを見上げる', query: '?mission=splash&mcam=pilot&mpause=1', wait: 2000,
     check: s => {
       const m = s.missionView, r = m?.recovery;
       return m?.inside && r.drogues === 0 && r.mains === 3 && r.mainOpen === 1 && Math.abs(m.windowEl - 70) < 1 && Number.isFinite(m.chuteAngle) && m.chuteAngle < 10
         ? null : `主パラシュート ${JSON.stringify(m)}`;
     } },
-  { name: 'mission-sea-pilot', what: 'アルテミス II: 着水の 10 秒前、機内から水平線を見る', query: '?mission=splash&mdt=140&mcam=pilot&mpause=1', wait: 9000,
+  { name: 'mission-sea-pilot', what: 'アルテミス II: 着水の 10 秒前、機内から水平線を見る', query: '?mission=splash&mdt=140&mcam=pilot&mpause=1', wait: 2000,
     check: s => {
       const m = s.missionView, r = m?.recovery;
       return m?.inside && m.splashDt === -10 && m.altitude > 0 && r.sea && !r.foam && r.seaBelowEye > 0
         && Math.abs(r.seaBelowEye - m.altitude) < 5 && Math.abs(m.windowEl + 8) < 1 ? null : `機内からの海面 ${JSON.stringify(m)}`;
     } },
-  { name: 'mission-sea-chase', what: 'アルテミス II: 着水の 10 秒前、外から見る海面に泡の輪が無い', query: '?mission=splash&mdt=140&mcam=chase&mpause=1', wait: 9000,
+  { name: 'mission-sea-chase', what: 'アルテミス II: 着水の 10 秒前、外から見る海面に泡の輪が無い', query: '?mission=splash&mdt=140&mcam=chase&mpause=1', wait: 2000,
     check: s => {
       const m = s.missionView, r = m?.recovery;
       return m && !m.inside && m.splashDt === -10 && r.sea && !r.foam && r.mains === 3 ? null : `外からの海面 ${JSON.stringify(m)}`;
     } },
-  { name: 'mission-splash-share', what: 'アルテミス II: 着水の 120 秒後、機内からの海面を共有リンクで開き直す', query: '?mission=splash&mdt=270&mcam=pilot&mpause=1', reopenShare: true, wait: 9000,
+  { name: 'mission-splash-share', what: 'アルテミス II: 着水の 120 秒後、機内からの海面を共有リンクで開き直す', query: '?mission=splash&mdt=270&mcam=pilot&mpause=1', reopenShare: true, wait: 2000,
     check: s => {
       const m = s.missionView, r = m?.recovery;
       // 共有リンクの日時は秒未満を切り捨てる
       return m?.inside && !s.running && Math.abs(m.splashDt - 120) <= 1 && r.sea && r.foam && r.seaBelowEye > 0 && r.seaBelowEye < 5
         && r.drogues === 0 && r.mains === 0 && Math.abs(m.windowEl + 8) < 4 ? null : `着水後の共有リンク ${JSON.stringify(m)}`;
     } },
-  { name: 'mission-cabin', what: 'アルテミス II: 機内（パイロットの席から左下を見る。機内灯あり。計器盤とスイッチ盤、隣の座席）', query: '?t=2026-04-03T06:00:00Z&mission=at&mcam=pilot&maz=-1.30&mel=-0.60&mzoom=90', wait: 9000,
+  { name: 'mission-cabin', what: 'アルテミス II: 機内（パイロットの席から左下を見る。機内灯あり。計器盤とスイッチ盤、隣の座席）', query: '?t=2026-04-03T06:00:00Z&mission=at&mcam=pilot&maz=-1.30&mel=-0.60&mzoom=90', wait: 2000,
     check: s => (s.mission && /mcam=pilot/.test(s.share) && !/mlamp=0/.test(s.share) && s.view.kind === 'mission'
       ? null : `ミッション ${s.mission}・リンク ${s.share}・視点 ${JSON.stringify(s.view)}`) },
   // 共有リンク: 開いた状態から作り直したリンクが、元と同じ状態を指す（構図・にじみ・降下帯の位置）
@@ -271,10 +272,10 @@ const SCENES = [
       const ok = s.approach && Math.abs(s.approach.z - 0.6) < 0.002 && q.get('apz') === '0.600' && q.get('lat') === '-33.8700' && q.get('apyaw') === '30.0';
       return ok ? null : `降下帯 ${JSON.stringify(s.approach)}・作り直したリンク ${s.share}`;
     } },
-  { name: 'mission-share', what: 'アルテミス II: 共有リンク（日時・視点・窓の向き・機内灯つき）から、その場面を止めた状態で開く', query: '?t=2026-04-06T23:01:00Z&speed=-6.50&mission=at&mcam=pilot&mlook=moon&maz=0.10&mel=-0.10&mzoom=60&mlamp=0', wait: 9000,
+  { name: 'mission-share', what: 'アルテミス II: 共有リンク（日時・視点・窓の向き・機内灯つき）から、その場面を止めた状態で開く', query: '?t=2026-04-06T23:01:00Z&speed=-6.50&mission=at&mcam=pilot&mlook=moon&maz=0.10&mel=-0.10&mzoom=60&mlamp=0', wait: 2000,
     check: s => (s.mission && !s.running && s.time.startsWith('2026-04-06T23:01:0') && s.look.cameraFov === 60 && s.view.kind === 'mission'
       ? null : `ミッション ${s.mission}・再生 ${s.running}・日時 ${s.time}・画角 ${s.look.cameraFov}・視点 ${JSON.stringify(s.view)}`) },
-  { name: 'mission-share-orbit', what: 'アルテミス II: 「軌道全体」の共有リンク（月に注目した構図）を開き、作り直したリンクが同じ構図を指す', query: '?t=2026-04-06T23:01:00Z&mission=at&mcam=orbit&focus=4&cam=0.004,0.002,-0.003', wait: 9000,
+  { name: 'mission-share-orbit', what: 'アルテミス II: 「軌道全体」の共有リンク（月に注目した構図）を開き、作り直したリンクが同じ構図を指す', query: '?t=2026-04-06T23:01:00Z&mission=at&mcam=orbit&focus=4&cam=0.004,0.002,-0.003', wait: 2000,
     check: s => {
       const q = new URLSearchParams(s.share), cam = (q.get('cam') ?? '').split(',').map(Number), want = [0.004, 0.002, -0.003];
       const ok = s.mission && !s.running && q.get('mission') === 'at' && q.get('mcam') === 'orbit' && q.get('focus') === '4'
@@ -282,23 +283,23 @@ const SCENES = [
       return ok ? null : `ミッション ${s.mission}・再生 ${s.running}・作り直したリンク ${s.share}`;
     } },
   // ISS（軌道のデータとモデルは、始めた時に読む）。日時は、軌道のデータのうち実績の部分
-  { name: 'iss-chase', what: 'ISS: 外から（昼の側。機体・太陽電池パドルの向き・影、地球の縁）', query: '?iss=1&t=2026-06-21T03:44:00Z', wait: 12000,
+  { name: 'iss-chase', what: 'ISS: 外から（昼の側。機体・太陽電池パドルの向き・影、地球の縁）', query: '?iss=1&t=2026-06-21T03:44:00Z', wait: 2000,
     check: s => (s.iss?.camera === 'chase' && /日なた/.test(s.iss.telemetry) && /実績/.test(s.iss.telemetry) && !s.running
       ? null : `ISS の表示 ${JSON.stringify(s.iss)}・再生 ${s.running}`) },
-  { name: 'iss-2012', what: 'ISS: 2012 年の構成（iss-chase と同じ視点。後から足された iROSA・BEAM・ナウカなどが無い）。共有リンクの速さ（speed）も戻る', query: '?iss=1&t=2012-06-21T03:44:00Z&speed=-5', wait: 12000,
+  { name: 'iss-2012', what: 'ISS: 2012 年の構成（iss-chase と同じ視点。後から足された iROSA・BEAM・ナウカなどが無い）。共有リンクの速さ（speed）も戻る', query: '?iss=1&t=2012-06-21T03:44:00Z&speed=-5', wait: 2000,
     check: s => (s.iss?.camera === 'chase' && s.time.startsWith('2012-06-21') && /実績/.test(s.iss.telemetry) && !s.running && s.speedLog === -5
       ? null : `ISS の表示 ${JSON.stringify(s.iss)}・日時 ${s.time}・再生 ${s.running}・速さ ${s.speedLog}`) },
-  { name: 'iss-night-moon', what: 'ISS: 満月の夜の側（外から見下ろす。月明かりの地表と雲、雲の下の街の灯り）', query: '?iss=1&t=2026-06-30T00:30:00Z&icam=chase&iel=0.8', wait: 12000,
+  { name: 'iss-night-moon', what: 'ISS: 満月の夜の側（外から見下ろす。月明かりの地表と雲、雲の下の街の灯り）', query: '?iss=1&t=2026-06-30T00:30:00Z&icam=chase&iel=0.8', wait: 2000,
     check: s => (s.iss?.camera === 'chase' && /地球の影/.test(s.iss.telemetry) && s.moonPhase < 20
       ? null : `ISS の表示 ${JSON.stringify(s.iss)}・位相角 ${s.moonPhase}`) },
-  { name: 'iss-cupola', what: 'ISS: キューポラから見下ろす（窓枠・地表・雲の細部）', query: '?iss=1&t=2026-06-21T03:47:00Z&icam=cupola&iel=0.6', wait: 12000,
+  { name: 'iss-cupola', what: 'ISS: キューポラから見下ろす（窓枠・地表・雲の細部）', query: '?iss=1&t=2026-06-21T03:47:00Z&icam=cupola&iel=0.6', wait: 2000,
     check: s => (s.iss?.camera === 'inside' && s.iss.place === 'cupola' && s.view.kind === 'mission' ? null : `ISS の表示 ${JSON.stringify(s.iss)}・視点 ${JSON.stringify(s.view)}`) },
   // 昼・日の出・夜で、枠に回る光の色と、外から見た機体の暗さが変わる（昼は iss-chase・iss-cupola）
-  { name: 'iss-cupola-dawn', what: 'ISS: 日の出のキューポラ（太陽の側の縁だけが橙に光る）', query: '?iss=1&t=2026-06-21T03:10:20Z&icam=cupola&iel=0.9', wait: 12000,
+  { name: 'iss-cupola-dawn', what: 'ISS: 日の出のキューポラ（太陽の側の縁だけが橙に光る）', query: '?iss=1&t=2026-06-21T03:10:20Z&icam=cupola&iel=0.9', wait: 2000,
     check: s => (s.iss?.place === 'cupola' && /日なた/.test(s.iss.telemetry) ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
-  { name: 'iss-cupola-dark', what: 'ISS: 夜のキューポラの消灯（星が主役。操作卓の光で、枠の輪郭だけが読める）', query: '?iss=1&ilamp=0&t=2026-06-21T03:00:00Z&icam=cupola&iel=0.9', wait: 12000,
+  { name: 'iss-cupola-dark', what: 'ISS: 夜のキューポラの消灯（星が主役。操作卓の光で、枠の輪郭だけが読める）', query: '?iss=1&ilamp=0&t=2026-06-21T03:00:00Z&icam=cupola&iel=0.9', wait: 2000,
     check: s => (s.iss?.place === 'cupola' && /地球の影/.test(s.iss.telemetry) && /ilamp=0/.test(s.share) ? null : `ISS の表示 ${JSON.stringify(s.iss)}・リンク ${s.share}`) },
-  { name: 'iss-sunrise', what: 'ISS:「次の日の出」→ 地球の影から出る 40 秒前へ移り、キューポラで太陽の出る向きを見る', query: '?iss=1&t=2026-06-21T03:00:00Z&igo=rise&ipause=1', wait: 12000,
+  { name: 'iss-sunrise', what: 'ISS:「次の日の出」→ 地球の影から出る 40 秒前へ移り、キューポラで太陽の出る向きを見る', query: '?iss=1&t=2026-06-21T03:00:00Z&igo=rise&ipause=1', wait: 2000,
     check: s => (s.iss?.place === 'cupola' && /地球の影 ・ 日の出まで 0:[0-4]\d/.test(s.iss.telemetry) && s.time > '2026-06-21T03:05'
       ? null : `ISS の表示 ${JSON.stringify(s.iss)}・日時 ${s.time}`) },
   { name: 'iss-pass', what: 'ISS:「東京の上空」→ 東京の近くを通る時を探して、その 70 秒前へ移る', query: '?iss=1&t=2026-06-21T03:00:00Z&igo=pass&ipause=1', wait: 14000,
@@ -321,11 +322,11 @@ const SCENES = [
     }),
     check: s => (s.issSky.loaded && !s.issSky.visible && /データ/.test(s.issSky.note) ? null : `ISS ${JSON.stringify(s.issSky)}`) },
   // 船内（モジュールの中は、自分の灯りだけで照らす別のシーン。窓と口の向こうに、外の機体と地球が見える）
-  { name: 'iss-lab', what: 'ISS 船内: デスティニー（ラックの並んだ通路。奥にハッチとハーモニー）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&iplace=lab', wait: 12000,
+  { name: 'iss-lab', what: 'ISS 船内: デスティニー（ラックの並んだ通路。奥にハッチとハーモニー）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&iplace=lab', wait: 2000,
     check: s => (s.iss?.camera === 'inside' && s.iss.place === 'lab' ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
-  { name: 'iss-lab-window', what: 'ISS 船内: デスティニーの床の窓から、地球を見下ろす', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&ieye=0.22,-5,0&iel=0.12&izoom=60', wait: 12000,
+  { name: 'iss-lab-window', what: 'ISS 船内: デスティニーの床の窓から、地球を見下ろす', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&ieye=0.22,-5,0&iel=0.12&izoom=60', wait: 2000,
     check: s => (s.iss?.place === 'lab' && Math.abs(s.iss.eye[0] - 0.22) < 0.02 ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
-  { name: 'iss-node3', what: 'ISS 船内: トランクウィリティの床の口から、キューポラを見下ろす（その先に地球）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&ieye=-6.245,-5,-7.41&iaz=0&iel=0.2', wait: 12000,
+  { name: 'iss-node3', what: 'ISS 船内: トランクウィリティの床の口から、キューポラを見下ろす（その先に地球）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&ieye=-6.245,-5,-7.41&iaz=0&iel=0.2', wait: 2000,
     check: s => (s.iss?.camera === 'inside' && Math.abs(s.iss.eye[2] + 7.41) < 0.02 ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
   { name: 'iss-walk', what: 'ISS 船内: ユニティから「進む」→ 見ている向き（前）へ、道筋の上を進む', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&iplace=node1', wait: 16000,
     // ISS の表示は、データを読んでから始まる。場所に着いたのを見てから、進む入力を入れる
@@ -365,17 +366,17 @@ const SCENES = [
       requestAnimationFrame(f);
     },
     check: s => (s.iss?.place === 'node2' && s.iss.eye[0] > 5.1 && Math.abs(s.iss.eye[1] + 5) < 1e-6 && Math.abs(s.iss.eye[2]) < 1e-6 ? null : `進んでいない: ${JSON.stringify(s.iss)}`) },
-  { name: 'iss-kibo', what: 'ISS 船内: きぼう（奥の壁に、エアロックと 2 つの窓）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&iplace=jem', wait: 12000,
+  { name: 'iss-kibo', what: 'ISS 船内: きぼう（奥の壁に、エアロックと 2 つの窓）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&iplace=jem', wait: 2000,
     check: s => (s.iss?.place === 'jem' ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
   // 船内灯を消した姿（共有リンクの ilamp=0）。点灯へ戻すスイッチは、切り替えの後のリンクで確かめる
-  { name: 'iss-lab-dark', what: 'ISS 船内: デスティニーの消灯（画面・表示灯・奥のハーモニーの光だけが残る）', query: '?iss=1&ilamp=0&t=2026-06-21T03:44:00Z&icam=inside&iplace=lab', wait: 12000,
+  { name: 'iss-lab-dark', what: 'ISS 船内: デスティニーの消灯（画面・表示灯・奥のハーモニーの光だけが残る）', query: '?iss=1&ilamp=0&t=2026-06-21T03:44:00Z&icam=inside&iplace=lab', wait: 2000,
     check: s => (s.iss?.place === 'lab' && /ilamp=0/.test(s.share) ? null : `ISS の表示 ${JSON.stringify(s.iss)}・リンク ${s.share}`) },
-  { name: 'iss-node3-dark', what: 'ISS 船内: トランクウィリティの消灯（昼の地球照が、キューポラの口から差し込む）', query: '?iss=1&ilamp=0&t=2026-06-21T03:44:00Z&icam=inside&ieye=-6.245,-5,-7.41&iaz=0&iel=0.2', wait: 12000,
+  { name: 'iss-node3-dark', what: 'ISS 船内: トランクウィリティの消灯（昼の地球照が、キューポラの口から差し込む）', query: '?iss=1&ilamp=0&t=2026-06-21T03:44:00Z&icam=inside&ieye=-6.245,-5,-7.41&iaz=0&iel=0.2', wait: 2000,
     check: s => (s.iss?.camera === 'inside' && /ilamp=0/.test(s.share) ? null : `ISS の表示 ${JSON.stringify(s.iss)}・リンク ${s.share}`) },
   { name: 'iss-lamp', what: 'ISS 船内: ハーモニーで、消灯で開いてから「船内灯」を入れる → 点灯の絵になり、リンクから ilamp が消える', query: '?iss=1&ilamp=0&t=2026-06-21T03:44:00Z&icam=inside&iplace=node2', wait: 16000,
     before: () => { const t = setInterval(() => { if (window.__app.iss.place === 'node2') { clearInterval(t); document.getElementById('issLamp').click(); } }, 200); },
     check: s => (s.iss?.place === 'node2' && !/ilamp/.test(s.share) ? null : `ISS の表示 ${JSON.stringify(s.iss)}・リンク ${s.share}`) },
-  { name: 'iss-orbit', what: 'ISS: 軌道（地球を見渡す。前後 半周ずつの道筋と、機体の印）', query: '?iss=1&t=2026-06-21T03:00:00Z&icam=orbit', wait: 12000,
+  { name: 'iss-orbit', what: 'ISS: 軌道（地球を見渡す。前後 半周ずつの道筋と、機体の印）', query: '?iss=1&t=2026-06-21T03:00:00Z&icam=orbit', wait: 2000,
     check: s => (s.iss?.camera === 'orbit' && s.focus?.type === 'body' && s.focus.i === 3 ? null : `ISS の表示 ${JSON.stringify(s.iss)}・注目 ${JSON.stringify(s.focus)}`) },
   { name: 'iss-zoomout', what: 'ISS: 「外から」を引ききって、そのまま軌道全体へ移る（上の iss-orbit と同じ構図に着く）', query: '?iss=1&t=2026-06-21T03:00:00Z', wait: 9000,
     // 着く距離は、「軌道」のボタンと同じ地球の半径の 4.4 倍（28,000 km）の、移る間の 2 段ぶん先
@@ -429,6 +430,7 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--list') opt.list = true;
   else if (a === '--state') opt.state = true;
   else if (a === '--still') opt.still = true;
+  else if (a === '--max-wait') { opt.maxWait = Number(next()); if (!(opt.maxWait >= 0)) { console.error('--max-wait はミリ秒（0 以上）'); process.exit(2); } }
   else if (a === '--jobs') { opt.jobs = Number(next()); if (!Number.isInteger(opt.jobs) || opt.jobs < 1 || opt.jobs > 8) { console.error('--jobs は 1〜8'); process.exit(2); } }
   else { console.error(`不明な引数: ${a}`); process.exit(2); }
 }
@@ -439,6 +441,8 @@ if (opt.list) {
 let scenes = [];
 if (!opt.shots.length || opt.only) scenes = SCENES.filter(s => !opt.only || opt.only.includes(s.name));
 for (const s of opt.shots) scenes.push({ name: s.name, what: 'その場の場面', query: s.query, wait: opt.wait, page: opt.page, evals: opt.evals, adhoc: true });
+// 待ちを縮めて、絵が変わらないかを見る時に（決まった待ちの見直し。撮れた絵を shotdiff.mjs で前と比べる）
+if (opt.maxWait !== undefined) scenes = scenes.map(s => ({ ...s, wait: Math.min(s.wait ?? 1500, opt.maxWait) }));
 // 同じ名前が 2 つあると、並べた時に同じ shots/<名前>.png へ書き合う（--still の <名前>-later.png とも）
 {
   const files = scenes.flatMap(s => (opt.still ? [s.name, `${s.name}-later`] : [s.name]));
@@ -538,7 +542,8 @@ async function openBrowser(chromiumPath, [width, height]) {
     await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     // 揺らぎ用の時刻（太陽の粒・星のまたたきなど。js/app.js の STILL_CLOCK）を、決まった値に止める。
     // 毎回同じ位相になるので、撮り直した絵の見比べ（tools/shotdiff.mjs）で、揺らぎが違いに出ない
-    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__e2eStillClock = 100;' });
+    // 1 コマに進める時間も決まった値にする（js/app.js の FIXED_DT。上限の 0.1 秒と同じ値）: 動きがコマ数だけで決まる
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__e2eStillClock = 100; window.__e2eFixedDt = 0.1;' });
 
     const evaluate = async expression => {
       const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });

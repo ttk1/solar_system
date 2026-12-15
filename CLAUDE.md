@@ -164,7 +164,7 @@ NASA/JPL の実データを初期値に、太陽系の天体の運動を重力�
 | --- | --- |
 | テスト（構文・同梱物のハッシュ・物理と暦のテスト） | `bash scripts/test.sh`（物理・時刻を変えた時は `--long` も。1000 年前の日食・月食・月） |
 | 月の位置の HORIZONS との差を、−10〜+5 世紀で測り直す（物理を変えた時） | `tools/measure_moon.mjs`（動かし方は冒頭） |
-| 画面の確認（Chromium で開き、エラー・CSP 違反・外部への通信が無いことを確かめ、`shots/` に撮る） | `bash scripts/e2e.sh`（既定で 3 場面ずつ並べて回し、全場面で 約 11 分。作業の途中は機能ごとの代表だけの `--quick` で 約 1 分半、コミットの前は全部。変える前後の絵は `tools/shotdiff.mjs` で比べる。引数は `visual-check` スキル） |
+| 画面の確認（Chromium で開き、エラー・CSP 違反・外部への通信が無いことを確かめ、`shots/` に撮る） | `bash scripts/e2e.sh`（既定で 3 場面ずつ並べて回し、全場面で 約 10 分。作業の途中は機能ごとの代表だけの `--quick` で 約 1 分半、コミットの前は全部。変える前後の絵は `tools/shotdiff.mjs` で比べる。引数は `visual-check` スキル） |
 | 手元のブラウザで見る | `bash scripts/serve.sh` → `http://127.0.0.1:8000/`（確認が出る。終えたら止める） |
 | Three.js の同梱を更新する | `bash scripts/vendor-three.sh <版>`（確認が出る。手順は `update-dependencies` スキル） |
 | ISS の軌道データを取り直す（HORIZONS へ curl でつなぐ） | `bash scripts/update-iss.sh`（手順と、止まった時の扱いは `update-iss-data` スキル） |

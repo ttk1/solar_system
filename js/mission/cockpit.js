@@ -1259,7 +1259,8 @@ export function createCockpit() {
       }
       bounce.intensity = 0.9 * Math.min(1.2, through) * inten;
       // 機内灯の明るさ（setCabinLight）へ、なめらかに寄せる。消灯しても、表示装置とスイッチ盤の表示灯は光ったまま
-      cabinLight += (cabinLightTarget - cabinLight) * Math.min(1, dt * 4);
+      // （見えない差まで寄ったら合わせる: 指数で寄せるだけだと、止めた絵がいつまでもわずかに変わる）
+      cabinLight = Math.abs(cabinLightTarget - cabinLight) < 1e-4 ? cabinLightTarget : cabinLight + (cabinLightTarget - cabinLight) * Math.min(1, dt * 4);
       const flick = (1 + 0.015 * Math.sin(time * 37.0)) * cabinLight;
       lampA.intensity = lampB.intensity = (covered ? 0.4 : 0.25) * flick;
       lampC.intensity = (covered ? 0.5 : 0.36) * flick;

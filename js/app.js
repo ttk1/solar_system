@@ -1196,12 +1196,15 @@ function updateViewShift(realDt) {
 
 // 確認用: 揺らぎ用の時刻を止める値（tools/e2e.mjs が、ページの読み込みの前に入れる。ふだんは無い）
 const STILL_CLOCK = Number.isFinite(globalThis.__e2eStillClock) ? globalThis.__e2eStillClock : null;
+// 確認用: 1 コマに進める時間を決まった値にする（同じく e2e が入れる）。ソフトウェア描画のコマはほとんど 0.1 秒の上限を超えるが、
+// 軽い場面のコマだけ壁時計の時間になり、歩く・寄るといった動きの止まる所が、撮るたびにずれていた（iss-walk で 約 12 % の画素）
+const FIXED_DT = Number.isFinite(globalThis.__e2eFixedDt) ? globalThis.__e2eFixedDt : null;
 function frame(now) {
   requestAnimationFrame(frame);
   // 経過時間は 0〜0.1 秒に収める。上限は、タブに戻った直後に飛びすぎないように。下限は、最初のコマで負になることが
   // あるため（コマの時刻 now は「そのコマが始まった時刻」で、起動の処理が長いと、直前に読んだ時刻より前になる。
   // 負のままだと、視点の移動の計算が範囲の外へ出て、カメラの位置が 1 コマだけ NaN になる）
-  const realDt = Math.max(0, Math.min((now - last) / 1000, 0.1));
+  const realDt = FIXED_DT ?? Math.max(0, Math.min((now - last) / 1000, 0.1));
   last = now;
   // 揺らぎ用の時刻（太陽の粒・コロナ、星のまたたき、噴射やプラズマのゆらぎ、海の揺れの位相）。経過時間には使わない。
   // 画面の確認（tools/e2e.mjs）だけは、決まった値に止める: 止めた場面の絵が変わらなくなり、落ち着いたら撮れる。毎回同じ絵にもなる
@@ -1226,7 +1229,7 @@ function frame(now) {
   const simDt = sys.t - beforeStep;
 
   bodies.place(sys);
-  if (S.mission && S.mission.controlsCamera) S.mission.updateCamera(realDt);
+  if (S.mission && S.mission.controlsCamera) S.mission.updateCamera(realDt, time);
   else updateCamera(realDt);
   camera.updateMatrixWorld();
   bodies.update(sys, camera, {
