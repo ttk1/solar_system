@@ -298,6 +298,15 @@ const BODY_FRAG = /* glsl */`
   }
 `;
 
+/**
+ * 目の高さ h [m] での、地球の大気の殻の濃さ（0〜1）。低い所の空は SkyDome と地面が描くので、殻は 90 km から上で
+ * 少しずつ現れる（1 つの高さで切り替えると、上昇の途中で空が一瞬で明るくなる）
+ */
+export function airShell(h) {
+  const t = Math.min(1, Math.max(0, (h - 9e4) / 11e4));
+  return t * t * (3 - 2 * t);
+}
+
 // 大気の殻（本体より少し大きい球の裏面）。視線が天体の縁をかすめる所ほど明るい光の輪になる
 const ATMO_FRAG = /* glsl */`
   ${LOGDEPTH_FRAG_PARS}
@@ -310,14 +319,20 @@ const ATMO_FRAG = /* glsl */`
     vec3 C = uCamPos * s, P = vP * s;
     vec3 dir = normalize(P - C);
     float tca = -dot(C, dir);
-    if (tca <= 0.0) discard;                       // 天体が視線の後ろ
     float d = sqrt(max(dot(C, C) - tca * tca, 0.0));
     // 視線が地表からどれだけ離れて通るか。0 より下（視線が本体に当たる）は 0 として描く: そこは本体の絵が手前に
     // あって隠すが、本体は多角形なので、縁では計算上の球よりわずかに内側になる。捨てると、その隙間に背景の黒が
     // のぞいて、縁に沿った破線に見える（低い軌道から地平線を見ると目立つ）
-    float h = max(d - 1.0, 0.0);
-    float glow = exp(-h / (uHeight * 0.28)) * (1.0 - smoothstep(uHeight * 0.6, uHeight, h));
-    vec3 Q = normalize(C + dir * tca);              // 視線が最も近づく点（縁）
+    // カメラが殻の中にいて水平より上を向く時（tca < 0）は、視線はカメラから離れるほど高くなるので、カメラの高さを使う
+    bool rising = tca <= 0.0;
+    float sh = uHeight * 0.28, h = max((rising ? length(C) : d) - 1.0, 0.0);
+    float glow = exp(-h / sh) * (1.0 - smoothstep(uHeight * 0.6, uHeight, h));
+    // 縁をかすめる道のり全部のうち、カメラより先にある空気の割合。濃さが高さで指数的に減る空気では、道のりに沿って
+    // 正規分布（幅 √(2 d sh)）になるので、その積分（erfc）。遠くからは 1、水平で 1/2、上を向くほど 0 へ近づく
+    float x = abs(tca) / sqrt(2.0 * max(d, 0.5) * sh);
+    float tail = 1.1284 / (x + sqrt(x * x + 1.1284 * 1.1284));   // exp(x²) erfc(x) の近似
+    glow *= rising ? 0.5 * tail : 1.0 - 0.5 * tail * exp(-x * x);
+    vec3 Q = normalize(C + dir * max(tca, 0.0));    // 視線が最も近づく点（縁。殻の中から上を向く時はカメラの所）
     float sun = dot(Q, normalize(uSunDir * s));
     float lit = smoothstep(-0.28, 0.25, sun);
     vec3 col = mix(vec3(1.0, 0.45, 0.2), uAtmoColor, smoothstep(-0.1, 0.35, sun));
@@ -730,7 +745,8 @@ export class Bodies {
    * 毎フレーム、カメラを動かした後に呼ぶ。sys の状態から、姿勢・照明の uniform を更新する。
    * @param {import('../sim/nbody.js').NBody} sys
    * @param {THREE.Camera} camera
-   * @param {{time:number, hideEarthAtmosphere?:boolean, sunGlare?:boolean, viewportHeight?:number, pixelRatio?:number}} opts
+   * @param {{time:number, earthAir?:number, sunGlare?:boolean, viewportHeight?:number, pixelRatio?:number}} opts
+   *   earthAir は、宇宙から見た地球の大気の殻の濃さ（0〜1。既定 1。airShell の値）。
    *   time は実時間の秒（太陽のゆらぎ）。sunGlare = false で、遠くの太陽の輝きを出さない（地表・ミッションの表示）
    */
   update(sys, camera, opts) {
@@ -795,7 +811,11 @@ export class Bodies {
         this.moonLight.set(1, 1 - 0.8 * red, 1 - 0.94 * red).multiplyScalar(ratio * MOON_LIFT);
         u.uMoonDir.value.set(mx, mz, -my).applyQuaternion(qi).normalize();   // 物理 → 描画の向き（toScene と同じ並べ替え）→ 地球の系
       }
-      if (this._atmos[i]) this._atmos[i].shell.visible = !(i === EARTH && opts.hideEarthAtmosphere);
+      if (this._atmos[i]) {
+        const k = i === EARTH ? opts.earthAir ?? 1 : 1;
+        this._atmos[i].shell.visible = k > 0;
+        this._atmos[i].material.uniforms.uAtmo.value = b.atmosphere.strength * k;
+      }
     }
     this._corona.material.uniforms.uTime.value = opts.time;
   }

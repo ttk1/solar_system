@@ -5,6 +5,7 @@
 // 使い方（bash scripts/e2e.sh …）:
 //   （引数なし）            決まった場面（下の SCENES）を全部開いて確かめ、shots/<名前>.png を撮る
 //   --only a,b              名前を選んで回す
+//   --quick                 機能ごとの代表だけを回す（作業の途中の確かめ用。一覧は下の QUICK）
 //   --list                  場面の一覧を出して終わる
 //   --shot 名前=クエリ      その場の場面を 1 つ足して撮る。クエリは index.html の後ろに付ける文字列（例: 'x=?t=2030-06-01T08:07Z&focus=3'）。
 //                           何回でも書ける。これを書くと SCENES は回さない（--only と併用すれば両方）
@@ -74,8 +75,8 @@ const SCENES = [
     check: s => (s.surface && s.ground?.kind === 'land' && s.moonPhase > 160 && s.ground.cityNear > 0.005 && s.ground.moon === 0
       ? null : `地表 ${s.surface}・位相角 ${s.moonPhase}・地面 ${JSON.stringify(s.ground)}`) },
   { name: 'surface-coast', what: '地表モード: 九十九里の海岸の少し内陸から東南東を見る（手前の陸と、その先の海の境目）', query: '?t=2026-06-21T03:00Z&jump=1&surface=1&lat=35.52&lon=140.44&yaw=120&pitch=-4&fov=80', wait: 6000,
-    // 地点そのものは陸（4 km 東は海。海岸の確かさは、昼の画像の画素の大きさまで）
-    check: s => (s.surface && s.ground?.map && s.ground.kind === 'land' ? null : `地表 ${s.surface}・地面 ${JSON.stringify(s.ground)}`) },
+    // 地点そのものは陸で、見ている方角の 6 km 先は海（海岸の確かさは、昼の画像の画素の大きさまで）
+    check: s => (s.surface && s.ground?.map && s.ground.kind === 'land' && s.ground.seaAhead > 0.5 ? null : `地表 ${s.surface}・地面 ${JSON.stringify(s.ground)}`) },
   { name: 'eclipse-2012', what: '地表モード: 2012-05-21 東京の金環日食', query: '?t=2012-05-20T22:34Z&jump=1&surface=1&look=sun&fov=8', wait: 3000 },
   { name: 'search-solar', what: '「次の日食」を押す → 探索 → 移動 → 東京の 2030-06-01 の部分日食で止まる', query: '?t=2026-12-13T00:00Z&jump=1', wait: 30000,
     before: () => document.getElementById('evSolar').click(),
@@ -104,46 +105,40 @@ const SCENES = [
       // 付いている時の 2 本の軸の間は 約 12 m。分離用モーターで外へ押されて、2 秒後には 約 25 m に広がっている（2026-12-14 に測った値）
       return L && R && gap > 16 && gap < 200 ? null : `切り離した物 ${JSON.stringify(s.missionView)}・2 本の間 ${gap.toFixed(1)} m`;
     } },
-  { name: 'mission-prox', what: 'アルテミス II: ICPS のそばでの操縦の試験（上端の目標へ 約 30 ft まで寄った所。ICPS が目の前）', query: '?mission=icpsSep&mdt=2815&mpause=1', wait: 9000,
+  // 再突入の場面から、一覧の「脱出装置の投棄」のボタンを押して戻る（クリックと、時刻の巻き戻し）。そこから 60 秒進めて止める
+  { name: 'mission-las', what: 'アルテミス II: 一覧のボタンで戻り、脱出装置を投棄した 52 秒後、高度 約 117 km（大気の殻の中。地平線の上が、段差なく暗くなる）', query: '?mission=bank&mpause=1', wait: 3000,
+    before: () => new Promise(resolve => {
+      const t0 = Date.now();
+      const poll = setInterval(() => {
+        if (!window.__app.mission.active && Date.now() - t0 < 60000) return;
+        clearInterval(poll);
+        const { app } = window.__app;
+        [...document.querySelectorAll('#missionSteps button')].find(b => b.textContent.startsWith('脱出装置の投棄'))?.click();
+        app.setRunning(false);
+        app.jumpTo(app.sys.t + 60, { instant: true });
+        setTimeout(resolve, 6000);
+      }, 200);
+    }),
+    check: s => {
+      const m = s.missionView;
+      return m?.step === '脱出装置の投棄' && m.next === 'コア段の燃焼終了・分離' && /^T\+00:04:0/.test(m.met) ? null : `ミッション ${JSON.stringify(m)}`;
+    } },
+  { name: 'mission-prox', what: 'アルテミス II: ICPS のそばでの操縦の試験（上端の目標へ 約 30 ft まで寄った所。ICPS が目の前）', query: '?mission=prox&mdt=302&mpause=1', wait: 9000,
     check: s => {
       const icps = s.missionView?.debris?.icps;
-      return icps && icps.d !== null && icps.d < 40 ? null : `切り離した物 ${JSON.stringify(s.missionView)}`;
+      return icps && icps.d !== null && icps.d < 40 && s.missionView.step === '操縦の試験' ? null : `切り離した物 ${JSON.stringify(s.missionView)}`;
     } },
   // 再突入のバンク: 目標の側へ傾けて突入し、途中で 1 回だけ反対側へ切り替える（view.js の entryBank、artemis2.js の entryBankAt）。
-  // 切り替えの時刻は軌道の計算で決まるので、決め打ちせず、計算の記録（log.splash.bank）から探して、その前後へ移る
-  { name: 'mission-entry-bank1', what: 'アルテミス II: 再突入、バンクの切り替えの 30 秒前（はじめに傾けた側）', query: '?mission=entry&mpause=1', wait: 9000,
-    before: () => new Promise(resolve => {
-      const t0 = Date.now();
-      const poll = setInterval(() => {
-        const v = window.__app.mission;
-        if (!v.active && Date.now() - t0 < 60000) return;
-        clearInterval(poll);
-        const L = v.mission?.log.splash, side = L?.guide?.side;
-        const k = (L?.bank ?? []).findIndex(e => Number.isFinite(e[1]) && Math.sign(e[1]) === -side && Math.abs(e[1]) > 0.3);
-        if (k > 0) { window.__app.app.jumpTo(L.bank[k][0] - 30, { instant: true }); window.__app.app.setRunning(false); }
-        resolve();
-      }, 200);
-    }),
+  // 切り替えの時刻は軌道の計算で決まる。出来事の一覧の「機体を反対へ傾ける」（切り替えの 20 秒前から始まる）から入る
+  { name: 'mission-entry-bank1', what: 'アルテミス II: 再突入、バンクの切り替えの 20 秒前（はじめに傾けた側）', query: '?mission=bank&mpause=1', wait: 9000,
     check: s => {
       const m = s.missionView;
-      return m && m.bank !== null && Math.sign(m.bank) === m.side && Math.abs(m.bank) > 10 ? null : `再突入 ${JSON.stringify(m)}`;
+      return m && m.bank !== null && Math.sign(m.bank) === m.side && Math.abs(m.bank) > 10 && m.step === '大気圏再突入' ? null : `再突入 ${JSON.stringify(m)}`;
     } },
-  { name: 'mission-entry-bank2', what: 'アルテミス II: 再突入、バンクの切り替えの 30 秒後（反対側へ傾いている）', query: '?mission=entry&mpause=1', wait: 9000,
-    before: () => new Promise(resolve => {
-      const t0 = Date.now();
-      const poll = setInterval(() => {
-        const v = window.__app.mission;
-        if (!v.active && Date.now() - t0 < 60000) return;
-        clearInterval(poll);
-        const L = v.mission?.log.splash, side = L?.guide?.side;
-        const k = (L?.bank ?? []).findIndex(e => Number.isFinite(e[1]) && Math.sign(e[1]) === -side && Math.abs(e[1]) > 0.3);
-        if (k > 0) { window.__app.app.jumpTo(L.bank[k][0] + 30, { instant: true }); window.__app.app.setRunning(false); }
-        resolve();
-      }, 200);
-    }),
+  { name: 'mission-entry-bank2', what: 'アルテミス II: 再突入、バンクの切り替えの 30 秒後（反対側へ傾いている）', query: '?mission=bank&mdt=50&mpause=1', wait: 9000,
     check: s => {
       const m = s.missionView;
-      return m && m.bank !== null && Math.sign(m.bank) === -m.side && Math.abs(m.bank) > 10 ? null : `再突入 ${JSON.stringify(m)}`;
+      return m && m.bank !== null && Math.sign(m.bank) === -m.side && Math.abs(m.bank) > 10 && m.step === '機体を反対へ傾ける' ? null : `再突入 ${JSON.stringify(m)}`;
     } },
   { name: 'mission-cabin', what: 'アルテミス II: 機内（パイロットの席から左下を見る。機内灯あり。計器盤とスイッチ盤、隣の座席）', query: '?t=2026-04-03T06:00:00Z&mission=at&mcam=pilot&maz=-1.30&mel=-0.60&mzoom=90', wait: 9000,
     check: s => (s.mission && /mcam=pilot/.test(s.share) && !/mlamp=0/.test(s.share) && s.view.kind === 'mission'
@@ -264,12 +259,17 @@ const SCENES = [
   { name: 'mobile', what: 'スマホの幅（パネルは畳まれる）', query: '', wait: 2500, size: [390, 780] },
 ];
 
+// --quick で回す、機能ごとの代表（作業の途中の確かめ用。コミットの前は全部回す）
+const QUICK = ['boot', 'earth', 'surface-day', 'surface-coast', 'mission-liftoff', 'mission-prox', 'iss-chase', 'iss-cupola', 'iss-node3', 'galaxy-orbit', 'mobile'];
+for (const name of QUICK) assert.ok(SCENES.some(s => s.name === name), `QUICK の場面 ${name} が無い`);
+
 // ---- 引数 ----
 const args = process.argv.slice(2);
 const opt = { only: null, shots: [], page: 'index.html', evals: [], wait: 1500, size: [1280, 800], list: false };
 for (let i = 0; i < args.length; i++) {
   const a = args[i], next = () => args[++i];
   if (a === '--only') opt.only = next().split(',');
+  else if (a === '--quick') opt.only = QUICK;
   else if (a === '--shot') { const v = next(); const k = v.indexOf('='); opt.shots.push({ name: v.slice(0, k), query: v.slice(k + 1) }); }
   else if (a === '--page') opt.page = next();
   else if (a === '--eval') opt.evals.push(next());

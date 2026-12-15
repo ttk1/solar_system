@@ -2,7 +2,7 @@
 // 画面の部品（js/ui/panel.js）は、ここが公開する関数と状態だけを使う。
 
 import { Engine, THREE } from './render/engine.js';
-import { Bodies } from './render/planets.js';
+import { Bodies, airShell } from './render/planets.js';
 import { StarField } from './render/stars.js';
 import { MilkyWay } from './render/milkyway.js';
 import { SkyDome } from './render/sky.js';
@@ -1163,7 +1163,7 @@ function frame(now) {
   else updateCamera(realDt);
   camera.updateMatrixWorld();
   bodies.update(sys, camera, {
-    time, hideEarthAtmosphere: S.surface || !!S.mission?.nearGround || (!!approach && apHeight(approach.z) < 9e4),
+    time, earthAir: S.surface ? 0 : S.mission ? S.mission.earthAir ?? 1 : approach ? airShell(apHeight(approach.z)) : 1,
     // 地表とミッションの表示は、いまの太陽の見え方で調整してあるので、遠くの輝きは足さない
     sunGlare: !S.surface && !S.mission, viewportHeight: engine.height, pixelRatio: engine.renderer.getPixelRatio(),
   });

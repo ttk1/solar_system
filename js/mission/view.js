@@ -7,9 +7,10 @@
 import * as app from '../app.js';
 import { engine, sys, bodies, S, settings, sky, labels } from '../app.js';
 import * as Models from './models.js';
-import { buildMission, phaseAt, missionEvents, padState, flyDebris, R_EARTH, T0, EVENTS, PAD } from './artemis2.js';
+import { buildMission, phaseAt, missionEvents, padState, flyDebris, R_EARTH, T0, EVENTS, PAD, PROX } from './artemis2.js';
 import { THREE } from '../render/engine.js';
 import { vecToScene, M2U, U2M } from '../render/coords.js';
+import { airShell } from '../render/planets.js';
 import { EARTH, MOON, SUN, BODIES } from '../sim/bodies.js';
 import { YEAR, unixMsToSim } from '../sim/constants.js';
 import { earthMatrix, earthPole, localFrame } from '../sim/orientation.js';
@@ -375,7 +376,8 @@ function update(realDt, time) {
 
   // ---- 発射台と空（大気の中だけ） ----
   const lowAir = altitude < 130e3 && phase.id !== 'splash' && s < 1200;
-  const camAlt = Math.max(0, altitude + localCamera.position.dot(upS));
+  // 目の高さ。遠くへ引いた時は、地球の丸みのぶん高くなる
+  const camAlt = Math.max(0, _a.copy(upS).multiplyScalar(R_EARTH + altitude).add(localCamera.position).length() - R_EARTH);
   site.group.visible = lowAir && s < 600 && !overview;
   const inAir = camAlt < 140e3 && !overview;
   sky.mesh.visible = inAir;
@@ -401,7 +403,6 @@ function update(realDt, time) {
     site.setEnvironment({ horizonColor: sky.horizonColor, sunDir: sunDirS, daylight: smoothstep(-0.12, 0.15, sunDirS.dot(u)) });
     site.setExhaust(s < -6.4 ? 0 : Math.min(1, (s + 6.4) / 34), time);
   }
-  view.nearGround = altitude < 90e3;
   // 天体名は「天体名」のスイッチに従う。機内だけは出さない（壁や計器盤の向こうにある天体の名前まで、手前に浮いて見える）
   view.hideLabels = inside;
 
@@ -486,17 +487,16 @@ const PROX_KEYS = [
   [0, null, 0],                                   // 切り離しの瞬間（距離は機体の形から）
   [900, 8.5 + 300 * FT + 4.9, 0],                 // 約 300 ft まで離れて止まる
   [1300, 8.5 + 300 * FT + 4.9, 0],
-  [2500, 8.5 + 30 * FT + 4.9, 0],                 // 上端の目標へ約 30 ft まで
+  [PROX.near, 8.5 + 30 * FT + 4.9, 0],            // 上端の目標へ約 30 ft まで
   [3100, 8.5 + 30 * FT + 4.9, 0],
   [3700, 30, Math.PI / 2],                        // 側面へ回る
   [4300, 2.55 + 30 * FT + 4.9, Math.PI / 2],      // 側面の目標へ約 30 ft まで
   [4800, 2.55 + 30 * FT + 4.9, Math.PI / 2],
   [5100, 40, Math.PI / 2],                        // 離れる
 ];
-const PROX_SPAN = 5130;      // 上の時刻の配分の基準（切り離し 01:59:30 から離脱噴射 03:25 UTC まで）
 /** 時刻 t の、ICPS の中心から見た Orion の絵の中心の位置（ICPS の軸で）[m] */
 function proxOffset(t, out) {
-  const k = (EVENTS.uss - EVENTS.icpsSep) / PROX_SPAN;
+  const k = (EVENTS.uss - EVENTS.icpsSep) / PROX.span;
   const s = Math.max(0, t - EVENTS.icpsSep) / k;
   const r0 = vehicle.focusY('orion') - vehicle.parts.icps.userData.rest.y;
   const key = j => [PROX_KEYS[j][0], PROX_KEYS[j][1] ?? r0, PROX_KEYS[j][2]];
@@ -812,9 +812,11 @@ function setLook(name) {
 const STEP = {
   launch: { lead: 12, speed: SPEED_REAL, cam: 'chase', az: 0.9, el: 0.06 },
   srbSep: { lead: 12, speed: SPEED_REAL, cam: 'chase', az: 2.4, el: 0.25 },
+  las: { lead: 8, speed: SPEED_REAL, cam: 'chase', az: 2.2, el: 0.2 },
   meco: { lead: 15, speed: SPEED_REAL, cam: 'chase', az: 2.2, el: 0.2 },
   arb: { lead: 20, speed: speedOf(10), cam: 'chase', az: 2.6, el: 0.25 },
   icpsSep: { lead: 15, speed: SPEED_REAL, cam: 'chase', az: 0.8, el: 0.3 },
+  prox: { lead: 300, speed: speedOf(10), cam: 'chase', az: 0.8, el: 0.3 },
   tli: { lead: 20, speed: speedOf(10), cam: 'chase', az: 2.6, el: 0.2 },
   // 地球の入り・出: 地球の円盤（月の近くからは直径 約 2°）が月の縁を横切るのに 4 分ほどかかる。望遠で見る
   // 月の観測の場面は、機内灯を消して始める（実際の飛行でも、観測の間は機内を暗くしていた。docs/mission.md）
@@ -822,6 +824,7 @@ const STEP = {
   flyby: { lead: 2400, speed: speedOf(60), cam: 'pilot', look: 'moon', lamp: false },
   earthrise: { lead: 50, speed: speedOf(20), cam: 'pilot', look: 'earth', fov: 16, pitch: 0, lamp: false, eye: 'window' },
   entry: { lead: 90, speed: speedOf(4), cam: 'chase', az: 0.5, el: 0.2 },
+  bank: { lead: 20, speed: speedOf(2), cam: 'chase', az: 0.5, el: 0.2 },
   splash: { lead: 150, speed: speedOf(4), cam: 'chase', az: 0.6, el: 0.15 },
 };
 function goEvent(id) {
@@ -956,7 +959,9 @@ function renderSteps() {
 
 /** アプリに渡す窓口（js/app.js のメインループが呼ぶ） */
 const view = {
-  controlsCamera: true, hideLabels: true, nearGround: false, sky: null,
+  controlsCamera: true, hideLabels: true, sky: null,
+  /** 地球の大気の殻の濃さ。いまのカメラの高さから求める（視点を切り替えた最初のコマから正しい値になるように、覚えておかない） */
+  get earthAir() { return airShell(camera.position.distanceTo(bodies.position(EARTH)) * U2M - R_EARTH); },
   beforeStep() {}, updateCamera, update, close,
   /**
    * カメラを手放す（天体の名前を押して注目した時に、js/app.js の setFocus が呼ぶ）。視点は「軌道全体」と同じ

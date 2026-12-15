@@ -687,7 +687,7 @@ async function start(o = {}) {
 
 /** アプリに渡す窓口（js/app.js のメインループが呼ぶ。形は js/mission/view.js の view と同じ） */
 const view = {
-  controlsCamera: true, hideLabels: false, nearGround: false, sky: null,
+  controlsCamera: true, hideLabels: false, sky: null,
   beforeStep() { if (S.speedLog > MAX_SPEED_LOG) app.setSpeedLog(MAX_SPEED_LOG); },
   updateCamera, update, close,
   /** カメラを手放す（天体の名前を押して注目した時に、js/app.js の setFocus が呼ぶ）。ISS の表示は続く */

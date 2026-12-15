@@ -27,9 +27,11 @@ const round = (v, k = 1) => Math.round(v * k) / k;
 /** 地表の地面（地表モードと降下帯の間だけ）: 地点の種類、街の灯り、地面に当たる月の光、目の慣れの持ち上げ */
 function groundState() {
   if (!app.S.surface && !app.approachState()) return null;
-  const g = app.ground, u = g.uniforms, m = u.uMoonCol.value;
+  const g = app.ground, u = g.uniforms, m = u.uMoonCol.value, S = app.S;
+  // 見ている方角の 6 km 先（地平線は 約 12 km）の海らしさ。緯度 1° を 111.2 km とする
+  const d = 6 / 111.2, ahead = g.seaAt(S.lat + d * Math.cos(S.yaw), S.lon + d * Math.sin(S.yaw) / Math.max(0.05, Math.cos(S.lat * Math.PI / 180)));
   return {
-    kind: g.kind, map: u.uHasMap.value === 1, lights: u.uHasLights.value === 1,
+    kind: g.kind, seaAhead: ahead === null ? null : round(ahead, 100), map: u.uHasMap.value === 1, lights: u.uHasLights.value === 1,
     cityNear: round(g.cityNear, 1e4), cityFar: round(Math.max(...g.cityProfile), 1e4),
     moon: round(Math.max(m.x, m.y, m.z), 1e4), eyeGain: round(g.eyeGain ?? 1, 100),
   };
@@ -61,6 +63,10 @@ function missionState() {
   return {
     phase: document.getElementById('missionPhase').textContent,
     met: document.getElementById('missionMet').textContent,
+    // 出来事の一覧で、いま強調されているボタンの名前
+    step: document.querySelector('#missionSteps .active')?.firstChild.textContent ?? null,
+    // 計器の「次: …」の出来事の名前
+    next: [...document.querySelectorAll('#missionTelemetry dt')].map(e => /^次: (.+)/.exec(e.textContent)?.[1]).find(Boolean) ?? null,
     bank: bank === null ? null : round(bank * 180 / Math.PI, 10),
     side: m.log.splash?.guide?.side ?? null,
     debris,

@@ -605,28 +605,36 @@ export function phaseAt(mission, t) {
   return { id, name, config, thrust };
 }
 
+/**
+ * ICPS のそばでの操縦の試験の、時刻の配分 [切り離しからの秒]。span は離脱噴射までの長さ、near は上端の目標へ 約 30 ft まで
+ * 寄り終える時（どちらも推定。経路は js/mission/view.js の PROX_KEYS）。実際の離脱噴射の時刻に合わせて伸び縮みさせて使う
+ */
+export const PROX = { span: 5130, near: 2500 };
+
 /** 画面に並べる出来事の一覧（時刻の順） */
 export function missionEvents(mission) {
-  const L = mission.log, occ = L.occultation;
+  const L = mission.log, occ = L.occultation, rev = L.splash.guide?.rev?.[0];
   const list = [
     { id: 'launch', t: T0, label: '打ち上げ', sub: '2026-04-01 22:35:12 UTC、ケネディ宇宙センター 39B 発射台' },
     { id: 'srbSep', t: EV.srbSep, label: 'ブースター分離', sub: 'T+2:09、高度 約 50 km' },
+    { id: 'las', t: EV.lasJettison, label: '脱出装置の投棄', sub: 'T+3:13、役目を終えた打ち上げ脱出装置と覆いを切り離す' },
     { id: 'meco', t: EV.meco, label: 'コア段の燃焼終了・分離', sub: 'T+8:02、高度 約 160 km で軌道に入る' },
     { id: 'arb', t: EV.arb, label: '遠地点上昇噴射', sub: `ICPS を約 ${Math.round(L.arbDuration / 60)} 分噴射、地球を 23.5 時間で回る高軌道へ` },
     { id: 'icpsSep', t: EV.icpsSep, label: 'ICPS 分離', sub: 'Orion が単独飛行に。太陽電池パドルを展開' },
+    { id: 'prox', t: EV.icpsSep + PROX.near * (EV.uss - EV.icpsSep) / PROX.span, label: '操縦の試験', sub: '切り離した ICPS を目標に、手動で約 9 m まで寄る（時刻の配分は推定）' },
     { id: 'tli', t: EV.tliStart, label: '月遷移噴射（TLI）', sub: 'Orion の主エンジンを約 6 分噴射して月へ向かう' },
     { id: 'flyby', t: L.flyby.t, label: '月フライバイ', sub: `月の裏側を回る。月面から 約 ${Math.round(L.flyby.altitude / 1000).toLocaleString()} km` },
     { id: 'entry', t: L.entry.t, label: '大気圏再突入', sub: `秒速 約 ${(L.entry.speed / 1000).toFixed(1)} km で突入` },
     { id: 'splash', t: L.splash.t, label: '着水', sub: '太平洋、カリフォルニア沖' },
   ];
+  if (rev > 0) list.push({ id: 'bank', t: L.entry.t + rev, label: '機体を反対へ傾ける', sub: '揚力の向きを左右で切り替え、着水点への横のずれを戻す' });
   if (occ) {
     const min = Math.round((occ.rise - occ.set) / 60);
     list.push(
       { id: 'earthset', t: occ.set, label: '地球の入り', sub: `地球が月の縁に沈む。${min} 分のあいだ地球が見えず、電波も届かない` },
       { id: 'earthrise', t: occ.rise, label: '地球の出', sub: '月の縁から地球が昇り、通信が戻る' });
-    list.sort((a, b) => a.t - b.t);
   }
-  return list;
+  return list.sort((a, b) => a.t - b.t);
 }
 
 /**

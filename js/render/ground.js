@@ -401,6 +401,12 @@ export class SurfaceGround {
     return out;
   }
 
+  /** 緯度・経度の海らしさ（0〜1。読んだ範囲の中だけ。昼の画像が無ければ null。確認用） */
+  seaAt(lat, lon) {
+    const g = this._grid;
+    return g?.rd ? this._sample(g.rd, g.dayData, lat, lon)[3] : null;
+  }
+
   /** 観測地点のまわりの画像を読んで、地面の画像（色・海らしさ、人工の光）を作り直す */
   _build(lat, lon, day, night) {
     const u = this.uniforms;

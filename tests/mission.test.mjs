@@ -140,6 +140,13 @@ test('記録の連続性: 位置が飛ばない（噴射の瞬間を除き、10 
 test('段階と出来事: 時刻の順に並び、機体の形態が切り替わる', () => {
   const ev = missionEvents(mission);
   for (let i = 1; i < ev.length; i++) assert.ok(ev[i].t > ev[i - 1].t, `${ev[i].label} が ${ev[i - 1].label} より前`);
+  const at = id => ev.find(e => e.id === id)?.t;
+  assert.ok(at('prox') > EVENTS.icpsSep && at('prox') < EVENTS.uss, '操縦の試験は、ICPS 分離と離脱噴射の間');
+  assert.ok(Math.abs(at('prox') - EVENTS.icpsSep - 2500) < 10, `操縦の試験は、上端の目標へ寄り終える時（切り離しから ${at('prox') - EVENTS.icpsSep} 秒）`);
+  assert.equal(at('las'), EVENTS.lasJettison);
+  // バンクの切り替え: 一覧の時刻の前後で、機体の傾きの側（符号）が変わる
+  const side = t => Math.sign(Math.sin(mission.entryBankAt(t)));
+  assert.equal(side(at('bank') - 5), -side(at('bank') + 30), '一覧の時刻に、傾きの側が変わる');
   assert.equal(phaseAt(mission, T0 - 60).id, 'pad');
   assert.equal(phaseAt(mission, T0 + 60).config, 'stack');
   assert.equal(phaseAt(mission, T0 + 60).thrust.srb, 1);
