@@ -162,6 +162,7 @@ const BODY_FRAG = /* glsl */`
     // 地平線の近く）では、どれも元の読み方に戻る（ちらつかないように）
     uniform float uSurfDetail;     // 0〜1（地心からの距離で決める。CPU 側）
     uniform vec2 uMapSize;         // 昼の画像の大きさ [画素]
+    uniform vec2 uNightSize;       // 夜の画像の大きさ [画素]
     vec3 sampleSharp(sampler2D tex, vec2 uv, vec2 size, float lod) {
       // Catmull-Rom を、線形の補間 9 回の重ね合わせで読む（16 回読む代わり）
       vec2 sp = uv * size, t1 = floor(sp - 0.5) + 0.5, f = sp - t1;
@@ -378,7 +379,13 @@ const BODY_FRAG = /* glsl */`
       // 夜景: 太陽の裏側ほど強く。雲（細部つきの形）の下では、街の灯りの点は隠れ、雲の中で散らされた
       // ぼんやりした明かりだけが透ける（画像の縮小版 = ミップマップを 3 段粗く読んで、にじんだ光にする）
       float night = clamp(smoothstep(0.08, -0.12, ndl) + (1.0 - vis) * step(0.0, ndl), 0.0, 1.0);
-      vec3 lights = texture2D(uNight, vUv).rgb * (1.0 - 0.9 * cloud) + texture2D(uNight, vUv, 3.0).rgb * (0.22 * cloud);
+      vec3 nl = texture2D(uNight, vUv).rgb;
+      // 低い軌道から（地表の細部と同じ所だけ）は、灯りも 3 次の補間で読む（線形の補間では、拡大した画素が四角くにじむ）
+      if (mag > 0.0 && night > 0.0) {
+        float tppN = tpp * uNightSize.x / uMapSize.x;
+        nl = mix(nl, sampleSharp(uNight, vUv, uNightSize, max(log2(max(tppN, 1e-4)), 0.0)), mag);
+      }
+      vec3 lights = nl * (1.0 - 0.9 * cloud) + texture2D(uNight, vUv, 3.0).rgb * (0.22 * cloud);
       col += lights * uHasNight * night * 1.3;
       col += albedo * uAmbient * (1.0 - cloud) + vec3(uAmbient) * cloud;
       // 月明かり: 月の向きから、夜の側の雲と地表を照らす（拡散反射）。海には月の照り返しも出る。
@@ -678,7 +685,7 @@ export class Bodies {
             uRingMap: { value: BLACK }, uHasRing: { value: 0 },
             uRingInner: { value: b.rings ? b.rings.inner : 1 }, uRingOuter: { value: b.rings ? b.rings.outer : 2 },
             uNight: { value: BLACK }, uHasNight: { value: 0 }, uClouds: { value: BLACK }, uHasClouds: { value: 0 }, uCloudShift: { value: 0 }, uCloudDetail: { value: 0 }, uCloudClock: { value: new THREE.Vector2() },
-            uSurfDetail: { value: 0 }, uMapSize: { value: new THREE.Vector2(2048, 1024) },
+            uSurfDetail: { value: 0 }, uMapSize: { value: new THREE.Vector2(2048, 1024) }, uNightSize: { value: new THREE.Vector2(2048, 1024) },
             uMoonDir: { value: new THREE.Vector3(1, 0, 0) }, uMoonLight: { value: this.moonLight },
             uBump: { value: 2.2 },
           },
@@ -744,7 +751,7 @@ export class Bodies {
       // （8K を先に頼まれていたら、後から読み終えた 2K で上書きしない）
       const wantsHi = () => this.hiRes || (i === EARTH && !!this.earthDetail);
       if (b.texture) this._load(b.texture).then(tex => { if (tex && !(wantsHi() && b.textureHi)) this._setMap(i, tex); });
-      if (b.night) this._load(b.night).then(tex => { if (tex && !wantsHi()) { material.uniforms.uNight.value = tex; material.uniforms.uHasNight.value = 1; } });
+      if (b.night) this._load(b.night).then(tex => { if (tex && !wantsHi()) { material.uniforms.uNight.value = tex; material.uniforms.uHasNight.value = 1; if (tex.image?.width) material.uniforms.uNightSize.value.set(tex.image.width, tex.image.height); } });
       if (b.clouds) this._load(b.clouds).then(tex => {
         if (!tex) return;
         material.uniforms.uClouds.value = tex;
@@ -814,7 +821,7 @@ export class Bodies {
     ]);
     if (ticket !== this._resTicket) return true;   // 読んでいる間に切り替えられた
     if (day) this._setMap(EARTH, day);
-    if (night) { const u = this._materials[EARTH].uniforms; u.uNight.value = night; u.uHasNight.value = 1; }
+    if (night) { const u = this._materials[EARTH].uniforms; u.uNight.value = night; u.uHasNight.value = 1; if (night.image?.width) u.uNightSize.value.set(night.image.width, night.image.height); }
     if (moonTex) this._setMap(MOON, moonTex);
     return !!(day && night && moonTex);
   }
