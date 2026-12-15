@@ -290,9 +290,9 @@ export function createIss() {
   }
   // 「きぼう」のロボットアーム（親アーム 約 10 m。JAXA）: 船内実験室の外側の端の円錐の上に根元の台を置き、肩 → 肘 →
   // 手首と 2 本の腕でプラットフォームの上へ伸ばし、先の手を下へ向ける。カナダアーム 2 と同じ材質と関節の球。
-  // 畳んだ時の姿勢と、腕・関節の太さは推定
+  // 畳んだ時の姿勢と、腕・関節の太さは推定。手は、プラットフォームの端より内側の、装置の箱の列の間に下ろす
   {
-    const hx = HARMONY_X, sh = V(hx + 0.8, Y0 + 1.9, -13.15), el = V(hx + 2.4, Y0 + 2.6, -17.3), wr = V(hx + 1.6, Y0 + 1.4, -20.6);
+    const hx = HARMONY_X, sh = V(hx + 0.8, Y0 + 1.9, -13.15), el = V(hx + 2.6, Y0 + 2.9, -16.6), wr = V(hx + 1.25, Y0 + 1.5, -18.6);
     W.add(new THREE.CylinderGeometry(0.3, 0.36, 0.7, 20), TRS(hx + 0.8, Y0 + 1.5, -13.15));
     for (const [a, b] of [[sh, el], [el, wr]]) base.ARM.add(...strut(a, b, 0.15, 12));
     for (const p of [sh, el, wr]) T.add(new THREE.SphereGeometry(0.21, 14, 10), TRS(p.x, p.y, p.z));
