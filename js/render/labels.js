@@ -1,6 +1,6 @@
 // 絵の上に浮かべる文字（天体名・彗星名・方位など）。DOM の要素を、3D の位置を画面へ投影した所へ動かす。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 
 const _v = new THREE.Vector3();
 const _ray = new THREE.Vector3(), _offset = new THREE.Vector3();

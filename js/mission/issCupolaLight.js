@@ -1,6 +1,6 @@
 // キューポラの座標は +Z が天頂。窓・船内の口・操作卓の位置は固定なので、
 // 面ごとの光の届き方を頂点に焼き、軌道上で変わる色と太陽の向きだけを渡す。
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { LOGDEPTH_VERT_PARS, LOGDEPTH_VERT, LOGDEPTH_FRAG_PARS, LOGDEPTH_FRAG } from '../render/engine.js';
 import { discReflection } from './issReflection.js';
 import { EARTH_TINT } from './lighting.js';
@@ -39,7 +39,7 @@ const indirect = `
     reflectedLight.directSpecular *= throughWindow;
   #endif
 
-  vec3 F = material.specularColor;
+  vec3 F = material.specularColorBlended;   // 金属の色を混ぜた反射率（specularColor は非金属の分だけ）
   float rough = material.roughness;
   vec3 N = geometryNormal;
   vec3 V = geometryViewDir;

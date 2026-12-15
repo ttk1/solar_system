@@ -1,7 +1,7 @@
 // 機体・発射台・機内のモデルを組むための道具（形状づくり・模様づくり）。
 // js/mission/models.js と js/mission/cockpit.js が使う。外部のモデル・画像は使わず、Three.js の形状と canvas の模様で作る。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 
 // ---------------------------------------------------------------------------
 // 小道具

@@ -6,7 +6,7 @@
 //
 // 機体の座標: +Y が機首、原点はコア段の底（エンジン取り付け面）の中心。SRB は ±X、発射台の塔は −Z の側。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import {
   LOGDEPTH_VERT_PARS, LOGDEPTH_VERT, LOGDEPTH_FRAG_PARS, LOGDEPTH_FRAG, NOISE_GLSL,
 } from '../render/engine.js';
@@ -377,7 +377,7 @@ function materials() {
     // 反射テープ: 見る角度で青緑〜紫に色づく（写真 art002e004357）のを、薄膜の干渉（iridescence）で出す
     tile: new THREE.MeshPhysicalMaterial({
       map: tile, envMap: env, envMapIntensity: 1.5, roughness: 0.3, metalness: 0.62,
-      iridescence: 0.55, iridescenceIOR: 1.4, iridescenceThicknessRange: [260, 460],
+      iridescence: 0.55, iridescenceIOR: 1.4, iridescenceThicknessMinimum: 260, iridescenceThicknessMaximum: 460,
     }),
     mliWhite: std({ map: mliWhite, bumpMap: mliWhite, bumpScale: 0.4, roughness: 0.6, metalness: 0.08, envMapIntensity: 0.35, side: THREE.DoubleSide }),
     heatShield: std({ color: 0x5a4c40, roughness: 0.92, envMapIntensity: 0.1 }),
@@ -900,7 +900,8 @@ function burnMaterials(M) {
         // 虹色が 0 の画素では、Three.js が虹色の反射の値を計算しないまま、後の mix に渡す（値は不定。GPU によっては NaN）。
         // 先に 0 を入れておく（虹色の残る画素では、Three.js が上書きする）
         material.iridescenceFresnel = vec3(0.0);
-        material.iridescenceF0 = vec3(0.0);
+        material.iridescenceF0Dielectric = vec3(0.0);
+        material.iridescenceF0Metallic = vec3(0.0);
         #endif`);
   };
   shellMat.customProgramCacheKey = () => 'cmBurn';

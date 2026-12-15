@@ -6,7 +6,7 @@
 // （カメラのそばに描くものは、カメラからの相対位置で持つ。CLAUDE.md のはまりどころ）。ISS は月より手前にいるので、
 // 深度は見ずに、天体の上に重ねる（地平線の下は、呼ぶ側が出さない。足元の地面は近景のシーンで後から描かれる）。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { LOGDEPTH_VERT_PARS, LOGDEPTH_VERT, LOGDEPTH_FRAG_PARS, LOGDEPTH_FRAG } from './engine.js';
 
 const VERT = /* glsl */`

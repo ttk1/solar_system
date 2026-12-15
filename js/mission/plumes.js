@@ -5,7 +5,7 @@
 // エンジンのブルームで光る。形は頂点シェーダーで作る（長さ・根元の半径・広がり方を uniform で変えられる）ので、
 // 高度が上がって気圧が下がると、太く広がって薄くなる、という変化を 1 つのメッシュで出せる。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import {
   LOGDEPTH_VERT_PARS, LOGDEPTH_VERT, LOGDEPTH_FRAG_PARS, LOGDEPTH_FRAG, NOISE_GLSL,
 } from '../render/engine.js';

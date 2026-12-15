@@ -1,6 +1,6 @@
 // 主照明を消した船内。光源の数と位置、機器ごとの色は写真の印象からの推定。
 // 表示灯だけを一度に描き、周囲に落ちる光は組み立てる時に面と頂点へ焼く。
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { LOGDEPTH_VERT_PARS, LOGDEPTH_VERT, LOGDEPTH_FRAG_PARS, LOGDEPTH_FRAG } from '../render/engine.js';
 import { canvasTexture, rng } from './kit.js';
 

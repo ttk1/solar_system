@@ -10,7 +10,7 @@
 // 座標（ISS の機体軸に合わせる）: +X = 進行方向（前）、+Y = 天頂（地球の反対）、+Z = 右舷（前を向いて右）。
 // 原点は、中央のトラス（S0）の中心。与圧モジュールの列は、その下（地球の側）を前後に通る。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { rng, TRS, strut, revolve } from './kit.js';
 import { outerMaterials } from './issOuterSurface.js';
 import { OuterBuilder, block, equipment, fittings, lattice, mastFrame, radiator, rim, sheet, tube } from './issOuterParts.js';

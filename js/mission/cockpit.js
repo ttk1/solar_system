@@ -18,7 +18,7 @@
 // 窓から入った光が、窓の形のまま内壁や計器盤に当たって動く（js/mission/lighting.js の太陽の影）。
 // 機内灯と表示装置の光は、このファイルの中で置く。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { rng, canvasTexture, mottle, Builder, TRS, strut, revolve, windowShape } from './kit.js';
 
 const D = Math.PI / 180;

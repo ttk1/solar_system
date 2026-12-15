@@ -11,7 +11,7 @@
 //   - 色: 前の面（いちばん熱い所）は白に近い黄、尾は橙から赤みへ。HDR の値で、エンジンのブルームで光る。
 //   - 前の面の光で、機体（耐熱シールドと側面）を照らす（外から見る時だけ。機内では光が壁をすり抜けるので使わない）。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { createGlowTexture } from './plumes.js';
 import { airDensity, R_EARTH } from './artemis2.js';
 

@@ -12,7 +12,7 @@
 // どれも線形の HDR（half float）の描画先に描き、明るい所をにじませて（ブルーム）、最後にトーンマッピングして画面へ出す。
 // 太陽や噴射炎は 1 を大きく超える明るさで描くので、光って見える。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { OrbitControls } from '../../vendor/three/OrbitControls.js';
 
 const FS_VERT = /* glsl */`
@@ -109,7 +109,7 @@ export class Engine {
     // 影（シャドウマップ）。影を落とす光は近景のシーン（機体・機内）にだけ置く（js/mission/lighting.js）。
     // 宇宙のシーンには影を落とす光が無いので、そちらの描画には影響しない
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;   // 同梱の版に PCFSoft は無い（PCF が円盤状の標本で縁をぼかす）
     container.appendChild(renderer.domElement);
 
     this.scene = new THREE.Scene();

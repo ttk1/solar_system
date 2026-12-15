@@ -12,7 +12,7 @@
 // 寄せて、決まった乱数で置く。デスティニーには、ロボットアームの操作卓と自転車こぎの運動器具（CEVIS）がある。乗組員は描かない。
 // 資料に基づく所と、推定・簡略化した所の線引きは docs/iss.md。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { rng, canvasTexture, mottle, Builder, strut } from './kit.js';
 import { ISS_LAYOUT as L } from './issModel.js';
 import { cabinLight } from './issCabinLight.js';

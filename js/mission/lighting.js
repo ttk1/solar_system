@@ -5,7 +5,7 @@
 // 空の光（大気の中）は地上の昼で太陽の 2 割ほど。
 // 宇宙では、影の中はほぼ真っ黒になる（わずかな環境光だけ残して、形が分かる程度にする）。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 
 const SUN_WHITE = new THREE.Color(1.0, 0.96, 0.9);
 const SUN_LOW = new THREE.Color(1.0, 0.62, 0.34);      // 朝夕（sunLight が小さい時）の色

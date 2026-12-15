@@ -4,7 +4,7 @@
 .githooks/* text eol=lf
 
 # 同梱した他人の配布物は、1 バイトも変えずに持つ（改行を変換すると vendor/three/SHA256SUMS と合わなくなる。
-# Three.js の npm の配布物は CRLF）
+# Three.js の npm の配布物の改行は、版によって CRLF のことも LF のこともある）
 vendor/** -text
 
 # 画像

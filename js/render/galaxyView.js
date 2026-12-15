@@ -14,7 +14,7 @@
 // 自分のシーンとカメラを持ち、setActive(true) の間だけ engine.scene / engine.camera を差し替えて描く
 // （HDR・ブルームの経路はエンジンのものをそのまま使う）。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { OrbitControls } from '../../vendor/three/OrbitControls.js';
 import { LOGDEPTH_VERT_PARS, LOGDEPTH_VERT, LOGDEPTH_FRAG_PARS, LOGDEPTH_FRAG, NOISE_GLSL } from './engine.js';
 import {

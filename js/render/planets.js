@@ -11,7 +11,7 @@
 //  - 地球: 夜景・雲（と雲の影）・海の照り返し・大気の縁の光・夜の側の月明かり。
 //  - 太陽: 粒状斑がゆらぐ表面（HDR の明るさ。ブルームで輝く）とコロナ。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { BODIES, SUN, EARTH, MOON } from '../sim/bodies.js';
 import { bodyMatrix } from '../sim/orientation.js';
 import { DAY } from '../sim/constants.js';

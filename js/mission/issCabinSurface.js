@@ -1,5 +1,5 @@
 // ISS の船内の表面。寸法・使い込みの程度・細かな留め具の位置は写真の印象からの推定。
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { canvasTexture, mottle, rng } from './kit.js';
 
 // 船内の映り込み。天井の灯具と、その両側の暗い溝を分け、金属の上に細い帯を返す。
@@ -20,12 +20,17 @@ export function cabinReflection() {
   return { envMap: environment, envMapIntensity: 0.82, onBeforeCompile: stationReflection };
 }
 
-// Three.js r161 の環境の参照方向を世界の軸から機体の軸へ戻す。モデル行列の左上は回転だけ。
+// Three.js の環境の参照方向（世界の軸）を、機体の軸へ戻す。モデル行列の左上は回転だけ。
 // 近景と同じく、行列は Three.js が渡すので、視点を動かすたびに画像を作り直す必要は無い。
+// 置き換え先は同梱の版のチャンクの文字列そのもの。版を上げて見つからなくなったら、黙って効かなくなるので、コンソールにエラーを出す（e2e が拾う）。
+const ENV_DIRS = ['worldNormal', 'reflectVec', 'retroVec'];
 function stationReflection(shader) {
-  const chunk = THREE.ShaderChunk.envmap_physical_pars_fragment
-    .replace('envMap, worldNormal,', 'envMap, worldNormal * mat3( modelMatrix ),')
-    .replace('envMap, reflectVec,', 'envMap, reflectVec * mat3( modelMatrix ),');
+  let chunk = THREE.ShaderChunk.envmap_physical_pars_fragment;
+  for (const v of ENV_DIRS) {
+    const from = `envMapRotation * ${v},`;
+    if (!chunk.includes(from)) console.error(`issCabinSurface: 環境マップのチャンクに「${from}」が無い（Three.js の版で変わった）`);
+    chunk = chunk.replace(from, `envMapRotation * ( ${v} * mat3( modelMatrix ) ),`);
+  }
   shader.fragmentShader = shader.fragmentShader.replace('#include <envmap_physical_pars_fragment>', 'uniform mat4 modelMatrix;\n' + chunk);
 }
 

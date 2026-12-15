@@ -26,7 +26,7 @@
 //     Walker 1977, "The effects of urban lighting on the brightness of the night sky", PASP 89, 405.
 //     https://doi.org/10.1086/130142）。高さ方向の形（地平線で強く、上へ薄れる）と、全体の強さは見た目の値。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { LOGDEPTH_VERT_PARS, LOGDEPTH_VERT, LOGDEPTH_FRAG_PARS, LOGDEPTH_FRAG } from './engine.js';
 
 // ---- モデルの係数（シェーダーと JavaScript で共通） ----

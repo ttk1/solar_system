@@ -63,7 +63,7 @@ git add -A; expect pass "フック自身・hook・このテスト・設定をス
 probe 'Co-Authored-By: Claude <noreply@anthropic.com>'; expect pass "noreply のアドレス"
 probe 'マウントの Windows 側は C:/Users/... の形で書く'; expect pass "説明用の C:/Users/..."
 probe 'NODE_IMAGE=node:24-alpine@sha256:ebfe2f90462722a7a4de65e91990e97fe0d401c70e0e762c5b53302f905ec1c1'; expect pass "イメージのダイジェスト"
-probe '8da856fd9ddfe38fdb286da04bc1d85f3bf108bf083e0eac71cd276ec6674030  three.module.min.js'; expect pass "SHA256SUMS の行"
+probe '8da856fd9ddfe38fdb286da04bc1d85f3bf108bf083e0eac71cd276ec6674030  three.core.js'; expect pass "SHA256SUMS の行"
 probe 'integrity: sha512-LC28VFtjbOyEu5b93K0bNRLw1rQlMJ85lilKsYj6dgTu+7i17W+JCCEbvrpmNHF1F3NAUqDSWq50UD7w9H2xQw=='; expect pass "レジストリの integrity"
 probe "https://ssd.jpl.nasa.gov/api/horizons.api?format=text&COMMAND='399'&EPHEM_TYPE='VECTORS'&CENTER='500@399'&TLIST='2451544.5'&OUT_UNITS='KM-S'"; expect pass "HORIZONS の URL（CENTER='500@399'）"
 probe '- 地球の地表テクスチャ: [Solar System Scope](https://www.solarsystemscope.com/textures/)（CC BY 4.0）'; expect pass "クレジットの URL"
@@ -72,11 +72,11 @@ probe "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'
 probe 'const tokens = line.split(/\s+/); // 行をトークンに分ける'; expect pass "コードの中の token という語"
 probe 'Error: page crashed at /home/pwuser/.cache/x (file:///work/tools/e2e.mjs:10)'; expect pass "コンテナの利用者のホーム（/home/pwuser）"
 probe '@media (pointer: coarse){ #hint .mouse { display:none; } }'; expect pass "CSS の @media"
-if [ -f "$REPO/vendor/three/three.module.min.js" ]; then
-  cp "$REPO"/vendor/three/* vendor/three/ 2>/dev/null; git add vendor; expect pass "同梱の Three.js（圧縮したコードが規則に当たらない）"; rm -rf vendor/three/*
+if [ -f "$REPO/vendor/three/three.core.js" ]; then
+  cp "$REPO"/vendor/three/* vendor/three/ 2>/dev/null; git add vendor; expect pass "同梱の Three.js（配布のコードが規則に当たらない）"; rm -rf vendor/three/*
 fi
 probe 'ok'; head -c 4600000 /dev/zero > textures/8k_x.jpg; git add textures/8k_x.jpg; expect pass "textures/ の 4.6 MB の画像"; rm -f textures/8k_x.jpg
-probe 'ok'; head -c 700000 /dev/zero | tr '\0' 'a' > vendor/three/x.min.js; git add vendor/three/x.min.js; expect pass "0.7 MB のファイル"; rm -f vendor/three/x.min.js
+probe 'ok'; head -c 1600000 /dev/zero | tr '\0' 'a' > vendor/three/x.js; git add vendor/three/x.js; expect pass "vendor/three/ の 1.6 MB の JS"; rm -f vendor/three/x.js
 
 echo "== pre-commit: 止めるもの"
 HOME_RULE='ホームディレクトリの絶対パス'; PATH_RULE='追跡してはいけないパス'; SIZE_RULE='大きすぎるファイル'
@@ -100,6 +100,7 @@ probe 'ok'; printf 'x\n' > shots/a.png; git add -f shots/a.png; expect block "sh
 probe 'ok'; mkdir -p node_modules/x; printf 'x\n' > node_modules/x/index.js; git add -f node_modules/x/index.js; expect block "node_modules/ の中身" "$PATH_RULE"; rm -rf node_modules
 probe 'ok'; printf '{}\n' > .claude/settings.local.json; git add -f .claude/settings.local.json; expect block "settings.local.json" "$PATH_RULE"; rm -f .claude/settings.local.json
 probe 'ok'; head -c 1000001 /dev/zero | tr '\0' 'a' > js/big.js; git add js/big.js; expect block "1 MB を超えるファイル" "$SIZE_RULE"; rm -f js/big.js
+probe 'ok'; head -c 2000001 /dev/zero | tr '\0' 'a' > vendor/three/big.js; git add vendor/three/big.js; expect block "vendor/three/ の 2 MB を超える JS" "$SIZE_RULE"; rm -f vendor/three/big.js
 probe 'ok'; head -c 16000001 /dev/zero > textures/16k_x.jpg; git add textures/16k_x.jpg; expect block "textures/ の 16 MB を超える画像" "$SIZE_RULE"; rm -f textures/16k_x.jpg
 probe 'ok'; head -c 1000001 /dev/zero | tr '\0' 'a' > textures/big.txt; git add textures/big.txt; expect block "textures/ の画像でない 1 MB 超のファイル" "$SIZE_RULE"; rm -f textures/big.txt
 

@@ -15,7 +15,7 @@
 // 惑星の軌跡は、進行方向に引き伸ばされた斜めのらせんになる。数千年の範囲では、銀河軌道の曲がりは無視できる
 // （1 周 2 億年あまり）ので、まっすぐ進むものとして扱う。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { BODIES, COMETS, MOON, EARTH } from '../sim/bodies.js';
 import { AU, YEAR } from '../sim/constants.js';
 import { keplerState } from '../sim/nbody.js';

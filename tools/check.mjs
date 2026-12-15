@@ -62,17 +62,20 @@ for (const file of walk('tools').filter(f => (f.endsWith('.js') || f.endsWith('.
 const sums = 'vendor/three/SHA256SUMS';
 if (!existsSync(sums)) fail(`${sums} が無い`);
 else {
-  let n = 0;
+  // 同梱するファイルの一覧（scripts/vendor-three.sh が取り出すもの）。どれかの行が欠けても照合を通らないよう、名前で数える
+  const expected = ['three.module.js', 'three.core.js', 'OrbitControls.js', 'LICENSE'];
+  const seen = new Map();
   for (const line of readFileSync(sums, 'utf8').split('\n')) {
     const m = line.match(/^([0-9a-f]{64})\s+\*?(\S+)$/);
     if (!m) continue;
-    n++;
+    seen.set(m[2], (seen.get(m[2]) || 0) + 1);
     const p = join('vendor/three', m[2]);
     if (!existsSync(p)) { fail(`同梱物が無い: ${p}`); continue; }
     const got = createHash('sha256').update(readFileSync(p)).digest('hex');
     if (got !== m[1]) fail(`ハッシュが違う: ${p}（SHA256SUMS ${m[1].slice(0, 12)}… / 実際 ${got.slice(0, 12)}…）`);
   }
-  if (n < 3) fail(`${sums} の行が足りない（${n} 行）`);
+  for (const name of expected) if (seen.get(name) !== 1) fail(`${sums} に ${name} の行が 1 つではない（${seen.get(name) || 0} 行）`);
+  for (const name of seen.keys()) if (!expected.includes(name)) fail(`${sums} に一覧に無いファイルがある: ${name}`);
 }
 
 // ---- 4: index.html ----

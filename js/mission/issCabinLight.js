@@ -1,6 +1,6 @@
 // ISS の船内専用。動かない面の照り返しと遮蔽を、組み立て時にまとめて描く。
 // 布や金具の模様は繰り返しても、光は場所ごとに変わるよう、別の UV を使う。
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { canvasTexture } from './kit.js';
 import { discReflection } from './issReflection.js';
 import { cabinNight } from './issCabinNight.js';
@@ -44,7 +44,7 @@ const finish = `
   vec3 radianceLocal = mix(0.65 * night + 0.28 * port + screen, vec3(0.97, 0.96, 0.90), cabinPower);
   reflectedLight.indirectSpecular += lampGloss * issDiscReflection(
     vCabinLight.xyz, 0.84 + 0.13 * off, radianceLocal,
-    geometryNormal, geometryViewDir, material.specularColor, material.roughness * (1.0 - 0.29 * off));
+    geometryNormal, geometryViewDir, material.specularColorBlended, material.roughness * (1.0 - 0.29 * off));
 `;
 
 export function cabinLight(axisY, eye, layout) {

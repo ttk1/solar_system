@@ -10,7 +10,7 @@
 // 座標: 原点 = 目（キューポラの中央）。−Z = 地球の向き（真下の丸い窓の向き）、+Y = 進行方向、+X = 右舷。
 // 外観のモデルの座標（+X 進行方向、+Y 天頂、+Z 右舷）とは、X → Z、Y → X、Z → Y の対応。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { Builder, TRS, strut, canvasTexture, rng } from './kit.js';
 import { screenAtlas, buttonPanelTexture, SCREEN_KINDS, tube, sagPoints } from './issModules.js';
 import { keyboardTexture, softBox, surfaceGrain, threads } from './issCabinSurface.js';

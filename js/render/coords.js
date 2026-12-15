@@ -4,7 +4,7 @@
 //
 // 軸を入れ替えるだけの回転（鏡像ではない）なので、向き・回転の向きはそのまま保たれる。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { AU } from '../sim/constants.js';
 
 /** 1 AU あたりの描画ユニット数。水星の近日点（0.31 AU）が、誇張した太陽の半径（12）に入り込まない広さ */

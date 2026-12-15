@@ -228,7 +228,7 @@ test('ESM の再突入と分解の時刻（クルーモジュールとの距離�
 
 test('ESM の光は分解後に枝分かれし、巻き戻しても位置と明るさが変わらない', async () => {
   const { EsmGlow } = await import('../js/mission/plasma.js');
-  const { Vector3 } = await import('../vendor/three/three.module.min.js');
+  const { Vector3 } = await import('../vendor/three/three.module.js');
   const glow = new EsmGlow(null);  // 光の板の画像だけ省き、DOM なしで調べる
   const origin = new Vector3(1000, 0, 0), velocity = new Vector3(0, 0, 10600), camera = new Vector3();
   const at = (h, age) => {

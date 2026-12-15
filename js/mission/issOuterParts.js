@@ -1,5 +1,5 @@
 // ISS の外装の細部。取り付け金具や配線、機器の内訳、骨組みの割り付けは見た目からの推定。
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { Builder, TRS, revolve } from './kit.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);

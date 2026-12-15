@@ -23,7 +23,7 @@
 // 形は、地球の丸みに沿って下がる円盤（中心ほど細かく割る）。目の高さは EYE_HEIGHT で、地平線までは約 12 km。
 // 丸みで向こう側が隠れるので、円盤の端は見えない。座標は、x = 東、y = 上、z = 南（メートル）。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { LOGDEPTH_VERT_PARS, LOGDEPTH_VERT, LOGDEPTH_FRAG_PARS, LOGDEPTH_FRAG, NOISE_GLSL } from './engine.js';
 import { skyColorAt, extinctionAt, CITY_BINS } from './sky.js';
 

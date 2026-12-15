@@ -1,6 +1,6 @@
 // ISS の外装。板の割り付けや留め具の並び、布の縫い方などの細部は推定。
 // 寄った時にだけ見える細い線は、縮小すると地の色に溶け込むようにする。
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { canvasTexture, rng } from './kit.js';
 import { outerReflection } from './issReflection.js';
 

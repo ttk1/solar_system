@@ -23,7 +23,7 @@
 // 粒は THREE.Points（加算合成）で、頂点シェーダーが位置を計算する。位置は「カメラから見た相対位置」で渡すので、
 // 太陽から遠い所や、カメラが彗星のすぐそばにいる時でも float32 の精度が保たれる。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { AU, DAY } from '../sim/constants.js';
 import { M2U, SCALE } from './coords.js';
 import { LOGDEPTH_VERT_PARS, LOGDEPTH_VERT, LOGDEPTH_FRAG_PARS, LOGDEPTH_FRAG } from './engine.js';

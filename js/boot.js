@@ -23,6 +23,6 @@
     if (document.documentElement.dataset.ready === '1') return;
     clearTimeout(timer);
     show('起動できませんでした。<br><span style="font-size:12px">' + String(e.message || '不明なエラー').replace(/[<>&]/g, '') + '</span><br>'
-      + '新しいブラウザ（Chrome・Edge・Firefox・Safari の最近の版）で開いてください。');
+      + '新しいブラウザ（Chrome・Edge・Firefox・Safari の最近の版）で開いてください。WebGL 2 が要ります（ブラウザの設定でハードウェアの描画を切っていると使えないことがあります）。');
   });
 })();

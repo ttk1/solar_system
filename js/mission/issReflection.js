@@ -1,7 +1,7 @@
 // ISS の映り込み。カメラ座標で見た明るい円盤を、鏡面反射の向きで引く。
 // 円盤の向き・縁（中心からの角度の余弦）・輝度を渡すので、窓越しの反射にも使える。
 // 粗い面では縁を広げ、斜めに見るほど反射が増す。裏側の暗い空からは光が来ない。
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 
 export const discReflection = `
   vec3 issDiscReflection(vec3 axis, float edge, vec3 radiance, vec3 N, vec3 V, vec3 f0, float rough) {
@@ -35,7 +35,7 @@ const exterior = `
     float issLimb = 1.0 - smoothstep(0.32, 0.82, dot(reflect(-geometryViewDir, geometryNormal), issDown));
     vec3 issRadiance = 0.36 * issSky * mix(vec3(0.81, 0.94, 1.09), vec3(1.62, 1.37, 1.14), issLimb);
     reflectedLight.indirectSpecular += issFinish.x * issDiscReflection(
-      issDown, 0.34, issRadiance, geometryNormal, geometryViewDir, material.specularColor, material.roughness);
+      issDown, 0.34, issRadiance, geometryNormal, geometryViewDir, material.specularColorBlended, material.roughness);
   #endif
   #if NUM_DIR_LIGHTS > 0
     float issLit = smoothstep(0.0, 0.085, dot(nonPerturbedNormal, directionalLights[0].direction));

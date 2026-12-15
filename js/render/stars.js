@@ -5,7 +5,7 @@
 // 固有運動は頂点シェーダーで経過年数ぶん動かす（数百年〜千年で星座がわずかに歪む）。
 // データが読めない時は、乱数の星空で代える。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { LOGDEPTH_VERT_PARS, LOGDEPTH_VERT, LOGDEPTH_FRAG_PARS, LOGDEPTH_FRAG } from './engine.js';
 import { SKY_RADIUS, equatorialToScene, equatorialVecToScene } from './coords.js';
 import { track } from './busy.js';

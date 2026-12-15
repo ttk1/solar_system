@@ -7,7 +7,7 @@
 // ただし大づかみな構造は実物に寄せてある: 銀河中心側が明るく太い（バルジ）、はくちょう座からいて座にかけての
 // 暗黒帯（大きな裂け目）、大小マゼラン雲。肉眼で見た暗い空の印象に、色を少しだけ足す程度の控えめな明るさにする。
 
-import * as THREE from '../../vendor/three/three.module.min.js';
+import * as THREE from '../../vendor/three/three.module.js';
 import { SKY_RADIUS } from './coords.js';
 import { LOGDEPTH_VERT_PARS, LOGDEPTH_VERT, LOGDEPTH_FRAG_PARS, LOGDEPTH_FRAG, NOISE_GLSL } from './engine.js';
 
