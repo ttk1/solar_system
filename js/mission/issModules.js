@@ -1,5 +1,5 @@
 // ISS の船内: 米国側の結合部と実験棟の中（トランクウィリティ・ユニティ・デスティニー・ハーモニー・きぼう（船内実験室・
-// 船内保管室）・コロンバス）。
+// 船内保管室）・コロンバス・補給モジュール「レオナルド」）。船内は、いまの構成（2015-05 にレオナルドを移した後）で作る。
 //
 // Three.js の形状から手で組んである（外部のモデル・画像は使わない。模様は canvas に描く）。形は外観のモデル
 // （js/mission/issModel.js）の寸法に合わせてあり、同じ座標（+X = 進行方向、+Y = 天頂、+Z = 右舷、原点は中央のトラス）で作る。
@@ -1221,6 +1221,7 @@ export function createStationInterior() {
 
   // ---- トランクウィリティ（第 3 結合部。ユニティの左舷。軸は −Z）----
   const FN = frame(V(ux, Y0, 0), V(0, 0, -1));
+  let pmmPort = null;           // 前の面の、レオナルドへの口
   {
     const s0 = -(L.node3[1] - END), s1 = -(L.node3[0] + END), nz = -L.node3Z;       // 軸に沿った距離（左舷へ正）
     bulkhead(FN, s0, 'open', 1);
@@ -1231,7 +1232,10 @@ export function createStationInterior() {
     treadmill(FN, s0 + 0.25 + 1.5 * BAY);
     aisle(FN, s0 + 0.25 + 2 * BAY, nz - 0.8, { bare: ['deck'] });
     exerciser(FN, (s0 + 0.25 + 2 * BAY + nz - 0.8) / 2);
-    const c = portBay(FN, nz - 0.8, nz + 0.8, { deck: 'open', plus: 'closed', minus: 'closed', overhead: 'wall' }, { deck: -1 });
+    // 床の口 = キューポラ、前の口 = レオナルド、後ろの口 = BEAM（作っていない）。扉は、どちらも口よりユニティの側へ畳む
+    // （外側の端の側は、端の壁まで 0.35 m しかない。向きは推定）
+    const c = portBay(FN, nz - 0.8, nz + 0.8, { deck: 'open', plus: 'open', minus: 'closed', overhead: 'wall' }, { deck: -1, plus: -1 });
+    pmmPort = c.plus;
     aisle(FN, nz + 0.8, s1, {});
     bulkhead(FN, s1, 'closed', -1);
     // 床の口 → キューポラ（外板まで。その先は、近景のシーンのキューポラの中）
@@ -1361,6 +1365,31 @@ export function createStationInterior() {
 
   // 写真から場所を決めた機器と袋を優先し、残りの袋は取り付け面が空いている時だけ置く。
   for (const args of looseBags) bag(...args);
+  const looseDone = looseBags.length;
+
+  // ---- 補給モジュール「レオナルド」（PMM。トランクウィリティの前の口の先。軸は +X）----
+  // ラックは最大 16 台、端の円錐には袋を置く場所がある（NASA の PMM のページ: 「up to 16 racks」「an end-cone that has
+  // additional storage space for cargo bags」）。4 面に 4 台ずつ並べ、倉庫として、引き出し・布の覆い・袋の絵の面だけにする。
+  // 端の壁と、ラックの先の通路には袋をぎっしり留める（乗組員が荷を出し入れする場所。並びと量は推定）。
+  // ほかのモジュールの雑然さの並びと袋の形（袋の形の乱数は、全部の袋で共有）を変えないよう、ほかの袋を全部置いてから作る
+  const FP = frame(V(ux, Y0, L.node3Z), V(1, 0, 0));
+  const pmmS0 = L.pmm[0] + END, pmmS1 = L.pmm[1] - END;
+  {
+    const r0 = pmmS0 + 0.4, r1 = r0 + 4 * BAY;
+    bulkhead(FP, pmmS0, 'open', 1);
+    tunnel(pmmPort.o, FP.at(pmmS0, 0, 0), pmmPort.ex, pmmPort.ey);
+    aisle(FP, pmmS0, r0, {});
+    aisle(FP, r0, r1, { racks: { deck: [5, 0, 2, 5], plus: [2, 5, 0, 2], overhead: [0, 2, 5, 0], minus: [5, 2, 2, 0] } });
+    aisle(FP, r1, pmmS1, {});
+    bulkhead(FP, pmmS1, null);
+    for (const [a, b] of [[-0.45, 0.42], [0.05, 0.44], [0.48, 0.4], [-0.42, -0.02], [0.45, 0.02], [-0.46, -0.44], [0.02, -0.45], [0.44, -0.42]]) {
+      cargo(FP.at(pmmS1, a, b), FP.v, FP.w, FP.u.clone().negate(), 0.42, 0.4, 0.26 + 0.08 * ((a + b + 2) % 1));
+    }
+    for (const [f, shift] of [[0, 0.3], [0, -0.35], [2, -0.2], [4, 0.25], [6, 0.15], [6, -0.3]]) {
+      bag(FP, (r1 + pmmS1) / 2 + (shift > 0 ? 0.15 : -0.15), f, [0.5, 0.45, 0.28], shift);
+    }
+    for (const args of looseBags.slice(looseDone)) bag(...args);
+  }
 
   // ---- 道筋（目が動ける線分。分かれ道で切ってある）----
   const U = V(ux, Y0, 0), Hn = V(hx, Y0, 0), N = V(ux, Y0, L.node3Z);
@@ -1374,6 +1403,7 @@ export function createStationInterior() {
   rail(Hn, K);
   rail(K, V(hx, Y0, L.kibo[0] + END + 0.6));
   rail(K, FE.at(elmS1 - 0.6, 0, 0));
+  rail(N, FP.at(pmmS1 - 0.6, 0, 0));
   rail(Hn, V(hx, Y0, L.columbus[1] - END - 0.8));
 
   // ---- 材質ごとにまとめる ----
@@ -1401,6 +1431,9 @@ export function createStationInterior() {
     { id: 'elm', name: '船内保管室', eye: FE.at(elmS1 - 0.7, 0, 0), az: az.port, tilt: 0.45,
       zone: new THREE.Box3(V(hx - HW, Y0 + HW, -L.elmS - HW), V(hx + HW, Y0 + L.elm[1], -L.elmS + HW)) },
     { id: 'columbus', name: 'コロンバス', eye: V(hx, Y0, L.columbus[0] + 1.4), az: az.stbd, tilt: level },
+    // レオナルドは、トランクウィリティの前の面より先（通り道とモジュールの中）にいる時だけ
+    { id: 'pmm', name: 'レオナルド', eye: FP.at(pmmS0 + 0.5, 0, 0), az: az.fwd, tilt: level,
+      zone: new THREE.Box3(V(ux + HW, Y0 - HW, L.node3Z - HW), V(ux + L.pmm[1], Y0 + HW, L.node3Z + HW)) },
   ];
 
   return {

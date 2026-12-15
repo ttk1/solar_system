@@ -436,6 +436,11 @@ const SCENES = [
   // 軸が天頂を向くモジュール。見下ろした口の先に、きぼうの床が見えること（外観のふたや外板で塞がれていないこと）は絵で見る
   { name: 'iss-elm', what: 'ISS 船内: きぼうの船内保管室（収納のラックと袋。見下ろした口の先に、きぼうの床）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&iplace=elm', wait: 2000,
     check: s => (s.iss?.place === 'elm' && s.iss.eye[1] > -1 ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
+  { name: 'iss-pmm', what: 'ISS 船内: 補給モジュール「レオナルド」（収納のラック 16 台と、端の壁に留めた袋）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&iplace=pmm', wait: 2000,
+    check: s => (s.iss?.place === 'pmm' && s.iss.eye[0] > -4 ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
+  // 移す前（2015-05-27 より前）の日時でも、船内からは口の先へ見通せる（外観の口のふたは、外から見る時だけ。絵で見る）
+  { name: 'iss-pmm-2013', what: 'ISS 船内: レオナルドを移す前の日時で、トランクウィリティから前の口の先を見る（外観のふたで塞がれない）', query: '?iss=1&t=2013-06-21T03:44:00Z&icam=inside&ieye=-6.245,-5,-7.41&iaz=0&iel=1.5708', wait: 2000,
+    check: s => (s.iss?.camera === 'inside' ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
   // 船内灯を消した姿（共有リンクの ilamp=0）。点灯へ戻すスイッチは、切り替えの後のリンクで確かめる
   { name: 'iss-lab-dark', what: 'ISS 船内: デスティニーの消灯（画面・表示灯・奥のハーモニーの光だけが残る）', query: '?iss=1&ilamp=0&t=2026-06-21T03:44:00Z&icam=inside&iplace=lab', wait: 2000,
     check: s => (s.iss?.place === 'lab' && /ilamp=0/.test(s.share) ? null : `ISS の表示 ${JSON.stringify(s.iss)}・リンク ${s.share}`) },

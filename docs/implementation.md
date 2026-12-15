@@ -31,7 +31,7 @@
 | `js/mission/models.js`・`plumes.js`・`plasma.js`・`cockpit.js` など | 機体・発射台・機内の 3D モデル、噴射炎、再突入の光、近景の光と影 |
 | `js/mission/view.js` | ミッションの見せ方（機体の配置、カメラ 3 種、計器、出来事への移動） |
 | `js/mission/iss.js`・`issData.js` | ISS の軌道（1 日おきのアンカーの間を、地球の重力と、ならした抵抗・噴射で積分する）と、そのアンカー（生成物。`scripts/update-iss.sh` が作る） |
-| `js/mission/issModel.js`・`issInterior.js`・`issModules.js` | ISS の外観、キューポラの中、モジュールの中（結合部と実験棟 6 つ。目が動ける道筋と、移動先の一覧も持つ）の 3D モデル |
+| `js/mission/issModel.js`・`issInterior.js`・`issModules.js` | ISS の外観、キューポラの中、モジュールの中（結合部と実験棟、きぼうの船内保管室、補給モジュール「レオナルド」の 8 つ。目が動ける道筋と、移動先の一覧も持つ）の 3D モデル |
 | `js/mission/issCabinLight.js`・`issCabinNight.js`・`issCabinSurface.js` | 船内の光の焼き込み（点灯・消灯）と、布・金属の質感 |
 | `js/mission/issCupolaLight.js`・`issOuterParts.js`・`issOuterSurface.js`・`issReflection.js` | キューポラの光とガラス、外観の部品のまとめ、外板などの質感、地球や灯具の円盤の映り込みの式 |
 | `js/mission/issView.js` | ISS の見せ方（機体の配置、カメラ 3 種、船内の移動、計器、日の出・日の入り・上空の通過の探索）。上の ISS のモジュールは、始めた時に初めて読む（動的 import） |
@@ -375,7 +375,7 @@
   - **再生が速い間は、点と名前を消す**: 1 コマに進む時間が 1 秒を超えると薄れ、4 秒で消える（空を 1 コマに何度も跳ぶ点は、動きに見えないため）。探索で日時を移った分は数えない。
   - 見えるかどうか・通過は、決め打ちの時刻を持たずに軌道から計算する（20 秒刻みで 14 日先まで、境目は 2 分法）。太陽の向きは、系の複製を 1 日おきに進めて覚え、間を線形に補間する（本体の系は動かさない）。
   - 観測地点は、日食の判定と同じ、WGS84 の回転楕円体の地表（`orientation.js` の `groundPosition`）。近い ISS では、球の上に置くと、頭の上を通る時に仰角が数度ずれる。
-- e2e の `iss-chase`・`iss-cupola`・`iss-sunrise`・`iss-pass`・`iss-orbit` が、表示・探索・視点を確かめる（日時は、軌道のデータのうち実績の部分に固定）。船内は、`iss-lab`・`iss-lab-window`・`iss-node3`・`iss-kibo`・`iss-elm`（軸が天頂を向く船内保管室。見下ろした口の先に、きぼうの床）が絵を、`iss-walk` が「進む」で道筋の上を動くこと、`iss-click` がクリックした所へ進みドラッグでは進まないことを確かめる（行き方と速さは `tests/issroute.test.mjs`）。消灯は、`iss-lab-dark`・`iss-node3-dark`・`iss-cupola-dark` が絵と共有リンクを、`iss-lamp` がスイッチで点灯へ戻ることを確かめる。日の出の枠の色は `iss-cupola-dawn`。地表から見上げる ISS は、`isky-next`（東京で「次に ISS が見える時」を押す → 通過の中へ移り、点が高度 10° 以上に出て、再生中で、共有リンクに `isky=1` が載る）、`isky-range`（データの外の 2035 年では点を出さず、知らせが出る）、`surface-night`（スイッチを入れていなければ軌道のデータを読まない）が確かめる（`window.__app.state().issSky`）。
+- e2e の `iss-chase`・`iss-cupola`・`iss-sunrise`・`iss-pass`・`iss-orbit` が、表示・探索・視点を確かめる（日時は、軌道のデータのうち実績の部分に固定）。船内は、`iss-lab`・`iss-lab-window`・`iss-node3`・`iss-kibo`・`iss-elm`（軸が天頂を向く船内保管室。見下ろした口の先に、きぼうの床）・`iss-pmm`（レオナルド）・`iss-pmm-2013`（移す前の日時でも、外から見る時だけの口のふたが船内の見通しを塞がない）が絵を、`iss-walk` が「進む」で道筋の上を動くこと、`iss-click` がクリックした所へ進みドラッグでは進まないことを確かめる（行き方と速さは `tests/issroute.test.mjs`）。消灯は、`iss-lab-dark`・`iss-node3-dark`・`iss-cupola-dark` が絵と共有リンクを、`iss-lamp` がスイッチで点灯へ戻ることを確かめる。日の出の枠の色は `iss-cupola-dawn`。地表から見上げる ISS は、`isky-next`（東京で「次に ISS が見える時」を押す → 通過の中へ移り、点が高度 10° 以上に出て、再生中で、共有リンクに `isky=1` が載る）、`isky-range`（データの外の 2035 年では点を出さず、知らせが出る）、`surface-night`（スイッチを入れていなければ軌道のデータを読まない）が確かめる（`window.__app.state().issSky`）。
 
 ## 既知の限界
 

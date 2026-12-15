@@ -55,6 +55,8 @@ const NODE3_Z = Z.node3[0] + 1.6;
 const ELM_S = 9.4;
 /** 船内保管室の上下の端の、与圧モジュールの列の軸からの高さ（長さ 4.2 m。JAXA） */
 const ELM_Y = [2.2, 6.4];
+/** レオナルド（PMM）の前後の端の、ユニティの軸から前へ測った距離（長さ 21.7 ft = 6.61 m。2015-05-27 からトランクウィリティの前の口） */
+const PMM_X = [2.3, 8.91];
 
 // ---------------------------------------------------------------------------
 // 取り付け・取り外しの日（構成を日時で切り替える。出典は docs/iss.md の「構成の移り変わり」）
@@ -88,7 +90,7 @@ export const CUPOLA_EYE = new THREE.Vector3(UNITY_X, AXIS_Y - 2.9, NODE3_Z);   /
 export const ISS_LAYOUT = {
   axisY: AXIS_Y, unity: X.unity, destiny: X.destiny, harmony: X.harmony, unityX: UNITY_X, harmonyX: HARMONY_X,
   node3: Z.node3, node3Z: NODE3_Z, kibo: Z.kibo, columbus: Z.columbus, cupolaEye: CUPOLA_EYE,
-  elmS: ELM_S, elm: ELM_Y,
+  elmS: ELM_S, elm: ELM_Y, pmm: PMM_X,
 };
 
 // ---------------------------------------------------------------------------
@@ -179,7 +181,7 @@ const V = (x, y, z) => new THREE.Vector3(x, y, z);
  * @returns {{
  *   group: THREE.Group, radius: number, focus: THREE.Vector3,
  *   cupola: { eye: THREE.Vector3, nadir: THREE.Vector3, forward: THREE.Vector3 },
- *   setSunDirection(dir: THREE.Vector3): void, setDate(t: number): void, update(dt: number, time: number): void,
+ *   setSunDirection(dir: THREE.Vector3): void, setDate(t: number, inside?: boolean): void, update(dt: number, time: number): void,
  * }}
  *   group の座標は、+X = 進行方向、+Y = 天頂、+Z = 右舷（原点は中央のトラス）。
  *   radius は全体が収まる半径 [m]（影の範囲・カメラの距離の目安）、focus は全体の中心。
@@ -198,7 +200,8 @@ export function createIss() {
   const { W, P, RU, T, BX, DK, GD, GL, D, PL, RAD } = base;
   /** 日時で出し入れする部品。[from, to) の間だけ見える */
   const parts = [];
-  const part = (from, to = Infinity) => { const s = newSet(); parts.push({ s, from, to }); return s; };
+  // outside: 外から見る時だけ出すもの（船内の通り道を塞ぐ、口のふたなど）
+  const part = (from, to = Infinity, { outside = false } = {}) => { const s = newSet(); parts.push({ s, from, to, outside }); return s; };
   const Y0 = AXIS_Y;
 
   // ---- 米国側の与圧モジュール（前後の列）----
@@ -351,7 +354,8 @@ export function createIss() {
   equipment(BX, D, TRS(HARMONY_X, Y0 - 2.5, 8.2, Math.PI), 1.4, 1.2, 1.6);
 
   // ---- トランクウィリティ（ユニティの左舷。22 ft = 6.71 m、直径 14 ft）と、そこに付くもの ----
-  pod(P, 'z', ...Z.node3, 2.135, UNITY_X, Y0, { cone: 0.6, cap1: false, holes: [{ h: NODE3_Z, th: 0.5 * Math.PI }] });   // 地球の側の口 = キューポラ
+  // 地球の側の口 = キューポラ、前の口 = レオナルド（船内から、ハッチの先が見えるように胴を抜く）
+  pod(P, 'z', ...Z.node3, 2.135, UNITY_X, Y0, { cone: 0.6, cap1: false, holes: [{ h: NODE3_Z, th: 0.5 * Math.PI }, { h: NODE3_Z, th: 0 }] });
   band(DK, 'z', -2.3, 1.12, UNITY_X, Y0, 0.1);
   // 民間のエアロック「ビショップ」（トランクウィリティの外側の端。釣り鐘の形。2020-12 から）。大きさは写真からの推定
   {
@@ -360,7 +364,15 @@ export function createIss() {
   }
   // 多目的補給モジュール「レオナルド」（PMM。長さ 21.7 ft = 6.61 m、外径 14.76 ft = 4.50 m）:
   // 2011-03-01 からユニティの地球の側、2015-05-27 からトランクウィリティの前の口
-  pod(part(DATES.pmmNode3).P, 'x', UNITY_X + 2.3, UNITY_X + 8.91, 2.25, Y0, NODE3_Z, { cone: 0.9 });
+  // （トランクウィリティの側の端は、ふたを付けない。移す前は、前の口を、結合機構の輪とふたで閉じる）
+  {
+    const S = part(DATES.pmmNode3);
+    pod(S.P, 'x', UNITY_X + PMM_X[0], UNITY_X + PMM_X[1], 2.25, Y0, NODE3_Z, { cone: 0.9, cap0: false });
+    band(S.DK, 'x', UNITY_X + PMM_X[0] + 0.05, 1.12, Y0, NODE3_Z, 0.1);
+    // 結合部の筒: トランクウィリティの丸い外板（口の縁で 1.82 m）の中から、PMM の端（2.3 m）まで（無いと、すき間から背景が見える）
+    S.DK.add(revolve([[1.1, UNITY_X + 1.75], [1.1, UNITY_X + PMM_X[0] + 0.02]], { seg: 48 }), axisMatrix('x', Y0, NODE3_Z));
+    part(-Infinity, DATES.pmmNode3, { outside: true }).DK.add(new THREE.CylinderGeometry(HOLE_R + 0.08, HOLE_R + 0.08, 0.45, 48), TRS(UNITY_X + 2.13, Y0, NODE3_Z, 0, 0, -H));
+  }
   pod(part(DATES.pmmUnity, DATES.pmmNode3).P, 'y', Y0 - 8.91, Y0 - 2.3, 2.25, UNITY_X, 0, { cone: 0.9 });
   // 膨らませたモジュール BEAM（後ろの口。白い布。長さ 13.2 ft = 4.02 m、直径 10.6 ft = 3.23 m。2016-04-16 から）
   {
@@ -753,11 +765,11 @@ export function createIss() {
     for (const k of Object.keys(kinds)) if (set[k].p.length) parent.add(set[k].mesh(kinds[k]));
   };
   flush(base, group);
-  const timed = parts.map(({ s, from, to }) => {
+  const timed = parts.map(({ s, from, to, outside }) => {
     const g = new THREE.Group();
     flush(s, g);
     group.add(g);
-    return { obj: g, from, to };
+    return { obj: g, from, to, outside };
   });
   for (const r of rosas) timed.push({ obj: r.obj, from: r.from, to: Infinity });
   // 細い手すり、配管、マストや留め具は影を受けるだけにして、影の地図に描かない。
@@ -769,10 +781,11 @@ export function createIss() {
    */
   // 軌道のデータの始まり（2011-08-01）より前は、その日の構成のままにする（それより前の組み立ての途中の形は持っていない）
   const FIRST_DAY = day(2011, 8, 1);
-  function setDate(t) {
+  // inside: 船内から見ている時（船内は、いまの構成で作ってあるので、外から見る時だけのものを隠す）
+  function setDate(t, inside = false) {
     if (!Number.isFinite(t)) return;
     const u = Math.max(t, FIRST_DAY);
-    for (const e of timed) e.obj.visible = u >= e.from && u < e.to;
+    for (const e of timed) e.obj.visible = u >= e.from && u < e.to && !(inside && e.outside);
   }
   // 呼ばれるまでは、いちばん新しい構成（すべて取り付けた後）
   setDate(day(2100, 1, 1));
