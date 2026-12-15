@@ -261,6 +261,9 @@ const GLOW_FRAG = /* glsl */`
     float lane = dustLane(vG, sp.y);
     // 若い星の集まり（腕の上の、青白い小さなかたまり）
     float knots = smoothstep(0.6, 0.82, fbm(vec3(vG * 3.3, 7.7))) * clamp(arms, 0.0, 1.0);
+    // 星を生む領域（HII）の赤い光: 腕の中心の上に、青白いかたまりより小さく、まばらに。塵の筋の上には出さない
+    // （渦巻銀河の写真の一般的な見え方に寄せた、見た目の表現。位置は実際の HII 領域と対応しない）
+    float hii = smoothstep(0.64, 0.84, fbm(vec3(vG * 5.2, 2.3))) * smoothstep(0.35, 0.85, armIn) * (1.0 - clamp(lane, 0.0, 1.0));
     float disc = exp(-R / ${DISK.scaleLength.toFixed(2)});
     // 棒とバルジ（棒の向きに引き伸ばした楕円）
     float ca = cos(uBarAngle), sa = sin(uBarAngle);
@@ -273,7 +276,8 @@ const GLOW_FRAG = /* glsl */`
     vec3 col = vec3(1.0, 0.84, 0.6) * (bar * 0.4 + bulge * 0.55)
              + oldCol * disc * (0.11 + 0.2 * armIn)
              + vec3(0.38, 0.58, 1.0) * arms * (0.06 + disc * 0.75)
-             + vec3(0.74, 0.86, 1.0) * knots * (0.07 + disc * 0.45);
+             + vec3(0.74, 0.86, 1.0) * knots * (0.07 + disc * 0.45)
+             + vec3(1.0, 0.42, 0.56) * hii * (0.13 + disc * 0.6);
     // 塵の筋: 光を減らす（加算で重ねる板なので、暗くすることで表す）。青い光ほど強く減らして、筋を赤茶に透かす
     col *= exp(-1.3 * lane * vec3(0.55, 0.85, 1.25));
     float edge = 1.0 - smoothstep(15.0, 19.5, R);
