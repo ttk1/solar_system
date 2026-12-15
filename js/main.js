@@ -50,8 +50,16 @@ function missionState() {
   const shown = o => { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true; };
   let cm = null;
   const debris = {};
+  let plasma = null;
   for (const g of scene.children) {
     if (!g.isGroup || !g.children.length) continue;
+    // 再突入の光（js/mission/plasma.js）: 強さ、出ている板の数と全部の数、機体を照らす光の強さ
+    if (g.name === 'plasma') {
+      const all = g.children.filter(c => c.isSprite), light = g.children.find(c => c.isLight);
+      plasma = { level: round(g.userData.level ?? 0, 100), sprites: g.visible ? all.filter(c => c.visible).length : 0, total: all.length,
+        light: g.visible && light ? Math.round(light.intensity) : 0 };
+      continue;
+    }
     if (g.children.some(c => c.isLight)) {
       const c = g.children.find(x => x.name === 'cm');
       if (c && shown(c)) cm = c.getWorldPosition(new THREE.Vector3());
@@ -69,6 +77,7 @@ function missionState() {
     next: [...document.querySelectorAll('#missionTelemetry dt')].map(e => /^次: (.+)/.exec(e.textContent)?.[1]).find(Boolean) ?? null,
     bank: bank === null ? null : round(bank * 180 / Math.PI, 10),
     side: m.log.splash?.guide?.side ?? null,
+    plasma,
     debris,
   };
 }

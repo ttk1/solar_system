@@ -11,6 +11,7 @@ import { buildMission, phaseAt, missionEvents, padState, flyDebris, R_EARTH, T0,
 import { THREE } from '../render/engine.js';
 import { vecToScene, M2U, U2M } from '../render/coords.js';
 import { airShell } from '../render/planets.js';
+import { Plasma, plasmaLevel } from './plasma.js';
 import { EARTH, MOON, SUN, BODIES } from '../sim/bodies.js';
 import { YEAR, unixMsToSim } from '../sim/constants.js';
 import { earthMatrix, earthPole, localFrame } from '../sim/orientation.js';
@@ -42,7 +43,7 @@ let saved = null;            // 始める前の設定（終える時に戻す）
 let urlOpts = null;          // 確認用の URL の指定（始めた時に 1 回だけ使う）
 
 // 機体・発射台・機内・光（始めた時に作る）
-let vehicle = null, site = null, cockpit = null, lighting = null, fallbackSun = null;
+let vehicle = null, site = null, cockpit = null, lighting = null, fallbackSun = null, plasma = null;
 let pathLine = null, doneLine = null, moonLine = null, marker = null, craftLabel = null;
 
 // このフレームの機体の状態
@@ -66,6 +67,8 @@ const frameQ = new THREE.Quaternion();         // 外からのカメラの基準
 const baseQ = new THREE.Quaternion();          // 機内の基準の向き（窓の正面）
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3();
+const vAirS = new THREE.Vector3();             // 大気に対する速度 [m/s]（近景のシーンの座標。compute が決める）
+const _pO = new THREE.Vector3(), _pU = new THREE.Vector3();
 const _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3(), _e3 = new THREE.Vector3();
 let bankShown = 0;           // 計器へ渡すバンク角 [rad]（再突入の間だけ。ほかは 0）
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion();
@@ -107,6 +110,7 @@ function compute(force = false) {
   const w = 7.2921159e-5;
   const vax = y[3] - w * (pole[1] * y[2] - pole[2] * y[1]), vay = y[4] - w * (pole[2] * y[0] - pole[0] * y[2]), vaz = y[5] - w * (pole[0] * y[1] - pole[1] * y[0]);
   const vAir = _c.set(vax, vaz, -vay), vIn = _d.set(y[3], y[5], -y[4]);
+  vAirS.copy(vAir);
   const nose = _a;
   let z = null;
   bankShown = 0;
@@ -260,6 +264,8 @@ function updateCamera(realDt) {
 /** 姿勢を変える速さの上限 [rad/秒]（シミュレーションの時間で。約 3°/秒。実機の値ではなく、見た目に無理のない速さ） */
 const SLEW_RATE = 3 * Math.PI / 180;
 const ENTRY_SLEW = 16 * Math.PI / 180;
+// 機内の目から、耐熱シールドの中心の頂点までの、機軸に沿った隔たり [m]（仰向けの座席の背がシールドの側。目測の見立て）
+const SHIELD_BELOW_EYE = 1.5;
 /**
  * 再突入の迎角（機体の軸と、大気に対する速度の逆向きのなす角）[rad]。NASA の技術報告 AIAA 2008-0356
  * （「Aerodynamic Analysis of Simulated Heat Shield Recession for the Orion Command Module」、
@@ -338,6 +344,15 @@ function update(realDt, time) {
   // 再突入の後: パラシュート・浮き袋・焼けた外装・海面（js/mission/models.js の setRecovery。姿勢を決めた後に呼ぶ）
   const sp = mission.log.splash;
   vehicle.setRecovery?.(sp ? { t, drogueT: sp.drogueT, mainT: sp.mainT, splashT: sp.t, altitude, up: upS, sunDir: sunDirS, horizon: sky.horizonColor, time } : null);
+  // 再突入の光（js/mission/plasma.js）: 耐熱シールドの前に立ち、大気に対する速度の向きに沿って後ろへ尾を引く。
+  // 機内からは、目の位置から機首と反対へ SHIELD_BELOW_EYE の所にシールドがあるとして置く（窓の外に光の膜と尾が見える）
+  const pl = phase.id === 'entry' && !overview ? plasmaLevel(altitude, vAirS.length()) : 0;
+  if (pl > 0) {
+    _pU.copy(vAirS).normalize();
+    if (inside) _pO.copy(noseS).multiplyScalar(-SHIELD_BELOW_EYE);
+    else _pO.copy(noseS).multiplyScalar(vehicle.shieldY);
+  }
+  plasma.set(pl, _pO, _pU, time, inside);
   if (cockpit) {
     cockpit.group.visible = inside;
     cockpit.group.quaternion.copy(baseQ);
@@ -672,7 +687,8 @@ function build3d() {
   cockpit = Models.createCockpit();
   cockpit.group.visible = false;
   debrisGroup = new THREE.Group();
-  localScene.add(vehicle.group, site.group, cockpit.group, debrisGroup);
+  plasma = new Plasma();
+  localScene.add(vehicle.group, site.group, cockpit.group, debrisGroup, plasma.group);
   if (Models.createLocalLighting) {
     lighting = Models.createLocalLighting();
     localScene.add(lighting.group);
@@ -900,7 +916,7 @@ function close() {
   S.mission = null;
   engine.localActive = false;
   // 近景のシーンは地表モードの地面も使うので、機体・発射台・機内は隠しておく
-  for (const o of [vehicle, site, cockpit]) if (o) o.group.visible = false;
+  for (const o of [vehicle, site, cockpit, plasma]) if (o) o.group.visible = false;
   if (debrisGroup) debrisGroup.visible = false;
   (lighting?.group ?? fallbackSun).visible = false;
   sky.mesh.visible = false;

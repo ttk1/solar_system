@@ -28,7 +28,7 @@
 | `js/render/skyDot.js` | 空に浮かぶ光の点 1 つ（地表から見上げた ISS）。等級から明るさと大きさを決める、星と同じ見え方 |
 | `js/render/galaxyView.js` | 銀河スケールの表示（`GalaxyView`）: 天の川銀河の絵、太陽の軌道、縮尺の段階（地球の軌道 → 銀河）。自分のシーン・カメラ・時計（百万年の単位）を持ち、出している間だけエンジンの描くシーンとカメラを差し替える |
 | `js/mission/artemis2.js` | アルテミス II の軌道計算（実データの起点、上昇、噴射の逆算、軌道修正、再突入） |
-| `js/mission/models.js`・`plumes.js`・`cockpit.js` など | 機体・発射台・機内の 3D モデル、噴射炎、近景の光と影 |
+| `js/mission/models.js`・`plumes.js`・`plasma.js`・`cockpit.js` など | 機体・発射台・機内の 3D モデル、噴射炎、再突入の光、近景の光と影 |
 | `js/mission/view.js` | ミッションの見せ方（機体の配置、カメラ 3 種、計器、出来事への移動） |
 | `js/mission/iss.js`・`issData.js` | ISS の軌道（1 日おきのアンカーの間を、地球の重力と、ならした抵抗・噴射で積分する）と、そのアンカー（生成物。`scripts/update-iss.sh` が作る） |
 | `js/mission/issModel.js`・`issInterior.js`・`issModules.js` | ISS の外観、キューポラの中、モジュールの中（結合部と実験棟 6 つ。目が動ける道筋と、移動先の一覧も持つ）の 3D モデル |
@@ -62,7 +62,7 @@
 | `bash scripts/test.sh` | (1) 全モジュールの構文、相対 import の解決、`js/` に外部の URL が無いこと、`index.html` にインラインのスクリプト・外部の URL が無いこと、`$('id')` の id が `index.html` にあること、同梱物のハッシュ（`tools/check.mjs`）。(2) 単体テスト（下の表） |
 | `bash scripts/test.sh --long` | 上に加えて、長いテスト（`tests/long/`。元期から 1000 年離れた日食・月食・月の位置。全体で 約 15 秒）。物理・時刻（`js/sim/nbody.js`・`events.js`・`constants.js`・`orientation.js`）を変えた時に回す |
 | `tools/measure_moon.mjs`（動かし方は冒頭） | 元期から −10〜+5 世紀の 8 つの時刻で、月の位置を HORIZONS と比べ、軌道の上を進む向きの差を a T + b T² に当てはめる（下の「物理」の表の数字を取り直す道具。門は無い）。`moonFigure=0`・`tideK2Dt=0`・`earthMoonPN=0` で項を切って比べられる |
-| `bash scripts/e2e.sh` | 決まった場面（`tools/e2e.mjs` の `SCENES`）を Chromium で開き、準備完了になる・コンソールのエラーと警告が無い・CSP 違反が無い・外部への通信が無い、を確かめて `shots/` に撮る（全場面で 約 16 分。ソフトウェア描画なので遅い。作業の途中は、機能ごとの代表だけの `--quick`）。場面ごとの `check` は `window.__app.state()`（`js/main.js`）を読む。アルテミス II の中身（段階・バンク角・見えている切り離した物とクルーモジュールからの距離）は `missionView`、地表の地面（地点の種類・街の灯り・地面に当たる月の光）は `ground`、月の位相角は `moonPhase`。`--state` を付けると、撮った時の `state()` を出す（場面の日時・向きを詰める時に）。2026-12-14 に足した場面: 切り離した物（`mission-srbsep`・`mission-prox`）、再突入のバンクの切り替えの前後（`mission-entry-bank1`・`2`。切り替えの時刻は決め打ちせず、計算の記録から探す）、機内灯をつけた機内（`mission-cabin`）、ISS の昔の構成（`iss-2012`）と満月の夜の側（`iss-night-moon`）、地表の満月の海・新月の街・海岸（`surface-moon-sea`・`surface-city-night`・`surface-coast`） |
+| `bash scripts/e2e.sh` | 決まった場面（`tools/e2e.mjs` の `SCENES`）を Chromium で開き、準備完了になる・コンソールのエラーと警告が無い・CSP 違反が無い・外部への通信が無い、を確かめて `shots/` に撮る（全場面で 約 16 分。ソフトウェア描画なので遅い。作業の途中は、機能ごとの代表だけの `--quick`）。場面ごとの `check` は `window.__app.state()`（`js/main.js`）を読む。アルテミス II の中身（段階・バンク角・見えている切り離した物とクルーモジュールからの距離・再突入の光の強さと出ている板の数）は `missionView`、地表の地面（地点の種類・街の灯り・地面に当たる月の光）は `ground`、月の位相角は `moonPhase`。`--state` を付けると、撮った時の `state()` を出す（場面の日時・向きを詰める時に）。2026-12-14 に足した場面: 切り離した物（`mission-srbsep`・`mission-prox`）、再突入のバンクの切り替えの前後（`mission-entry-bank1`・`2`。切り替えの時刻は決め打ちせず、計算の記録から探す）、機内灯をつけた機内（`mission-cabin`）、ISS の昔の構成（`iss-2012`）と満月の夜の側（`iss-night-moon`）、地表の満月の海・新月の街・海岸（`surface-moon-sea`・`surface-city-night`・`surface-coast`）。2026-12-15 に足した場面: 再突入の光の外からとパイロットの席から（`mission-plasma`・`mission-plasma-pilot`） |
 | `bash scripts/e2e.sh --shot '名前=クエリ' [--wait ms] [--size WxH] [--page パス] [--eval 式]` | その場の場面を撮る。見た目を変えた時は、これで撮って Read ツールで見る |
 | `bash scripts/test-hooks.sh` | コミット前の検査と Claude Code の hook（定期の見直し・ISS のデータの古さの知らせ、スクリプトがコンテナを起動する形） |
 | `bash scripts/update-iss.sh` | ISS の軌道のデータを取り直す時に、過去の部分が前のデータと変わっていないこと、全区間での HORIZONS との誤差が門（`tools/measure_iss.mjs` の `GATE`）の中にあること、テストが通ること（手順は `update-iss-data` スキル） |

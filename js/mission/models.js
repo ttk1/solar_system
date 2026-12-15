@@ -1408,6 +1408,8 @@ export function createLaunchVehicle() {
     light,
     setConfig,
     focusY: name => FOCUS_Y[name ?? config],
+    /** 耐熱シールドの中心の頂点の高さ（機体の座標の y [m]。再突入の光を置く所） */
+    shieldY: CM_BASE - 0.56,
     setThrust(t) { thrust.srb = t.srb ?? 0; thrust.core = t.core ?? 0; thrust.icps = t.icps ?? 0; thrust.esm = t.esm ?? 0; },
     update,
     jettison,

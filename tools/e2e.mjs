@@ -140,6 +140,21 @@ const SCENES = [
       const m = s.missionView;
       return m && m.bank !== null && Math.sign(m.bank) === -m.side && Math.abs(m.bank) > 10 && m.step === '機体を反対へ傾ける' ? null : `再突入 ${JSON.stringify(m)}`;
     } },
+  // 再突入の光（js/mission/plasma.js）: 大気に入って 約 70 秒、いちばん強く光るあたり。外から（シールドが橙に照らされる）と、
+  // パイロットの席から（窓の外が光る。目のそばの板は機内を塗りつぶすので出さない）
+  { name: 'mission-plasma', what: 'アルテミス II: 再突入の光（外から。耐熱シールドの前の光と、後ろへ引く尾）', query: '?mission=entry&mdt=160&mpause=1', wait: 9000,
+    check: s => {
+      const p = s.missionView?.plasma;
+      // 外からは、板を全部出し、機体を照らす
+      return p && p.level > 0.5 && p.sprites === p.total && p.light > 0 && !/mcam=pilot/.test(s.share) ? null : `再突入の光 ${JSON.stringify(s.missionView)}`;
+    } },
+  { name: 'mission-plasma-pilot', what: 'アルテミス II: 再突入の光（パイロットの席から。窓の外が橙に光る）', query: '?mission=entry&mdt=160&mpause=1&mcam=pilot', wait: 9000,
+    check: s => {
+      const p = s.missionView?.plasma;
+      // 機内からは、目のそばの板を出さず（全部より少ない）、遠い板は出す。機内を照らす光は消す
+      return p && p.level > 0.5 && p.sprites > 0 && p.sprites < p.total && p.light === 0 && /mcam=pilot/.test(s.share)
+        ? null : `再突入の光 ${JSON.stringify(s.missionView)}`;
+    } },
   { name: 'mission-cabin', what: 'アルテミス II: 機内（パイロットの席から左下を見る。機内灯あり。計器盤とスイッチ盤、隣の座席）', query: '?t=2026-04-03T06:00:00Z&mission=at&mcam=pilot&maz=-1.30&mel=-0.60&mzoom=90', wait: 9000,
     check: s => (s.mission && /mcam=pilot/.test(s.share) && !/mlamp=0/.test(s.share) && s.view.kind === 'mission'
       ? null : `ミッション ${s.mission}・リンク ${s.share}・視点 ${JSON.stringify(s.view)}`) },
