@@ -394,8 +394,10 @@ function update(realDt, time) {
   placeDebris(inside, overview);
   // 再突入の後: パラシュート・浮き袋・焼けた外装・海面（js/mission/models.js の setRecovery。姿勢を決めた後に呼ぶ）
   const sp = mission.log.splash;
+  // 目の高さ。遠くへ引いた時は、地球の丸みのぶん高くなる
+  const camAlt = Math.max(0, _a.copy(upS).multiplyScalar(R_EARTH + altitude).add(localCamera.position).length() - R_EARTH);
   vehicle.setRecovery(sp && config === 'cm' ? {
-    t, drogueT: sp.drogueT, mainT: sp.mainT, splashT: sp.t, burn: heatAt(t), altitude, up: upS, sunDir: sunDirS,
+    t, drogueT: sp.drogueT, mainT: sp.mainT, splashT: sp.t, burn: heatAt(t), altitude, camAlt, up: upS, sunDir: sunDirS,
     horizon: sky.horizonColor, time, inside, overview,
   } : null);
   // 再突入の光（js/mission/plasma.js）: 耐熱シールドの前に立ち、大気に対する速度の向きに沿って後ろへ尾を引く。
@@ -445,8 +447,6 @@ function update(realDt, time) {
 
   // ---- 発射台と空（大気の中だけ） ----
   const lowAir = altitude < 130e3 && phase.id !== 'splash' && s < 1200;
-  // 目の高さ。遠くへ引いた時は、地球の丸みのぶん高くなる
-  const camAlt = Math.max(0, _a.copy(upS).multiplyScalar(R_EARTH + altitude).add(localCamera.position).length() - R_EARTH);
   site.group.visible = lowAir && s < 600 && !overview;
   const inAir = camAlt < 140e3 && !overview;
   sky.mesh.visible = inAir;

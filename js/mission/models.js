@@ -1187,7 +1187,7 @@ const SEA_FRAG = /* glsl */`
   ${LOGDEPTH_FRAG_PARS}
   ${NOISE_GLSL}
   uniform vec3 uHorizon, uSunDir;
-  uniform float uDaylight, uTime, uRadius, uFoamR, uFoam;
+  uniform float uDaylight, uTime, uRadius, uFoamR, uFoam, uFade;
   varying vec3 vPos;
   varying vec3 vView;
   varying vec3 vAxX, vAxY, vAxZ;
@@ -1246,9 +1246,11 @@ const SEA_FRAG = /* glsl */`
     // 遠くは地平線の色へ
     col = mix(col, uHorizon, (1.0 - exp(-far / 26000.0)) * 0.95);
     float edge = 1.0 - smoothstep(uRadius * 0.55, uRadius, dist);
-    gl_FragColor = vec4(col, edge);
+    gl_FragColor = vec4(col, edge * uFade);
   }
 `;
+/** 海面の板を、目の高さ [m] がこの間で消していく（地球の絵の海へ渡す） */
+const SEA_FADE = [8e3, 30e3];
 function buildSea() {
   const radius = 60e3, radial = 96, rings = 44;
   const pos = [], nor = [], idx = [];
@@ -1273,7 +1275,7 @@ function buildSea() {
     vertexShader: SEA_VERT, fragmentShader: SEA_FRAG, transparent: true,
     uniforms: {
       uHorizon: { value: new THREE.Color(0.55, 0.68, 0.85) }, uSunDir: { value: new THREE.Vector3(0, 1, 0) },
-      uDaylight: { value: 1 }, uTime: { value: 0 }, uRadius: { value: radius }, uFoamR: { value: CM_R + 0.05 }, uFoam: { value: 0 },
+      uDaylight: { value: 1 }, uTime: { value: 0 }, uRadius: { value: radius }, uFoamR: { value: CM_R + 0.05 }, uFoam: { value: 0 }, uFade: { value: 1 },
     },
   });
   const mesh = new THREE.Mesh(g, mat);
@@ -1485,8 +1487,11 @@ export function createLaunchVehicle() {
       cm.part.position.y += rock.heave;
       cm.part.rotation.copy(rock.rotation);
     }
-    // 海面: その場の上に垂直な面を、クルーモジュールの喫水線から高度だけ下に置く
-    sea.visible = o.altitude < 20000 && !!o.up;
+    // 海面: その場の上に垂直な面を、クルーモジュールの喫水線から高度だけ下に置く。
+    // 目が高く上がるほど消して、地球の絵の海へ渡す（半径 60 km の板なので、真上の遠くから見ると、まわりの海より暗い円になる）
+    const seaFade = 1 - THREE.MathUtils.smoothstep(o.camAlt ?? o.altitude, SEA_FADE[0], SEA_FADE[1]);
+    sea.visible = o.altitude < 20000 && !!o.up && seaFade > 0.001;
+    sea.material.uniforms.uFade.value = seaFade;
     recovery.group.visible = !o.overview && (sea.visible || chutes.group.visible);
     recovery.group.quaternion.copy(group.quaternion);
     recovery.group.position.set(0, o.inside ? -FOCUS_Y[config] : 0, 0).applyQuaternion(group.quaternion);
