@@ -204,7 +204,9 @@ const BODY_FRAG = /* glsl */`
     // （日付変更線）は少し食い違っていて、細かい明暗だけを取ると、継ぎ目が縮めた枚数ぶんの直線になって見える。そこで、
     // 半周期ずらした 2 枚を、それぞれの継ぎ目で重みが 0 になるように混ぜる
     float hpAt(sampler2D tex, vec2 s, float lod) {
-      vec2 u = vec2(s.x, 1.0 - abs(fract(s.y * 0.5) * 2.0 - 1.0));
+      // 南北は、極の氷を除いた緯度 約 ±54° の帯だけを折り返して敷く（全部を敷くと、縮めた各枚の極の明るい氷の帯の縁が、
+      // 細かい明暗として、敷いた周期（いちばん細かい段で 約 490 km）ごとの東西に長い明るい縞になり、陸の上に並んで見えた）
+      vec2 u = vec2(s.x, 0.2 + 0.6 * (1.0 - abs(fract(s.y * 0.5) * 2.0 - 1.0)));
       vec3 lw = vec3(0.333);
       return dot(texture2DLodEXT(tex, u, lod).rgb, lw) - dot(texture2DLodEXT(tex, u, lod + 2.5).rgb, lw);
     }
