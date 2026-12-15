@@ -263,7 +263,7 @@ bash scripts/serve.sh         # → ブラウザで http://127.0.0.1:8000/ を�
 | `js/mission/` | アルテミス II と ISS（軌道計算、機体のモデル、表示、地表から見上げる ISS の見え方と通過の探索）。`issData.js` は、取り直しのスクリプトが作る ISS の軌道のデータ |
 | `js/ui/`・`js/app.js`・`js/main.js` | 画面の部品、アプリの中心、起動 |
 | `vendor/three/` | 同梱した Three.js（出所とハッシュは同じ場所の README） |
-| `data/` | 恒星カタログ、星座線 |
+| `data/` | 恒星カタログ、星座線（と、そのライセンスの全文） |
 | `textures/` | 天体のテクスチャ |
 | `tools/`・`tests/`・`scripts/` | データの生成、検査と画面の確認、テスト、それらをコンテナで動かす入口 |
 | `docs/` | 実装の手引き、セキュリティ、ミッション・ISS・銀河の出典 |
@@ -312,7 +312,7 @@ ISS の軌道のデータ（`js/mission/issData.js`）は、取得元が「作�
 - 描画ライブラリ: [Three.js](https://threejs.org/)（MIT License）。`vendor/three/` に同梱。
 - 天体のテクスチャ: [Solar System Scope](https://www.solarsystemscope.com/textures/) の太陽・水星・金星（大気）・地球（昼・夜・雲）・月・火星・木星・土星・土星の環・天王星・海王星（2K。地球の昼・夜と月は 8K も）を `textures/` に同梱。Creative Commons Attribution 4.0 International（CC BY 4.0）。
 - 恒星カタログ: [HYG Database](https://www.astronexus.com/projects/hyg)（David Nash / Astronomy Nexus, v4.1）から V ≤ 6.5 の恒星を抽出した `data/stars.json`。Creative Commons Attribution-ShareAlike 4.0（CC BY-SA 4.0。派生データの `stars.json` にも同じライセンスが適用されます）。
-- 星座線: [d3-celestial](https://github.com/ofrohn/d3-celestial)（Olaf Frohn, BSD-3-Clause）の `constellations.lines.json` を変換した `data/constellations.json`。原典は [IAU の星座図](https://www.iau.org/public/constellations/)（CC BY 4.0）。星座の和名と星の並びは自前のデータ。
+- 星座線: [d3-celestial](https://github.com/ofrohn/d3-celestial)（Olaf Frohn, BSD-3-Clause）の `constellations.lines.json` を変換した `data/constellations.json`。原典は [IAU の星座図](https://www.iau.org/public/constellations/)（CC BY 4.0）。ライセンスの全文は [`data/LICENSE-d3-celestial.txt`](data/LICENSE-d3-celestial.txt)。星座の和名と、アステリズム（北斗七星など）の星の並びは自前のデータで、その星の座標は上の HYG Database から引いている。
 - 天体・彗星の初期値、アルテミス II の実軌道、ISS の軌道（`js/mission/issData.js`。公表されている軌道要素に基づく、1 日おきの位置と速度）: [NASA/JPL HORIZONS](https://ssd.jpl.nasa.gov/horizons/)。
 - 時刻と月の物理の数値（どれも数値を `js/sim/` に書き写したもので、ファイルは同梱していません。出典の URL と取得日はコードのコメント）: うるう秒の表は [IERS](https://hpiers.obspm.fr/eop-pc/) の Leap_Second.dat、1972 年より前と表の期限より先の ΔT は NASA の [Polynomial Expressions for Delta T](https://eclipse.gsfc.nasa.gov/SEcat5/deltatpoly.html)（Espenak & Meeus）の式、天体の GM（GMS・GM1〜GM9・GMB・EMRAT・小惑星の MA など）、太陽の質量の減少（GMSDOT）、太陽の J2（J2SUN・ASUN）、月の形（J2・C22）の定数は JPL の暦 DE441 の[ヘッダー](https://ssd.jpl.nasa.gov/ftp/eph/planets/ascii/de441/header.441)、潮汐の式は Mignard (1979, Moon and Planets 20, 301–315)。テストの参照に使った日食・月食は、NASA の [Five Millennium Catalog of Solar Eclipses](https://eclipse.gsfc.nasa.gov/SEcat5/SEcatalog.html) と、同じシリーズの月食の一覧（Espenak & Meeus）。
 - 積分と日食の判定の数値（`js/sim/` に書き写したもの。出典の詳細はコードのコメント）: 積分の係数は S. Blanes, P.C. Moan "Practical symplectic partitioned Runge–Kutta and Runge–Kutta–Nyström methods"（J. Comput. Appl. Math. 142, 2002, 313–330）。数値は著者らの [Splitting Methods のページ](https://www.gicas.uji.es/SplittingMethods.html) から。観測地点の回転楕円体は [WGS 84](https://epsg.io/7030-ellipsoid) の値。テストの参照に使った東京の日食の時刻・食分は、国立天文台の[日食各地予報](https://eco.mtk.nao.ac.jp/cgi-bin/koyomi/cande/c_eclipsex_s.cgi)。

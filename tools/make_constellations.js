@@ -4,6 +4,9 @@
 // 星座線: d3-celestial (Olaf Frohn, BSD-3-Clause) の constellations.lines.json を変換。
 //         原典は IAU 星座図 (https://www.iau.org/public/constellations/, CC BY 4.0)。
 //   https://raw.githubusercontent.com/ofrohn/d3-celestial/master/data/constellations.lines.json
+//   （master の最新は 2026-12-15 に見た時点でコミット 7e720a3de062059d4c5400a379146a601d9010e0、2022-07-05。
+//   取り直す時は master ではなくコミットを指定した URL で取り、使ったコミットをここに書く）
+//   ライセンスの全文は data/LICENSE-d3-celestial.txt（BSD-3-Clause は、再配布に著作権表示と条項の全文を求める）。
 // 星座の和名: 下の COMMON_NAMES（88星座の名称一覧。事実の列挙のため権利表記不要）。
 // アステリズム: 下の ASTERISMS（HIP番号の自前リスト）。座標は HYG の CSV から引く。
 //
