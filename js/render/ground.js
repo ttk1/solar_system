@@ -13,7 +13,7 @@
 //   - 月明かり: 強さは js/sim/moonlight.js（満月で太陽の 約 40 万分の 1、満ち欠けと距離）に、宇宙から見た夜の地球と
 //     同じ見た目の持ち上げ（sky.js の MOON_LIFT = planets.js と同じ値）を掛け、空と同じ大気の減光（低い月ほど暗く赤い）を
 //     掛ける。光の青みも planets.js と同じ（見た目のため）。月明かりの空（sky.js）からの明かりも、空の色から足す。
-//   - 目の慣れ: 太陽が沈んだ後は、地面の明るさだけを最大 NIGHT_EYE_MAX 倍まで持ち上げる（見た目のため）。そのままでは、
+//   - 目の慣れ: 太陽が沈んだ後（と、日食で太陽が半分より欠けた時）は、地面の明るさだけを最大 NIGHT_EYE_MAX 倍まで持ち上げる（見た目のため）。そのままでは、
 //     満月の夜の地面は画面の黒（トーンマッピングの足もと）に沈む。持ち上げても、新月の夜はほぼ黒、半月は満月の 1 割ほど、
 //     という比は保つ。宇宙から見た夜の地球には、この持ち上げは無い（向こうは雲の明るさで見せている）。
 //   - 街の灯り: 観測地点のまわりの夜の地球の画像（人工の光の分布）から、陸の上に灯りの点（位置は手続き。数の多さが画像の
@@ -574,10 +574,15 @@ export class SurfaceGround {
     const sk = [0, 1, 2].map(i => (_a[i] + _b[i]) / 2 * SKY_LIGHT_K);
     const skl = lum(sk[0], sk[1], sk[2]);
     for (let i = 0; i < 3; i++) sk[i] = skl + (sk[i] - skl) * 0.5;
-    // 目の慣れ（太陽が沈んだ後だけ。日食の暗さは、そのまま見せる）
+    // 目の慣れ: 太陽が沈んだ後と、日食で太陽が半分より欠けた時。日食の間の空は、欠けた太陽を見る割合より明るさを
+    // 保つ（sky.js の sunVisible^0.7 と、影の外から回り込む地平線の光）ので、地面だけ持ち上げないと、空が明るいのに
+    // 地面が画面の黒（トーンマッピングの足もと。線形で 0.004 より暗い所）に沈む。持ち上げの上限は夜と同じなので、
+    // 皆既の暗さ（光が数百分の 1 になる）は、そのまま見せる
     const e = skl + lum(sun[0], sun[1], sun[2]) * Math.max(0, hs) * 0.95 + lum(moon[0], moon[1], moon[2]) * Math.max(0, hm) * 0.95;
     const nightK = Math.max(0, Math.min(1, (0.02 - hs) / 0.07));
-    const gain = 1 + (Math.max(1, Math.min(NIGHT_EYE_MAX, EYE_REF / Math.max(e, 1e-6))) - 1) * nightK * nightK * (3 - 2 * nightK);
+    const eclK = Math.max(0, Math.min(1, (1 - o.sunVisible) / 0.5));
+    const adK = Math.max(nightK * nightK * (3 - 2 * nightK), eclK * eclK * (3 - 2 * eclK));
+    const gain = 1 + (Math.max(1, Math.min(NIGHT_EYE_MAX, EYE_REF / Math.max(e, 1e-6))) - 1) * adK;
     u.uSunCol.value.set(sun[0] * gain, sun[1] * gain, sun[2] * gain);
     u.uMoonCol.value.set(moon[0] * gain, moon[1] * gain, moon[2] * gain);
     u.uSkyLight.value.set(sk[0] * gain, sk[1] * gain, sk[2] * gain);
