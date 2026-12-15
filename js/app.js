@@ -5,8 +5,7 @@ import { Engine, THREE } from './render/engine.js';
 import { Bodies } from './render/planets.js';
 import { StarField } from './render/stars.js';
 import { MilkyWay } from './render/milkyway.js';
-import { SkyDome, MOON_LIFT } from './render/sky.js';
-import { moonlightRatio } from './sim/moonlight.js';
+import { SkyDome } from './render/sky.js';
 import { SurfaceGround, GROUND_HORIZON_DIP, EYE_HEIGHT } from './render/ground.js';
 import { CometVisuals } from './render/comets.js';
 import { Trails, GALAXY_DIR } from './render/trails.js';
@@ -477,7 +476,7 @@ function recheckGround(realDt) {
 const moonDirS = new THREE.Vector3();
 function moonlightNow() {
   moonDirS.subVectors(bodies.position(MOON), camera.position).normalize();
-  return moonlightRatio(sys.p, EARTH, MOON, SUN).ratio * MOON_LIFT;
+  return bodies.moonLight;
 }
 
 function updateLocalFrame() {
@@ -1030,6 +1029,7 @@ function updateLabels() {
   const w = engine.width, h = engine.height;
   camera.updateMatrixWorld();
   labels.begin();
+  const blockers = S.surface ? null : bodies;   // 地表では従来どおり地平線で判定する
   // 注目している天体を先に置く（重なった時に優先される）
   const order = _order;
   for (let i = 0; i < N_VISIBLE; i++) order[i] = i;
@@ -1051,7 +1051,7 @@ function updateLabels() {
     }
     const dist = pos.distanceTo(camera.position);
     const op = Math.max(0.3, Math.min(1, 1 - (dist - 400) / 3000));
-    labels.place(item, pos, camera, w, h, rpx + 4, op);
+    labels.place(item, pos, camera, w, h, rpx + 4, op, blockers);
     item.el.classList.toggle('active', S.focus?.type === 'body' && S.focus.i === i);
   }
   for (let q = 0; q < COMETS.length; q++) {
@@ -1062,7 +1062,7 @@ function updateLabels() {
     const dormant = cometVis.activity(q) < 0.03 && !focused;
     if (!settings.labels || !settings.comets || (dormant && !settings.galaxy) || S.mission?.hideLabels
       || (S.surface && belowHorizon(cometVis.position(q, _w1)))) { labels.hide(item); continue; }
-    labels.place(item, cometVis.position(q, _w1), camera, w, h, 10, dormant ? 0.55 : 0.9);
+    labels.place(item, cometVis.position(q, _w1), camera, w, h, 10, dormant ? 0.55 : 0.9, blockers);
     item.el.classList.toggle('active', focused);
   }
   // 銀河公転の軌跡を出している時: 太陽系が進む向きの目印
@@ -1154,7 +1154,9 @@ function frame(now) {
 
   tickSearch();
   if (S.mission) S.mission.beforeStep(realDt);
+  const beforeStep = sys.t;   // 探索で移った分を除き、このコマで進めた秒数だけを渡す
   stepSimulation(realDt);
+  const simDt = sys.t - beforeStep;
 
   bodies.place(sys);
   if (S.mission && S.mission.controlsCamera) S.mission.updateCamera(realDt);
@@ -1205,10 +1207,12 @@ function frame(now) {
     else if (engine.localActive) { sky.mesh.visible = false; ground.mesh.visible = false; engine.localActive = false; }
   }
   syncEarthDetail();
-  stars.update(sys.t / YEAR, { dim: starDim, fov: camera.fov, twinkle, time });
+  const moonContrast = sky.mesh.visible ? sky.moonContrast : 1;
+  stars.update(sys.t / YEAR, { dim: starDim, moonContrast, fov: camera.fov, twinkle, time });
   // 「天の川」のスイッチが切れている時は 0（setBrightness は、明るさから表示・非表示も決める。
   // スイッチの側で表示だけを切っても、ここで毎コマ出し直されてしまう）
-  milkyway.setBrightness(settings.milkyway ? (1 - starDim) * (1 - starDim) * stars.brightness / 1.3 : 0);
+  // 面で光る天の川は、点の星より月明かりに埋もれやすい（指数は見た目の値）
+  milkyway.setBrightness(settings.milkyway ? (1 - starDim) * (1 - starDim) * stars.brightness / 1.3 * moonContrast ** 3 : 0);
   cometVis.update(sys, camera, {
     visible: settings.comets, time, pixelRatio: engine.renderer.getPixelRatio(), viewportHeight: engine.height, fov: camera.fov,
     real: settings.real,
@@ -1224,7 +1228,7 @@ function frame(now) {
   if (trails.needFill && trails.group.visible) trails.fill(sys);
   trails.finish();
   updateLabels();
-  for (const f of beforeRender) f(realDt, time);
+  for (const f of beforeRender) f(realDt, time, simDt);
   engine.render();
   for (const f of tickers) f(realDt, time);
   countFrame();

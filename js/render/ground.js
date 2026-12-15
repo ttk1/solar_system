@@ -62,11 +62,19 @@ const SKY_LIGHT_K = (() => {
 
 const VERT = /* glsl */`
   ${LOGDEPTH_VERT_PARS}
+  uniform vec4 uGeoD, uGeoN;       // 位置 [m] → 昼・夜の画像の座標
+  uniform float uCoast;
+  varying vec4 vMap;
   varying vec3 vPos;
   varying vec3 vView;
   varying vec3 vN, vTx, vTz;       // 視点の座標での、法線・東向き・南向き
   void main() {
     vPos = position;
+    // 混色と補間で岸が数 km 沖へずれると、目の高さ 12 m では海が数画素に潰れる。
+    // 岸の近くでだけ距離を縮めて見せる。足元と 6 km 以遠は固定し、距離の順も保つ（係数は 4 未満）。
+    float k = max(0.0, 1.0 - length(position.xz) / 6000.0);
+    vec2 p = position.xz * (1.0 + uCoast * k * k * k);
+    vMap = vec4(p * uGeoD.xz + uGeoD.yw, p * uGeoN.xz + uGeoN.yw);
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vView = -mv.xyz;
     vN = normalMatrix * normal;
@@ -85,7 +93,7 @@ const FRAG = /* glsl */`
   uniform vec3 uSkyLight;          // 空からの明かり（同上）
   uniform sampler2D uMap;          // 観測地点のまわりの昼の画像（rgb = 陸の色（sRGB）、a = 海らしさ）
   uniform sampler2D uLights;       // 同じく夜の画像（人工の光。sRGB）
-  uniform vec4 uGeoD, uGeoN;       // 位置 [m] → 画像の座標: (x の倍率, x のずらし, z の倍率, z のずらし)
+  varying vec4 vMap;
   uniform float uHasMap, uHasLights;
   uniform vec3 uFallback;          // 画像が無い時の陸の色（sRGB）
   uniform vec3 uWaterCol;          // 水の色（線形）
@@ -142,8 +150,7 @@ const FRAG = /* glsl */`
     vec3 Lm = normalize((viewMatrix * vec4(uMoonDir, 0.0)).xyz);
 
     // 画像から: 陸の色と、海らしさ。海岸線は、画素の補間の線（0.5 の等高線）を、手続きの模様で崩す（細かい形は見せかけ）
-    vec2 uvD = vec2(uGeoD.x * vPos.x + uGeoD.y, uGeoD.z * vPos.z + uGeoD.w);
-    vec4 tex = uHasMap > 0.5 ? texture2D(uMap, uvD) : vec4(uFallback, 0.0);
+    vec4 tex = uHasMap > 0.5 ? texture2D(uMap, vMap.xy) : vec4(uFallback, 0.0);
     float coast = tex.a + (fbm(vec3(p * 0.00032, 7.0)) - 0.48) * 0.24 + (fbm(vec3(p * 0.0035, 11.0)) - 0.48) * 0.06;
     float aw = fwidth(coast) * 0.75 + 0.004;
     float w = smoothstep(0.5 - aw, 0.5 + aw, coast);
@@ -176,7 +183,7 @@ const FRAG = /* glsl */`
 
       // 街の灯り（夜）: 画像の人工の光の明るさに応じて、街路の明かりの照り返しと、灯りの点を置く
       if (uDark > 0.0 && uHasLights > 0.5) {
-        vec3 nl = texture2D(uLights, vec2(uGeoN.x * vPos.x + uGeoN.y, uGeoN.z * vPos.z + uGeoN.w)).rgb;
+        vec3 nl = texture2D(uLights, vMap.zw).rgb;
         float ld = dot(pow(clamp(nl, 0.0, 1.0), vec3(2.2)), vec3(0.2126, 0.7152, 0.0722));
         if (ld > 0.003) {
           const vec3 SODIUM = vec3(1.0, 0.56, 0.22), LED = vec3(1.0, 0.88, 0.74);
@@ -278,7 +285,7 @@ export class SurfaceGround {
       uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uMoonDir: { value: new THREE.Vector3(0, -1, 0) },
       uSunCol: { value: new THREE.Vector3(1, 1, 1) }, uMoonCol: { value: new THREE.Vector3() }, uSkyLight: { value: new THREE.Vector3(0.22, 0.22, 0.22) },
       uMap: { value: blank }, uLights: { value: blank },
-      uGeoD: { value: new THREE.Vector4() }, uGeoN: { value: new THREE.Vector4() },
+      uGeoD: { value: new THREE.Vector4() }, uGeoN: { value: new THREE.Vector4() }, uCoast: { value: 0 },
       uHasMap: { value: 0 }, uHasLights: { value: 0 },
       uFallback: { value: new THREE.Vector3(0.30, 0.36, 0.22) },
       uWaterCol: { value: new THREE.Vector3(0.004, 0.012, 0.035) },
@@ -300,11 +307,12 @@ export class SurfaceGround {
     this._seed = { lat: NaN, lon: NaN, x: 0, z: 0 };
     /** いまの地点の種類（'water' | 'snow' | 'land'。表示用） */
     this.kind = 'land';
+    this._coast = 0;
     /** 街の灯りのかすみ（sky.js の setCity に渡す）: 方位ごとの遠くの街の強さと、観測地点のまわりの街の強さ */
     this.cityProfile = new Float32Array(CITY_BINS);
     this.cityNear = 0;
     this._v = [0, 0, 0]; this._w = [0, 0, 0];
-    this._night = { moonMu: 0, moonHs: 0, moonLight: 0 };
+    this._night = { moonMu: 0, moonHs: 0, moonLight: null };
   }
 
   /**
@@ -333,10 +341,20 @@ export class SurfaceGround {
     u.uHasMap.value = grid.rd ? 1 : 0;
     u.uHasLights.value = grid.rn ? 1 : 0;
     // その地点の種類（表示用）と、空の光のかすみ（近くの街）
+    this._coast = 0;
     if (grid.rd) {
       const s = this._sample(grid.rd, grid.dayData, lat, lon);
       const water = s[3] > 0.5, snow = Math.min(s[0], s[1], s[2]) > 0.72;
       this.kind = water ? 'water' : snow ? 'snow' : 'land';
+      // 8K の岸だけ。周囲 1 画素の海を探し、足元が海に近いほど補正を弱める。
+      const r = grid.rd;
+      if (r.W >= 8192 && s[3] < 0.4 && !snow) {
+        let sea = 0;
+        for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
+          if (x || y) sea = Math.max(sea, this._sample(r, grid.dayData, lat + y * 180 / r.H, lon + x * 360 / r.W)[3]);
+        }
+        this._coast = 3.5 * THREE.MathUtils.smoothstep(sea, 0.5, 0.85) * (1 - THREE.MathUtils.smoothstep(s[3], 0.3, 0.4));
+      }
     }
     if (grid.rn) {
       const s = this._sample(grid.rn, grid.nightData, lat, lon);
@@ -513,7 +531,7 @@ export class SurfaceGround {
    * 毎フレーム（地表モードの間）。向きは宇宙のシーンの軸で渡す（近景のシーンは、同じ軸を使う）。
    * @param {{east:THREE.Vector3, up:THREE.Vector3, north:THREE.Vector3, sunDir:THREE.Vector3, horizonColor:THREE.Color,
    *          sunVisible:number, haze:number, opacity:number, time:number, height?:number,
-   *          moonDir?:THREE.Vector3, moonLight?:number}} o
+   *          moonDir?:THREE.Vector3, moonLight?:THREE.Vector3}} o
    *   sunVisible: 太陽の見えている割合（日食で減る）、haze: 大気の濃さ（0 = 大気なし）、
    *   height: 目の高さ [m]（省くと EYE_HEIGHT。地表から宇宙へ上がっていく時に、地面を下へ離していく）、
    *   moonDir・moonLight: 月の向きと、月明かりの強さ（太陽 = 1。見た目の持ち上げ込み、大気の減光は除く）
@@ -524,9 +542,10 @@ export class SurfaceGround {
     this.mesh.quaternion.setFromRotationMatrix(this._m.makeBasis(o.east, o.up, this._south));
     // 形は目の高さ EYE_HEIGHT で作ってあるので、それより高いぶんだけ下へずらす
     this.mesh.position.copy(o.up).multiplyScalar(-Math.max(0, (o.height ?? EYE_HEIGHT) - EYE_HEIGHT));
+    u.uCoast.value = this._coast * (1 - THREE.MathUtils.smoothstep(o.height ?? EYE_HEIGHT, EYE_HEIGHT, 300));
     u.uSunDir.value.copy(o.sunDir);
     const hs = o.sunDir.dot(o.up), haze = o.haze;
-    const moonLight = o.moonDir ? (o.moonLight ?? 0) : 0;
+    const moonLight = o.moonDir ? o.moonLight : null;
     const hm = o.moonDir ? o.moonDir.dot(o.up) : -1;
     if (o.moonDir) u.uMoonDir.value.copy(o.moonDir);
 
@@ -536,8 +555,9 @@ export class SurfaceGround {
     const sun = [ext[0] * s, ext[1] * s, ext[2] * s];
     // 月の直射: 同じ減光と、月の色（見た目の青み）
     const extM = extinctionAt(hm, haze, this._w);
-    const sm = moonLight * Math.max(0, Math.min(1, (hm + 0.005) / 0.03));
-    const moon = [extM[0] * sm * MOON_TINT[0], extM[1] * sm * MOON_TINT[1], extM[2] * sm * MOON_TINT[2]];
+    const sm = Math.max(0, Math.min(1, (hm + 0.005) / 0.03));
+    const moon = moonLight ? [extM[0] * sm * moonLight.x * MOON_TINT[0], extM[1] * sm * moonLight.y * MOON_TINT[1],
+      extM[2] * sm * moonLight.z * MOON_TINT[2]] : [0, 0, 0];
     // 空からの明かり: 空の色（天頂と地平線の平均。月明かりの空も含む）から。大気を切った時は 0（直射だけ）。
     // 色みは半分だけ残す（青空の下の日陰は青いが、地面の色が変わりすぎないように）
     const nt = this._night;

@@ -27,6 +27,7 @@ const sky0 = { dir: [0, 0, 0] };        // このコマの、観測地点から�
 const sunEcl = [1, 0, 0];
 const _a = new THREE.Vector3(), _d = new THREE.Vector3();
 let shown = false, note = '';
+let stepAvg = 0;                        // 1 コマに進む秒数を、ならした値
 
 function load() {
   loading ??= import('./issPass.js').then(async pass => {
@@ -53,7 +54,7 @@ function setNote(text) {
 }
 
 /** 毎コマ（カメラを決めた後、描く前）: 点とラベルを置く */
-function update() {
+function update(realDt, time, simDt) {
   const on = settings.issSky && S.surface && !S.mission && !S.galaxy;
   if (!on) {
     if (shown) { dot.hide(); labels.hide(label); shown = false; }
@@ -67,17 +68,21 @@ function update() {
   const R = mod.ISS_RANGE;
   setNote(!r.inRange ? `軌道のデータ（${fmtDay(R.start)} 〜 ${fmtDay(R.end)}）の外の日時なので、出せません`
     : r.predicted ? `軌道は予報です（${fmtDay(R.predictedFrom)} より先。日が先になるほど、位置のずれが大きい）` : '');
-  if (!r.visible) {
+  // 1 コマに進む秒数（コマ落ち 1 回で瞬かないよう、0.2 秒ほどでならす）が 1〜4 秒の間に消す。止めた時はすぐ出す。
+  const step = Math.abs(simDt);
+  stepAvg = step === 0 ? 0 : stepAvg + (step - stepAvg) * Math.min(1, realDt * 5);
+  const motionFade = 1 - THREE.MathUtils.smoothstep(stepAvg, 1, 4);
+  if (!r.visible || motionFade < 0.005) {
     if (shown) { dot.hide(); labels.hide(label); shown = false; }
     return;
   }
   vecToScene(r.dir, _d);
   // 空の明るさで沈める（星と同じ。ISS は明るいので、星（(1 − dim)²）より緩く）
-  const bright = stars.brightness * (1 - sky.starDim * (settings.sky ? 1 : 0));
+  const bright = stars.brightness * (1 - sky.starDim * (settings.sky ? 1 : 0)) * motionFade;
   dot.show(camera.position, _d, { mag: r.mag, bright, pxRatio: engine.renderer.getPixelRatio(), fov: camera.fov });
   shown = true;
   if (settings.labels) {
-    labels.place(label, _a.copy(camera.position).add(_d), camera, engine.width, engine.height, dot.sizePx / 2 + 4, 0.9);
+    labels.place(label, _a.copy(camera.position).add(_d), camera, engine.width, engine.height, dot.sizePx / 2 + 4, 0.9 * motionFade);
   } else {
     labels.hide(label);
   }

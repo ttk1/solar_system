@@ -85,7 +85,7 @@ const BODY_FRAG = /* glsl */`
     uniform sampler2D uNight; uniform float uHasNight;
     uniform sampler2D uClouds; uniform float uHasClouds; uniform float uCloudShift; uniform float uCloudDetail; uniform vec2 uCloudClock;
     uniform vec3 uMoonDir;         // 月への向き（地球の系の単位ベクトル）
-    uniform float uMoonLight;      // 月明かりの強さ（満ち欠けと距離から。見た目のための持ち上げ込み。CPU 側の MOON_LIFT を参照）
+    uniform vec3 uMoonLight;       // 月明かりの強さ（見た目のための持ち上げ込み。CPU 側の MOON_LIFT を参照）
     // 雲の細部（低い軌道から見下ろす時だけ）。雲の画像は 1 画素が 約 20 km で、高度 400 km から見ると輪郭の無い
     // 白いにじみになる。そこで、画像の濃さを、細かい模様（数 km〜数十 km の値ノイズの重ね合わせ）で削って、
     // 雲の縁とすき間を作る。どこに雲があるかは画像のまま。細かい形は見せかけで、実際の雲の形ではない
@@ -272,11 +272,11 @@ const BODY_FRAG = /* glsl */`
       col += lights * uHasNight * night * 1.3;
       col += albedo * uAmbient * (1.0 - cloud) + vec3(uAmbient) * cloud;
       // 月明かり: 月の向きから、夜の側の雲と地表を照らす（拡散反射）。海には月の照り返しも出る。
-      // 強さ（uMoonLight）は満ち欠けと距離から CPU 側で決める（満月で太陽の 約 40 万分の 1 に、見た目のための
+      // 強さ（uMoonLight）は満ち欠け・距離・月食から CPU 側で決める（満月で太陽の 約 40 万分の 1 に、見た目のための
       // 持ち上げを掛けた値。sky.js の MOON_LIFT）。持ち上げは「暗さに慣れた目」の見立てなので、太陽の光が無い所
       // （夜の側・日食の影）にだけ足す。色の青みも見た目のため（暗い所では色が青く感じられる。月の光そのものは
-      // 太陽の光とほぼ同じ色）。月食で暗くなる所までは扱わない
-      if (night > 0.0 && uMoonLight > 0.0) {
+      // 太陽の光とほぼ同じ色）
+      if (night > 0.0 && uMoonLight.r > 0.0) {
         float ndm = dot(N, uMoonDir);
         vec3 moonCol = vec3(0.72, 0.84, 1.0) * (uMoonLight * night);
         col += mix(albedo, vec3(0.96), cloud * 0.92) * moonCol * max(ndm, 0.0);
@@ -482,6 +482,8 @@ export class Bodies {
     this.groups = [];
     /** 天体ごとの、いまの描画上の赤道半径 */
     this.radius = new Float64Array(N);
+    /** 地表の空と地面、ISS も同じコマの月明かりを使う（線形 RGB） */
+    this.moonLight = new THREE.Vector3();
     this._oriented = [];      // 姿勢（クォータニオン）を持つ入れ物
     this._materials = [];     // 本体のマテリアル
     this._atmos = [];         // 大気の殻のマテリアル（無ければ null）
@@ -551,7 +553,7 @@ export class Bodies {
             uRingMap: { value: BLACK }, uHasRing: { value: 0 },
             uRingInner: { value: b.rings ? b.rings.inner : 1 }, uRingOuter: { value: b.rings ? b.rings.outer : 2 },
             uNight: { value: BLACK }, uHasNight: { value: 0 }, uClouds: { value: BLACK }, uHasClouds: { value: 0 }, uCloudShift: { value: 0 }, uCloudDetail: { value: 0 }, uCloudClock: { value: new THREE.Vector2() },
-            uMoonDir: { value: new THREE.Vector3(1, 0, 0) }, uMoonLight: { value: 0 },
+            uMoonDir: { value: new THREE.Vector3(1, 0, 0) }, uMoonLight: { value: this.moonLight },
             uBump: { value: 2.2 },
           },
         });
@@ -788,7 +790,9 @@ export class Bodies {
         // 月明かり（夜の側の雲と地表）。向きと強さは、物理の位置（倍精度、誇張表示で動かす前）から
         const p = sys.p, e3 = EARTH * 3, m3 = MOON * 3;
         const mx = p[m3] - p[e3], my = p[m3 + 1] - p[e3 + 1], mz = p[m3 + 2] - p[e3 + 2];   // 地球 → 月
-        u.uMoonLight.value = moonlightRatio(p, EARTH, MOON, SUN).ratio * MOON_LIFT;
+        const { ratio, red } = moonlightRatio(p, EARTH, MOON, SUN, sys.v);
+        // 本影の光は月面の銅色に寄せる（見た目の色）。ふだんは白。
+        this.moonLight.set(1, 1 - 0.8 * red, 1 - 0.94 * red).multiplyScalar(ratio * MOON_LIFT);
         u.uMoonDir.value.set(mx, mz, -my).applyQuaternion(qi).normalize();   // 物理 → 描画の向き（toScene と同じ並べ替え）→ 地球の系
       }
       if (this._atmos[i]) this._atmos[i].shell.visible = !(i === EARTH && opts.hideEarthAtmosphere);

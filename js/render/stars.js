@@ -14,13 +14,21 @@ const MAS = 4.84813681e-9;   // 1 ミリ秒角 [rad]
 const STAR_VERT = /* glsl */`
   ${LOGDEPTH_VERT_PARS}
   attribute float aSize; attribute vec3 aPm; attribute float aSeed;
+  uniform float uMinSize;
   uniform float uYears; uniform float uPxRatio; uniform float uZoom; uniform float uTwinkle; uniform float uTime;
   varying vec3 vColor; varying float vCore;
   void main() {
+    // 等級と線形に対応する大きさで、限界の前後 1 等分をなだらかに消す
+    float visible = smoothstep(uMinSize, uMinSize + 0.7, aSize);
+    if (visible == 0.0) {
+      gl_Position = vec4(2.0, 0.0, 0.0, 1.0);   // 画面外に置き、またたきも画素の計算も省く
+      gl_PointSize = 1.0;
+      return;
+    }
     vec3 p = position + aPm * uYears;      // 固有運動（±2000 年程度なら接線の近似で足りる）
     // またたき（地表から見る時だけ。大気のゆらぎ）
     float tw = 1.0 + uTwinkle * 0.35 * sin(uTime * (7.0 + aSeed * 9.0) + aSeed * 40.0) * sin(uTime * 3.1 + aSeed * 17.0);
-    vColor = color * tw;
+    vColor = color * (tw * visible);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
     // 望遠（画角を狭める）にすると、星の像を少しだけ大きくする
     float s = aSize * (1.0 + 0.35 * log2(max(uZoom, 1.0)));
@@ -57,7 +65,7 @@ export class StarField {
     scene.add(this.group, this.constellations, this.asterisms);
     this.uniforms = {
       uYears: { value: 0 }, uPxRatio: { value: renderer.getPixelRatio() }, uBright: { value: 1.3 },
-      uZoom: { value: 1 }, uTwinkle: { value: 0 }, uTime: { value: 0 },
+      uZoom: { value: 1 }, uTwinkle: { value: 0 }, uTime: { value: 0 }, uMinSize: { value: 1.9 },
     };
     this.brightness = 1.3;
     this._dim = 0;
@@ -206,13 +214,16 @@ export class StarField {
   /**
    * 毎フレーム呼ぶ。
    * @param {number} years 元期からの経過年数（固有運動）
-   * @param {{dim?:number, fov:number, twinkle?:number, time:number}} o dim = 昼の空でどれだけ暗くするか（0〜1）
+   * @param {{dim?:number, moonContrast?:number, fov:number, twinkle?:number, time:number}} o dim = 空でどれだけ暗くするか（0〜1）
    */
   update(years, o) {
     const u = this.uniforms;
     const dim = o.dim ?? 0;
     u.uYears.value = years;
     u.uBright.value = this.brightness * (1 - dim) * (1 - dim);
+    // 暗夜は 6.5 等までそのまま、満月の空では 3〜4 等付近を境にする（見た目の値）
+    const lost = o.moonContrast < 1 ? Math.min(3.5, -6.7 * Math.log10(o.moonContrast)) : 0;
+    u.uMinSize.value = 2.6 + (lost - 1) * 0.7;
     u.uZoom.value = 50 / o.fov;
     u.uTwinkle.value = o.twinkle ?? 0;
     u.uTime.value = o.time;

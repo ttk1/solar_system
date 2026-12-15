@@ -67,6 +67,9 @@ const SCENES = [
   { name: 'surface-moon-sea', what: '地表モード: 満月の夜、相模湾の海の上から南の月を見る（月明かりの空と、海の上の月の光の筋）', query: '?t=2026-06-29T15:00Z&jump=1&surface=1&lat=35.22&lon=139.45&yaw=180&pitch=5&fov=80', wait: 6000,
     check: s => (s.surface && s.ground?.kind === 'water' && s.moonPhase < 20 && s.ground.moon > 0.01
       ? null : `地表 ${s.surface}・位相角 ${s.moonPhase}・地面 ${JSON.stringify(s.ground)}`) },
+  { name: 'surface-lunar-eclipse', what: '地表モード: 2028-12-31 の皆既月食の最大（月明かりが消え、満月の夜なのに暗い星と天の川が見える）', query: '?t=2028-12-31T16:52Z&jump=1&surface=1&lat=35.22&lon=139.45&look=moon&fov=60', wait: 6000,
+    check: s => (s.surface && s.moonPhase < 2 && s.ground?.moon < 0.001
+      ? null : `地表 ${s.surface}・位相角 ${s.moonPhase}・地面 ${JSON.stringify(s.ground)}`) },
   { name: 'surface-city-night', what: '地表モード: 新月の夜の東京、西の地平線（地面の街の灯りと、空の光のかすみ）', query: '?t=2026-12-09T12:00Z&jump=1&surface=1&yaw=270&pitch=3&fov=80', wait: 6000,
     check: s => (s.surface && s.ground?.kind === 'land' && s.moonPhase > 160 && s.ground.cityNear > 0.005 && s.ground.moon === 0
       ? null : `地表 ${s.surface}・位相角 ${s.moonPhase}・地面 ${JSON.stringify(s.ground)}`) },

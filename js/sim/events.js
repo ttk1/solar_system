@@ -152,13 +152,18 @@ export function solarEclipseInfo(sys, lat, lon) {
  * 太陽の円盤のうち、月に隠されていない面積の割合（1 = 欠けていない、0 = 皆既）。空の明るさに使う。
  */
 export function sunVisibleFraction(info) {
-  const { sep: d, rSun: a, rMoon: b } = info;
+  return diskVisibleFraction(info.rSun, info.rMoon, info.sep);
+}
+
+/** 半径 a の円盤のうち、中心間の距離 d、半径 b の円に覆われない面積の割合 */
+export function diskVisibleFraction(a, b, d) {
   if (d >= a + b) return 1;
   if (d <= Math.abs(a - b)) return b >= a ? 0 : 1 - (b * b) / (a * a);
   const a2 = a * a, b2 = b * b, d2 = d * d;
-  const area = a2 * Math.acos((d2 + a2 - b2) / (2 * d * a)) + b2 * Math.acos((d2 + b2 - a2) / (2 * d * b))
+  const area = a2 * Math.acos(Math.max(-1, Math.min(1, (d2 + a2 - b2) / (2 * d * a))))
+    + b2 * Math.acos(Math.max(-1, Math.min(1, (d2 + b2 - a2) / (2 * d * b))))
     - 0.5 * Math.sqrt(Math.max(0, (-d + a + b) * (d + a - b) * (d - a + b) * (d + a + b)));
-  return 1 - area / (Math.PI * a2);
+  return Math.max(0, Math.min(1, 1 - area / (Math.PI * a2)));
 }
 
 /**
@@ -224,13 +229,23 @@ export function* searchSolarEclipse(sys0, lat, lon, { maxYears = 20, dir = 1 } =
  *   kind = 'total' | 'partial' | 'penumbral' | 'none'
  */
 export function lunarEclipseInfo(sys) {
-  const p = sys.p, v = sys.v, e = EARTH * 3, m = MOON * 3;
+  return lunarShadow(sys.p, sys.v, EARTH, MOON, SUN);
+}
+
+/** 月明かりと探索で同じ影を使う。速度が無い時だけ、光が届く間の移動を省く。 */
+export function lunarShadow(p, v, iEarth, iMoon, iSun) {
+  const e = iEarth * 3, m = iMoon * 3, s = iSun * 3;
   // いま月に届いている光は、約 1.3 秒前に地球の縁を通り、そのさらに 約 499 秒前に太陽を出た。影の軸は、
   // その時の地球と太陽の位置で作る（地球は 1.3 秒で 約 38 km 進む。入れないと、最大の時刻が 約 40 秒遅く出る）
-  const te = Math.hypot(p[m] - p[e], p[m + 1] - p[e + 1], p[m + 2] - p[e + 2]) / C_LIGHT;
-  const ex = p[e] - v[e] * te, ey = p[e + 1] - v[e + 1] * te, ez = p[e + 2] - v[e + 2] * te;
-  const ts = te + Math.hypot(ex - p[0], ey - p[1], ez - p[2]) / C_LIGHT;
-  let ux = ex - (p[0] - v[0] * ts), uy = ey - (p[1] - v[1] * ts), uz = ez - (p[2] - v[2] * ts);
+  let ex = p[e], ey = p[e + 1], ez = p[e + 2];
+  let sx = p[s], sy = p[s + 1], sz = p[s + 2];
+  if (v) {
+    const te = Math.hypot(p[m] - ex, p[m + 1] - ey, p[m + 2] - ez) / C_LIGHT;
+    ex -= v[e] * te; ey -= v[e + 1] * te; ez -= v[e + 2] * te;
+    const ts = te + Math.hypot(ex - sx, ey - sy, ez - sz) / C_LIGHT;
+    sx -= v[s] * ts; sy -= v[s + 1] * ts; sz -= v[s + 2] * ts;
+  }
+  let ux = ex - sx, uy = ey - sy, uz = ez - sz;
   const ds = Math.hypot(ux, uy, uz);
   ux /= ds; uy /= ds; uz /= ds;
   const mx = p[m] - ex, my = p[m + 1] - ey, mz = p[m + 2] - ez;

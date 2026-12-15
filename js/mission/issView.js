@@ -11,8 +11,6 @@ import { createLocalLighting } from './lighting.js';
 import { THREE } from '../render/engine.js';
 import { vecToScene, M2U } from '../render/coords.js';
 import { EARTH, MOON, SUN } from '../sim/bodies.js';
-import { moonlightRatio } from '../sim/moonlight.js';
-import { MOON_LIFT } from '../render/sky.js';
 import { YEAR, DAY, DEG, simToUnixMs, unixMsToSim } from '../sim/constants.js';
 import { earthMatrix, mulMTV, surfaceDirection } from '../sim/orientation.js';
 import { $, toast } from '../ui/dom.js';
@@ -216,8 +214,9 @@ function update(realDt, time) {
       if (visible > 0) {
         const { sun } = lighting;
         sun.position.copy(sun.target.position).addScaledVector(moon, station.radius * 4);
-        sun.color.setRGB(0.85, 0.91, 1);
-        sun.intensity = 3 * moonlightRatio(sys.p, EARTH, MOON, SUN).ratio * MOON_LIFT * visible * fade;
+        const light = bodies.moonLight;
+        sun.color.setRGB(0.85 * light.x, 0.91 * light.y, light.z);
+        sun.intensity = 3 * visible * fade;
       }
     }
   }
