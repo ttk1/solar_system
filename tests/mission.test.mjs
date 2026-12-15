@@ -180,6 +180,90 @@ test('段階と出来事: 時刻の順に並び、機体の形態が切り替わ
   assert.equal(phaseAt(mission, L.splash.t - 60).config, 'cm');
 });
 
+test('ESM の再突入と分解の時刻（クルーモジュールとの距離と見かけの大きさは、測って表示するだけ）', async () => {
+  const { descentTime, plasmaLevel } = await import('../js/mission/plasma.js');
+  const a = new Float64Array(6), b = new Float64Array(6);
+  mission.stateAt(EVENTS.smSep, a);
+  // view.js の debrisPath と同じく慣性速度の向きに沿って分離。取付位置と視点の中心は models.js。
+  const speed = Math.hypot(a[3], a[4], a[5]);
+  for (let i = 0; i < 3; i++) {
+    const n = a[i + 3] / speed;
+    a[i] += (80.8 - 84.5) * n;
+    a[i + 3] -= 0.5 * n;
+  }
+  const path = flyDebris(mission.eph, EVENTS.smSep, a, { beta: 200, span: 3600 });
+  const distance = t => {
+    mission.stateAt(t, a);
+    path.stateAt(t, b);
+    return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  };
+  const start = descentTime(path, 130e3), burn = descentTime(path, 75e3);
+  assert.ok(start < L.entry.t && L.entry.t < burn && burn < L.splash.drogueT);
+  // 外からの画角 50°、画面の高さ 800 px。カメラを CM に置き、ESM の胴（直径 4.1 m）を正面に見た場合。
+  const pixels = d => 4.1 * 400 / (d * Math.tan(25 * DEG));
+  for (const [h, t] of [[130, start], [75, burn]]) {
+    const d = distance(t);
+    near(Math.hypot(b[0], b[1], b[2]) - R_EARTH, h * 1000, 1, '通過高度 [m]');
+    console.log(`  ESM 高度 ${h} km ${iso(t)}（突入から ${(t - L.entry.t).toFixed(2)} 秒） 距離 ${d.toFixed(1)} m、胴 ${pixels(d).toFixed(2)} px`);
+  }
+  console.log(`  CM の突入時 ${distance(L.entry.t).toFixed(1)} m、分解から 6 秒後 ${distance(burn + 6).toFixed(1)} m`);
+  // 分解後も同じ弾道係数で飛び続けたと仮定。地表に達した後は補間の端を使わない。
+  const end = Math.min(path.tEnd, L.splash.drogueT);
+  let min = Infinity, max = 0;
+  for (let t = L.entry.t; t < end; t++) {
+    const d = distance(t);
+    min = Math.min(min, d);
+    max = Math.max(max, d);
+  }
+  const last = distance(end);
+  console.log(`  ${iso(L.entry.t)}〜${iso(end)}（1 秒刻みと終点）距離 ${Math.min(min, last).toFixed(1)}〜${Math.max(max, last).toFixed(1)} m、減速傘 ${iso(L.splash.drogueT)}`);
+  const scene = utc('2026-04-10T23:54:25Z'), d = distance(scene);
+  const level = plasmaLevel(Math.hypot(b[0], b[1], b[2]) - R_EARTH, Math.hypot(b[3], b[4], b[5]));
+  console.log(`  mission-esm 距離 ${d.toFixed(1)} m、光の強さ ${level.toFixed(3)}`);
+  assert.ok(scene < burn && level > 0.003 && d < 300e3);
+  const breakup = utc('2026-04-10T23:54:32Z');
+  assert.ok(breakup > burn + 0.6 && breakup < burn + 5, '分解後の場面で破片が見える時間帯');
+});
+
+test('ESM の光は分解後に枝分かれし、巻き戻しても位置と明るさが変わらない', async () => {
+  const { EsmGlow } = await import('../js/mission/plasma.js');
+  const { Vector3 } = await import('../vendor/three/three.module.min.js');
+  const glow = new EsmGlow(null);  // 光の板の画像だけ省き、DOM なしで調べる
+  const origin = new Vector3(1000, 0, 0), velocity = new Vector3(0, 0, 10600), camera = new Vector3();
+  const at = (h, age) => {
+    glow.set(origin, velocity, h, age, camera);
+    if (!glow.group.visible) return [];
+    return glow.group.children.filter(s => s.visible).map(s => [
+      ...s.getWorldPosition(new Vector3()).toArray(), ...s.material.color.toArray(), s.scale.x,
+    ]);
+  };
+  assert.equal(at(130e3, -60).length, 0);
+  const before = at(75e3, -1), flash = at(75e3, 0), pieces = at(74e3, 2);
+  assert.ok(before.length > 1 && before[0][2] > before[1][2], '尾が速度と反対に伸びる');
+  assert.ok(flash[0][3] > before[0][3] && flash[0][6] > before[0][6], '分解の瞬間に芯が明るく広がる');
+  assert.ok(at(75e3, 0.3)[0][3] < flash[0][3], '閃きが弱まる');
+  assert.equal(pieces.length, 8 * glow.trails[0].length);
+  const heads = [];
+  for (let i = 0; i < pieces.length; i += glow.trails[0].length) {
+    const head = pieces[i], tail = pieces[i + glow.trails[0].length - 1];
+    heads.push(head);
+    assert.ok(head[2] - tail[2] >= 4 * head[6], 'それぞれの尾が進行方向と反対に板の幅の 4 倍以上伸びる');
+    assert.ok(tail[3] > 0 && tail[3] < head[3], '尾の先まで光が続く');
+  }
+  // 真横から距離 1 km、縦画角 50°、高さ 800 px で見た進行方向の広がり。
+  const px = heads.map(p => p[2] / p[0] * 400 / Math.tan(25 * DEG));
+  const span = Math.max(...px) - Math.min(...px);
+  assert.ok(span >= 80 && span <= 150, `破片の広がり ${span} px`);
+  assert.ok(heads.some(p => p[3] !== heads[0][3]), '破片ごとに明るさが違う');
+  assert.ok(at(71e3, 5)[0][3] < pieces[0][3], '破片が暗くなる');
+  const late = at(71e3, 5.5);
+  assert.ok(late.length > 0 && late.length < pieces.length, '破片ごとに消える時刻が違う');
+  assert.equal(at(70e3, 6).length, 0);
+  assert.deepEqual(at(75e3, -1), before);
+  assert.deepEqual(at(75e3, 0), flash);
+  assert.deepEqual(at(74e3, 2), pieces);
+});
+
 test('切り離した物の軌道（flyDebris）: 抗力なしなら Orion と同じ道をたどり、ブースターは大西洋、コア段は太平洋へ落ちる', () => {
   const eph = mission.eph, a = new Float64Array(6), b = new Float64Array(6);
   const latLon = (t, s) => { const M = earthMatrix(t, new Float64Array(9)), p = mulMTV(M, s, [0, 0, 0]), r = Math.hypot(...p); return [Math.asin(p[2] / r) / DEG, Math.atan2(p[1], p[0]) / DEG]; };

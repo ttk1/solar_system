@@ -127,3 +127,92 @@ export class Plasma {
 const _Y = new THREE.Vector3(0, 1, 0), _p = new THREE.Vector3();
 /** 機内から見る時に出さない、目のまわりの範囲 [m]（機内の壁までの隔たりより大きく） */
 const INSIDE_CLEAR = 3.5;
+
+/** ESM が降下中に指定高度を初めて通る時刻。再生の刻みや、どこから見始めたかに依存させない。 */
+export function descentTime(path, altitude) {
+  const radius = R_EARTH + altitude, y = new Float64Array(6);
+  // 始まりがすでにその高度より下なら、始まりの時刻
+  if (path.n > 0 && Math.hypot(path.y[0], path.y[1], path.y[2]) <= radius) return path.t[0];
+  for (let i = 1; i < path.n; i++) {
+    const j = i * 6;
+    if (Math.hypot(path.y[j], path.y[j + 1], path.y[j + 2]) > radius) continue;
+    let lo = path.t[i - 1], hi = path.t[i];
+    while (hi - lo > 0.0001) {
+      const mid = (lo + hi) / 2;
+      path.stateAt(mid, y);
+      if (Math.hypot(y[0], y[1], y[2]) > radius) lo = mid;
+      else hi = mid;
+    }
+    return hi;
+  }
+  return Infinity;
+}
+
+// ESM の分解（高度 75 km）と破片は、見た目の見立て（燃え尽きることだけが NASA・ESA の事実。docs/mission.md の「サービスモジュール」）。
+// 破片ごとの横の速さ [m/s]、遅れの係数 [m/s²]、明るさの倍率、消えるまで [s]。
+// 時刻を飛ばしても同じ散り方になるよう、乱数を使わずに決めておく。
+const FRAGMENTS = [
+  [32,  3, 1.15, 6.0], [44, 22, 0.82, 5.4], [27, 12, 1.04, 5.8], [39, 39, 0.78, 5.1],
+  [42,  7, 0.93, 5.6], [23, 30, 1.12, 5.9], [36, 17, 0.74, 5.2], [40, 34, 0.98, 5.5],
+];
+
+/** ESM の光。分解後も元の弾道を中心にして、その周りだけをメートル単位で描く。 */
+export class EsmGlow {
+  constructor(map = createGlowTexture()) {
+    this.group = new THREE.Group();
+    this.group.name = 'esmGlow';
+    this.group.visible = false;
+    const trail = count => Array.from({ length: count }, () => {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({
+        map, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
+      }));
+      s.renderOrder = 5;
+      this.group.add(s);
+      return s;
+    });
+    this.body = trail(7);
+    this.trails = FRAGMENTS.map(() => trail(19));
+  }
+
+  set(origin, velocity, altitude, age, cameraPosition) {
+    const level = plasmaLevel(altitude, velocity.length());
+    const g = this.group;
+    g.visible = level > 0.003 && age < 6;
+    if (!g.visible) return;
+    g.userData.level = level;
+    g.position.copy(origin);
+    g.quaternion.setFromUnitVectors(_Y, _p.copy(velocity).normalize());
+    // 遠くでも光の芯が点として残るよう、板の幅と尾の長さに見かけの下限を設ける。
+    const width = Math.max(10, origin.distanceTo(cameraPosition) * 0.016);
+    const t = Math.max(0, age), split = Math.min(1, t / 0.6);
+    const gain = Math.min(1.6, level ** 0.8);
+    // 分解の瞬間に元の光の芯を広げて閃かせ、0.6 秒で破片の光に移す。
+    const flash = age < 0 ? 0 : (1 - split) ** 2;
+    for (const [j, s] of this.body.entries()) {
+      s.visible = split < 1;
+      if (!s.visible) continue;
+      const f = j / (this.body.length - 1);
+      s.position.set(0, 2 - width * (0.16 * j + 1.3 * f * f), 0);
+      s.scale.setScalar(width * (1 - 0.45 * f) * (1 + flash * (1 - f)));
+      const k = gain * (1 - split + 3 * flash) * Math.exp(-3 * f);
+      s.material.color.setRGB(6 * k, (3.5 - 3 * f) * k, (1 - f) * k);
+    }
+    for (let i = 0; i < this.trails.length; i++) {
+      const [speed, drag, brightness, life] = FRAGMENTS[i];
+      const angle = i * 2.4, r = speed * t, lag = drag * t * t;
+      const x = r * Math.cos(angle), z = r * Math.sin(angle);
+      const size = width * (0.44 + 0.22 * brightness);
+      const intensity = gain * brightness * split * (1 - t / life) ** 2;
+      for (const [j, s] of this.trails[i].entries()) {
+        s.visible = split > 0 && t < life;
+        if (!s.visible) continue;
+        // 進行方向は +Y。板を重ねて橙から赤へ細く続く尾を作る。
+        const f = j / (this.trails[i].length - 1);
+        s.position.set(x, 2 - lag - size * 4.5 * f, z);
+        s.scale.setScalar(size * (1 - 0.48 * f));
+        const k = intensity * Math.exp(-2.2 * f);
+        s.material.color.setRGB(5 * k, (2.1 - 1.9 * f) * k, 0.4 * (1 - f) * k);
+      }
+    }
+  }
+}

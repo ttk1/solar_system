@@ -50,9 +50,17 @@ function missionState() {
   const shown = o => { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true; };
   let cm = null;
   const debris = {};
-  let plasma = null;
+  let plasma = null, esmGlow = null;
   for (const g of scene.children) {
     if (!g.isGroup || !g.children.length) continue;
+    if (g.name === 'esmGlow') {
+      if (shown(g)) {
+        const p = g.getWorldPosition(new THREE.Vector3()).project(app.engine.localCamera);
+        esmGlow = { level: round(g.userData.level, 1000), sprites: g.children.filter(c => c.visible).length,
+          inFrame: Math.max(Math.abs(p.x), Math.abs(p.y), Math.abs(p.z)) <= 1 };
+      }
+      continue;
+    }
     // 再突入の光（js/mission/plasma.js）: 強さ、出ている板の数と全部の数、機体を照らす光の強さ
     if (g.name === 'plasma') {
       const all = g.children.filter(c => c.isSprite), light = g.children.find(c => c.isLight);
@@ -78,6 +86,7 @@ function missionState() {
     bank: bank === null ? null : round(bank * 180 / Math.PI, 10),
     side: m.log.splash?.guide?.side ?? null,
     plasma,
+    esmGlow,
     debris,
   };
 }

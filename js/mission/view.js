@@ -11,7 +11,7 @@ import { buildMission, phaseAt, missionEvents, padState, flyDebris, R_EARTH, T0,
 import { THREE } from '../render/engine.js';
 import { vecToScene, M2U, U2M } from '../render/coords.js';
 import { airShell } from '../render/planets.js';
-import { Plasma, plasmaLevel, entryHeat } from './plasma.js';
+import { Plasma, plasmaLevel, entryHeat, EsmGlow, descentTime } from './plasma.js';
 import { EARTH, MOON, SUN, BODIES } from '../sim/bodies.js';
 import { YEAR, unixMsToSim } from '../sim/constants.js';
 import { earthMatrix, earthPole, localFrame } from '../sim/orientation.js';
@@ -465,7 +465,7 @@ const DEBRIS_DEFS = [
 ];
 const DEBRIS_FAR = 300e3;    // これより遠い物は描かない [m]（画面の上では点にもならない）
 const debris = DEBRIS_DEFS.map(def => ({ def, q: null, path: null, obj: null }));
-let debrisGroup = null;
+let debrisGroup = null, esmGlow = null;
 const _sy = new Float64Array(6), _sp = [0, 0, 0], _m4b = new THREE.Matrix4();
 const _f1 = new THREE.Vector3(), _f2 = new THREE.Vector3(), _f3 = new THREE.Vector3(), _f4 = new THREE.Vector3();
 const _qs = new THREE.Quaternion(), _eu = new THREE.Euler();
@@ -551,6 +551,7 @@ function debrisPath(d) {
     }
   }
   d.path = flyDebris(mission.eph, t0, y0, { beta: def.beta, push, span: def.span });
+  if (def.part === 'esm') d.burnTime = descentTime(d.path, def.burn);
   return d.path;
 }
 
@@ -569,6 +570,7 @@ function debrisObject(d) {
 function placeDebris(inside, overview) {
   const t = sys.t;
   debrisGroup.visible = !overview;
+  esmGlow.group.visible = false;
   // 切り離しの時の姿勢を先に求めておく（sepFrame は下で使う作業用のベクトルを書き換える）
   for (const d of debris) d.q ??= sepFrame(EVENTS[d.def.ev], d.def.air, new THREE.Quaternion());
   const C = _f3.copy(noseS).multiplyScalar(vehicle.focusY(config));
@@ -583,7 +585,16 @@ function placeDebris(inside, overview) {
         if (t <= p.tEnd) {
           p.stateAt(t, _sy);
           const alt = Math.hypot(_sy[0], _sy[1], _sy[2]) - R_EARTH;
-          if (!(def.burn && alt < def.burn && t > tSep + 60)) pos = _f4.set(_sy[0] - y[0], _sy[2] - y[2], -(_sy[1] - y[1])).add(C);
+          pos = _f4.set(_sy[0] - y[0], _sy[2] - y[2], -(_sy[1] - y[1])).add(C);
+          if (def.part === 'esm') {
+            if (pos.lengthSq() <= DEBRIS_FAR * DEBRIS_FAR) {
+              const origin = _f1.copy(pos);
+              if (inside) origin.sub(C);
+              const velocity = _f2.set(_sy[3], _sy[5], -_sy[4]);
+              esmGlow.set(origin, velocity, alt, t - d.burnTime, localCamera.position);
+            }
+            if (t >= d.burnTime) pos = null;
+          } else if (def.burn && alt < def.burn && t > tSep + 60) pos = null;
         }
       }
       if (pos && pos.lengthSq() > DEBRIS_FAR * DEBRIS_FAR) pos = null;
@@ -689,7 +700,8 @@ function build3d() {
   cockpit.group.visible = false;
   debrisGroup = new THREE.Group();
   plasma = new Plasma();
-  localScene.add(vehicle.group, site.group, cockpit.group, debrisGroup, plasma.group);
+  esmGlow = new EsmGlow();
+  localScene.add(vehicle.group, site.group, cockpit.group, debrisGroup, plasma.group, esmGlow.group);
   if (Models.createLocalLighting) {
     lighting = Models.createLocalLighting();
     localScene.add(lighting.group);
@@ -917,7 +929,7 @@ function close() {
   S.mission = null;
   engine.localActive = false;
   // 近景のシーンは地表モードの地面も使うので、機体・発射台・機内は隠しておく
-  for (const o of [vehicle, site, cockpit, plasma]) if (o) o.group.visible = false;
+  for (const o of [vehicle, site, cockpit, plasma, esmGlow]) if (o) o.group.visible = false;
   if (debrisGroup) debrisGroup.visible = false;
   (lighting?.group ?? fallbackSun).visible = false;
   sky.mesh.visible = false;

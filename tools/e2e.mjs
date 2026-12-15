@@ -140,6 +140,17 @@ const SCENES = [
       const m = s.missionView;
       return m && m.bank !== null && Math.sign(m.bank) === -m.side && Math.abs(m.bank) > 10 && m.step === '機体を反対へ傾ける' ? null : `再突入 ${JSON.stringify(m)}`;
     } },
+  { name: 'mission-esm', what: 'アルテミス II: 再突入で光るサービスモジュールを外から見る', query: '?mission=at&mpause=1&mcam=chase&maz=3.14&mel=0.3&mzoom=1200&t=2026-04-10T23:54:25Z', wait: 9000,
+    check: s => {
+      const g = s.missionView?.esmGlow;
+      return g?.inFrame && g.level > 0.003 && g.sprites > 0 && s.missionView.debris.esm ? null : `ESM の光 ${JSON.stringify(s.missionView)}`;
+    } },
+  { name: 'mission-esm-breakup', what: 'アルテミス II: サービスモジュールの分解後、尾を引いて散る破片', query: '?mission=at&mpause=1&mcam=chase&maz=3.14&mel=0.3&mzoom=1200&t=2026-04-10T23:54:32Z', wait: 9000,
+    check: s => {
+      const g = s.missionView?.esmGlow;
+      // 分解前は本体の光の板 7 枚だけ。分解後は本体が消え、破片の列が出る。
+      return g?.inFrame && g.sprites > 7 && !s.missionView.debris.esm ? null : `ESM の破片 ${JSON.stringify(s.missionView)}`;
+    } },
   // 再突入の光（js/mission/plasma.js）: 大気に入って 約 70 秒、いちばん強く光るあたり。外から（シールドが橙に照らされる）と、
   // パイロットの席から（窓の外が光る。目のそばの板は機内を塗りつぶすので出さない）
   { name: 'mission-plasma', what: 'アルテミス II: 再突入の光（外から。耐熱シールドの前の光と、後ろへ引く尾）', query: '?mission=entry&mdt=160&mpause=1', wait: 9000,
