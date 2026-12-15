@@ -176,10 +176,10 @@ const SPIRAL_GLSL = /* glsl */`
     }
     return vec2(arms, lane);
   }
-  // 塵の筋の濃さ（0〜1）。長いかたまりで途切れさせ（細かく途切れさせると、輪に沿った破線に見える）、
-  // 中心の膨らみの近くでは弱める
+  // 塵の筋の濃さ（0〜1）。長いかたまりで途切れさせ（細かく途切れさせると、輪に沿った破線に見える。中心の側の
+  // 短い腕では特に目立つので、途切れの大きさは 0.6 kpc ほどにする）、中心の膨らみの近くでは弱める
   float dustLane(vec2 g, float lane) {
-    return clamp(lane, 0.0, 1.0) * smoothstep(0.34, 0.6, fbm(vec3(g * 2.8, 3.1))) * smoothstep(1.5, 4.0, length(g));
+    return clamp(lane, 0.0, 1.0) * smoothstep(0.34, 0.6, fbm(vec3(g * 1.6, 3.1))) * smoothstep(2.5, 5.0, length(g));
   }
 `;
 
