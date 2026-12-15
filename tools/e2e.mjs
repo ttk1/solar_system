@@ -276,9 +276,9 @@ const SCENES = [
   { name: 'iss-chase', what: 'ISS: 外から（昼の側。機体・太陽電池パドルの向き・影、地球の縁）', query: '?iss=1&t=2026-06-21T03:44:00Z', wait: 12000,
     check: s => (s.iss?.camera === 'chase' && /日なた/.test(s.iss.telemetry) && /実績/.test(s.iss.telemetry) && !s.running
       ? null : `ISS の表示 ${JSON.stringify(s.iss)}・再生 ${s.running}`) },
-  { name: 'iss-2012', what: 'ISS: 2012 年の構成（iss-chase と同じ視点。後から足された iROSA・BEAM・ナウカなどが無い）', query: '?iss=1&t=2012-06-21T03:44:00Z', wait: 12000,
-    check: s => (s.iss?.camera === 'chase' && s.time.startsWith('2012-06-21') && /実績/.test(s.iss.telemetry) && !s.running
-      ? null : `ISS の表示 ${JSON.stringify(s.iss)}・日時 ${s.time}・再生 ${s.running}`) },
+  { name: 'iss-2012', what: 'ISS: 2012 年の構成（iss-chase と同じ視点。後から足された iROSA・BEAM・ナウカなどが無い）。共有リンクの速さ（speed）も戻る', query: '?iss=1&t=2012-06-21T03:44:00Z&speed=-5', wait: 12000,
+    check: s => (s.iss?.camera === 'chase' && s.time.startsWith('2012-06-21') && /実績/.test(s.iss.telemetry) && !s.running && s.speedLog === -5
+      ? null : `ISS の表示 ${JSON.stringify(s.iss)}・日時 ${s.time}・再生 ${s.running}・速さ ${s.speedLog}`) },
   { name: 'iss-night-moon', what: 'ISS: 満月の夜の側（外から見下ろす。月明かりの地表と雲、雲の下の街の灯り）', query: '?iss=1&t=2026-06-30T00:30:00Z&icam=chase&iel=0.8', wait: 12000,
     check: s => (s.iss?.camera === 'chase' && /地球の影/.test(s.iss.telemetry) && s.moonPhase < 20
       ? null : `ISS の表示 ${JSON.stringify(s.iss)}・位相角 ${s.moonPhase}`) },
@@ -365,8 +365,9 @@ const SCENES = [
   { name: 'galaxy-trail-noarrow', what: '銀河公転の軌跡:「進む向きの矢印」を切ると、矢印と名前が消える', query: '?t=2026-12-13T00:00Z&jump=1&play=1', wait: 8000,
     before: () => { document.getElementById('optGalaxy').click(); document.getElementById('optGalaxyArrow').click(); },
     check: s => (s.galaxyArrow ? '切ったのに、進む向きの矢印が出ている' : null) },
-  { name: 'galaxy-helio', what: '銀河スケール: 太陽圏とボイジャー（縮尺の物差しつき）', query: '?gx=scale&gstage=helio', wait: 3000,
-    check: s => (s.galaxy?.mode === 'scale' && s.galaxy.stage === 'helio' ? null : `銀河の表示 ${JSON.stringify(s.galaxy)}`) },
+  { name: 'galaxy-helio', what: '銀河スケール: 太陽圏とボイジャー（縮尺の物差しつき）。共有リンクの形（日時つき）で開く', query: '?t=2031-07-04T09:30:15Z&gx=scale&gstage=helio', wait: 3000,
+    // 銀河の表示の間は太陽系の時間が進まないので、日時はすぐ移っていること（早送りが残らない）
+    check: s => (s.galaxy?.mode === 'scale' && s.galaxy.stage === 'helio' && !s.jumping && s.time.startsWith('2031-07-04T09:30:15') ? null : `銀河の表示 ${JSON.stringify(s.galaxy)}、移動中 ${s.jumping}、日時 ${s.time}`) },
   { name: 'galaxy-journey', what: '銀河スケール: 「天の川銀河」を押す → 惑星の軌道から銀河全体まで引く', query: '?gx=scale', wait: 25000,
     before: () => document.querySelector('#galaxyStages button[data-stage=galaxy]').click(),
     check: s => (s.galaxy?.stage === 'galaxy' ? null : `銀河の表示 ${JSON.stringify(s.galaxy)}`) },

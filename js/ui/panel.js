@@ -413,7 +413,9 @@ function applyUrl() {
       return;
     }
     // jump=1 は、途中の動きを見せずにすぐ移る（確認用）
-    if (qp.get('jump') === '1') { app.jumpTo(target, { instant: true }); app.setRunning(qp.get('play') === '1'); after(); return; }
+    // 銀河スケールから作ったリンク（gx）も、すぐ移る。銀河の表示の間は太陽系の時間を進めないので、早送りで移ると、
+    // 銀河の表示の間ずっと移動が終わらず、太陽系へ戻ってから早送りが始まる（もう一度共有しても、日時がずれる）
+    if (qp.get('jump') === '1' || qp.has('gx')) { app.jumpTo(target, { instant: true }); app.setRunning(qp.get('play') === '1'); after(); return; }
     toast('共有された日時へ移動します');
     app.jumpTo(target, { onArrive: () => { app.setRunning(false); after(); } });
   };

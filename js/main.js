@@ -137,7 +137,7 @@ window.__app = {
   state: () => ({
     bodies: BODIES.length, comets: COMETS.length,
     time: new Date(simToUnixMs(app.sys.t)).toISOString(),
-    running: app.S.running, surface: app.S.surface, focus: app.S.focus, hdr: app.engine.hdr,
+    running: app.S.running, speedLog: round(app.S.speedLog, 100), surface: app.S.surface, focus: app.S.focus, hdr: app.engine.hdr,
     jumping: !!app.S.jump, searching: !!app.S.search,
     look: { yaw: Math.round(app.S.yaw * 180 / Math.PI), pitch: Math.round(app.S.pitch * 180 / Math.PI), fov: app.S.fov, cameraFov: app.engine.camera.fov },
     mission: mission.active,

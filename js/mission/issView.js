@@ -647,7 +647,8 @@ function activate(o = {}) {
     app.jumpTo(now >= R.start && now <= R.end ? now : R.predictedFrom, { instant: true });
     toast(`軌道のデータのある範囲（${fmtDay(R.start)} 〜 ${fmtDay(R.end)}）へ移りました`, 6000);
   }
-  app.setSpeedLog(SPEED_REAL);
+  // 速さ: 共有リンクの指定があれば、ISS の上限（MAX_SPEED_LOG）の中で戻す。無ければ実時間
+  app.setSpeedLog(o.speedLog != null ? Math.min(MAX_SPEED_LOG, o.speedLog) : SPEED_REAL);
   app.setRunning(!o.pause, 1);
   bodies.place(sys);
   compute(true);
@@ -856,7 +857,8 @@ export function initIss() {
     const tMs = qp.has('t') ? Date.parse(qp.get('t')) : NaN;
     const t = Number.isFinite(tMs) && Math.abs(unixMsToSim(tMs)) < 200 * YEAR ? unixMsToSim(tMs) : app.nowSim();
     const goTo = ['rise', 'set', 'pass'].includes(qp.get('igo')) ? qp.get('igo') : null;
-    start({ t, cam: qp.get('icam'), lamp: qp.get('ilamp'), pause: qp.has('t') && qp.get('play') !== '1' && !goTo, go: goTo }).then(() => {
+    // 速さ（speed）は js/ui/panel.js が範囲を切って S.speedLog に入れてある
+    start({ t, speedLog: qp.has('speed') ? S.speedLog : null, cam: qp.get('icam'), lamp: qp.get('ilamp'), pause: qp.has('t') && qp.get('play') !== '1' && !goTo, go: goTo }).then(() => {
       if (!active) return;
       const az = num('iaz', -1e3, 1e3), el = num('iel', -1.45, TILT_MAX), z = num('izoom', 12, DIST_MAX);
       if (cam === 'chase') {
