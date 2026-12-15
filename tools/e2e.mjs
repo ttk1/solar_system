@@ -17,6 +17,10 @@
 //   --jobs N                N 個の場面を並べて回す（1〜8、既定 3）。止めた場面は、カメラと絵の中心が止まってから撮る（1 つずつ回した時と同じ絵になるように）
 //   --still                 撮った後も 20 コマ描かせて撮り直し、絵が変わらないかを最後に出す（撮る時の決め方を確かめる時に）
 //   --max-wait ミリ秒       場面の決まった待ち（wait）を、この長さまでに縮める（待ちを見直す時に。絵は shotdiff.mjs で前と比べる）
+//   --watch                 1 つの場面（--only か --shot で 1 つ選ぶ）を撮った後、ブラウザを開いたまま、リポジトリのファイルが変わるたびに
+//                           開き直して撮り直す（1 つの場面を詰める時に。速くはならない: 時間のほとんどはコマの描画。撮り直しの手間を省く）。
+//                           止め方: shots/.watch-stop を置く（コンテナの外から。docker の側を止めても、中は止まらない）か、
+//                           20 分ファイルが変わらない・1 回の撮影が 5 分で終わらない時に終わる。--still とは一緒に使えない
 //
 // 確かめること（どの場面でも）: ページが「準備完了」（<html data-ready="1">）になる、コンソールにエラー・警告が無い、
 // CSP 違反が無い、このサーバー以外への通信が無い。場面ごとの check は、ページの中の window.__app を読んで判定する。
@@ -25,7 +29,7 @@
 // （1 秒に数コマ）、fps はここでは測れない。見た目は、撮った絵を人（か Claude の Read ツール）が見て確かめる。
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { access, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -430,6 +434,7 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--list') opt.list = true;
   else if (a === '--state') opt.state = true;
   else if (a === '--still') opt.still = true;
+  else if (a === '--watch') opt.watch = true;
   else if (a === '--max-wait') { opt.maxWait = Number(next()); if (!(opt.maxWait >= 0)) { console.error('--max-wait はミリ秒（0 以上）'); process.exit(2); } }
   else if (a === '--jobs') { opt.jobs = Number(next()); if (!Number.isInteger(opt.jobs) || opt.jobs < 1 || opt.jobs > 8) { console.error('--jobs は 1〜8'); process.exit(2); } }
   else { console.error(`不明な引数: ${a}`); process.exit(2); }
@@ -630,10 +635,12 @@ async function stillCheck(b, scene, shot) {
   if (d.overPct > 0) await writeFile(join(SHOTS, `${scene.name}-later.png`), Buffer.from(later, 'base64'));
 }
 
-async function runScene(chromiumPath, scene) {
-  const t0 = Date.now();
+/**
+ * 開いてあるブラウザ b で場面を開き、撮って判定する。返すのは、だめだった理由の列と、準備・撮るまでの時間。
+ * コンソールと通信は、p0・r0 番目から後を見る（ふだんは開いた時から全部。--watch の 2 回目からは、その回に増えた分だけ）
+ */
+async function shootScene(b, scene, { p0 = 0, r0 = 0 } = {}) {
   let bootMs = 0, settleMs = 0;
-  const b = await openBrowser(chromiumPath, scene.size ?? opt.size);
   const failures = [];
   try {
     const open = async (query, shared = false) => {
@@ -673,14 +680,21 @@ async function runScene(chromiumPath, scene) {
     if (opt.still) await stillCheck(b, scene, data);
   } catch (e) {
     failures.push(`例外: ${e.message}`);
-  } finally {
-    // 途中で例外になった時も、コンソールと通信を集める（読み込みのエラーが原因のことがある）
-    const bad = b.problems.filter(p => !EXPECTED.test(p));
-    for (const p of bad) failures.push(`コンソール: ${p.slice(0, 600)}`);
-    const outside = b.requests.filter(u => !u.startsWith(ORIGIN) && !u.startsWith('data:') && !u.startsWith('blob:') && u !== 'about:blank');
-    for (const u of outside) failures.push(`外部への通信: ${u}`);
-    await b.close();
   }
+  // 途中で例外になった時も、コンソールと通信を集める（読み込みのエラーが原因のことがある）
+  const bad = b.problems.slice(p0).filter(p => !EXPECTED.test(p));
+  for (const p of bad) failures.push(`コンソール: ${p.slice(0, 600)}`);
+  const outside = b.requests.slice(r0).filter(u => !u.startsWith(ORIGIN) && !u.startsWith('data:') && !u.startsWith('blob:') && u !== 'about:blank');
+  for (const u of outside) failures.push(`外部への通信: ${u}`);
+  return { failures, bootMs, settleMs };
+}
+
+async function runScene(chromiumPath, scene) {
+  const t0 = Date.now();
+  const b = await openBrowser(chromiumPath, scene.size ?? opt.size);
+  let r;
+  try { r = await shootScene(b, scene); } finally { await b.close(); }
+  const { failures, bootMs, settleMs } = r;
   const sec = ((Date.now() - t0) / 1000).toFixed(1);
   // 並べて回すと、ほかの場面の出力と混ざらないよう、1 場面ぶんを 1 回で書く
   if (failures.length) {
@@ -691,10 +705,80 @@ async function runScene(chromiumPath, scene) {
   return failures.length === 0;
 }
 
+/** --watch で見るファイル（ページが読むものだけ）。変わったかは、大きさと更新時刻で見る */
+const WATCHED = ['index.html', 'css', 'js', 'vendor', 'data', 'textures', 'tools/dev'];
+async function snapshotFiles() {
+  const m = new Map();
+  for (const top of WATCHED) {
+    const base = join('/work', top);
+    let names;
+    try { names = (await stat(base)).isDirectory() ? (await readdir(base, { recursive: true })).map(n => join(base, n)) : [base]; } catch { continue; }
+    for (const f of names) {
+      try { const s = await stat(f); if (s.isFile()) m.set(f, `${s.size}:${s.mtimeMs}`); } catch { /* 消えた */ }
+    }
+  }
+  return m;
+}
+const changedFiles = (a, b) => [...new Set([...a.keys(), ...b.keys()])].filter(f => a.get(f) !== b.get(f)).map(f => f.slice('/work/'.length));
+
+async function watchScene(chromiumPath, scene) {
+  const STOP = join(SHOTS, '.watch-stop'), IDLE_MS = 20 * 60_000;
+  await rm(STOP, { force: true });
+  // 1 回の撮影の上限（ページが応答しなくなっても、ここで終わる。止まったままコンテナが残らないように）
+  const SHOT_MAX_MS = 5 * 60_000;
+  const stopRequested = async () => {
+    if (!(await stat(STOP).then(() => true, () => false))) return false;
+    await rm(STOP, { force: true });
+    console.log('止めました（.watch-stop）');
+    return true;
+  };
+  const b = await openBrowser(chromiumPath, scene.size ?? opt.size);
+  try {
+    for (let n = 1; ; n++) {
+      const t0 = Date.now();
+      // 比べる基準は、撮る前に取る（撮っている間に保存された変更も、次の撮り直しに拾う）
+      let before = await snapshotFiles();
+      // 前のページの「準備完了」を拾わないよう、空のページを挟む
+      if (n > 1) await b.cdp.send('Page.navigate', { url: 'about:blank' });
+      const since = n > 1 ? { p0: b.problems.length, r0: b.requests.length } : {};
+      const r = await Promise.race([shootScene(b, scene, since), sleep(SHOT_MAX_MS).then(() => null)]);
+      if (!r) { console.log(`撮影が ${SHOT_MAX_MS / 60_000} 分で終わらないので、止めます`); return; }
+      const { failures, bootMs, settleMs } = r;
+      const head = `${n} 回目 ${failures.length ? 'NG' : 'OK'}  ${scene.name}（${((Date.now() - t0) / 1000).toFixed(1)} 秒。うちページの準備 ${(bootMs / 1000).toFixed(1)}・撮るまで ${(settleMs / 1000).toFixed(1)}）→ shots/${scene.name}.png`;
+      console.log([head, ...failures.map(f => `      ${f}`)].join('\n'));
+      console.log('ファイルが変わるのを待っています（止めるには shots/.watch-stop を置く）');
+      for (const idle0 = Date.now(); ;) {
+        let now = await snapshotFiles();
+        if (changedFiles(before, now).length) {
+          // 書き終わるまで待つ（続けて変わる間は待ち足す。その間も、止める知らせは見る）
+          for (let prev = now; ; prev = now) {
+            await sleep(400);
+            if (await stopRequested()) return;
+            now = await snapshotFiles();
+            if (!changedFiles(prev, now).length) break;
+          }
+          console.log(`変わったファイル: ${changedFiles(before, now).slice(0, 8).join(', ')}`);
+          break;
+        }
+        await sleep(500);
+        if (await stopRequested()) return;
+        if (Date.now() - idle0 > IDLE_MS) { console.log('20 分変わらなかったので終わります'); return; }
+      }
+    }
+  } finally { await b.close(); }
+}
+
 await mkdir(WORK, { recursive: true });
 const server = createStaticServer('/work');
 await new Promise(resolve => server.listen(PORT, '127.0.0.1', resolve));
 const chromiumPath = await findChromium();
+if (opt.watch) {
+  if (scenes.length !== 1) { console.error(`--watch は場面を 1 つだけ選ぶ（--only か --shot で。いまは ${scenes.length} 個）`); process.exit(2); }
+  if (opt.still) { console.error('--watch と --still は一緒に使えない'); process.exit(2); }
+  await watchScene(chromiumPath, scenes[0]);
+  server.close();
+  process.exit(0);
+}
 // 場面を opt.jobs 個ずつ並べて回す（Chromium は場面ごとに別。待つ場面が長いものから始めて、終わりの待ちを減らす）
 const t0 = Date.now();
 const queue = opt.jobs > 1 ? [...scenes].sort((a, b) => (b.wait ?? 1500) - (a.wait ?? 1500)) : [...scenes];
