@@ -202,10 +202,15 @@ export function createIss() {
   // ---- 米国側の与圧モジュール（前後の列）----
   // （隣とつながる端はふたを付けず、横に付くモジュールへの口を開ける。船内から、ハッチの向こうが見えるように）
   const PORT = 1.5 * Math.PI, STBD = 0.5 * Math.PI;
-  pod(P, 'x', ...X.destiny, 2.135, Y0, 0, { cap0: false, cap1: false });     // デスティニー（直径 14 ft = 4.27 m）
-  pod(P, 'x', ...X.harmony, 2.135, Y0, 0, { tile: 3.55, cap0: false, holes: [{ h: HARMONY_X, th: PORT }, { h: HARMONY_X, th: STBD }] });   // ハーモニー（14 ft）
-  pod(P, 'x', ...X.unity, 2.135, Y0, 0, { tile: 4.45, cone: 0.6, cap1: false, holes: [{ h: UNITY_X, th: PORT }] });                       // ユニティ（14 ft）
-  for (const x of [X.unity[0], ...X.destiny, X.harmony[1]]) band(DK, 'x', x, 1.12, Y0, 0, 0.1);
+  // 前後に並ぶモジュールどうしの継ぎ目は、端の円錐を浅く（端の半径 JOINT_R）して、細い溝でつなぐ（写真 iss060e007002 では、
+  // 隣り合うモジュールは浅い円錐の肩で突き合わさる。前は半径 1.1 m までくびれていて、深い溝の向こうに背景が透けて見えた）。
+  // 結合アダプター（PMA）と、横に付くモジュールの口は、前のまま 1.1 m
+  const JOINT_R = 1.6;
+  pod(P, 'x', ...X.destiny, 2.135, Y0, 0, { cap0: false, cap1: false, end0: JOINT_R, end1: JOINT_R });     // デスティニー（直径 14 ft = 4.27 m）
+  pod(P, 'x', ...X.harmony, 2.135, Y0, 0, { tile: 3.55, cap0: false, end0: JOINT_R, holes: [{ h: HARMONY_X, th: PORT }, { h: HARMONY_X, th: STBD }] });   // ハーモニー（14 ft）
+  pod(P, 'x', ...X.unity, 2.135, Y0, 0, { tile: 4.45, cone: 0.6, cap1: false, end1: JOINT_R, holes: [{ h: UNITY_X, th: PORT }] });                       // ユニティ（14 ft）
+  for (const x of [X.unity[0], X.harmony[1]]) band(DK, 'x', x, 1.12, Y0, 0, 0.1);
+  for (const x of X.destiny) band(DK, 'x', x, JOINT_R + 0.01, Y0, 0, 0.07);
   for (const x of [-1.2, 2.7]) band(T, 'x', x, 2.15, Y0, 0, 0.04);
   const along = axisMatrix('x', Y0, 0), diagonal = [0.79, 2.36, 3.93, 5.50];
   // 床の窓、四方の口、きぼうの端の窓とキューポラのまわりには張り出さない。
