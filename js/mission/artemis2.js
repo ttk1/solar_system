@@ -360,10 +360,14 @@ export function ascentVehicle(s) { return slsAt(s); }
  *   bank は record を渡した時だけ: [時刻, バンク角 rad] の列（0 = 揚力が真上、正 = 大気に対する進行方向の右へ傾ける。
  *   誘導していない間は NaN）
  */
-const ENTRY_CLIMB = 40;     // 前半に保つ高度の変化 [m/s]（浅く上る）
+// 前半に保つ高度の変化 [m/s]（浅く上る）。バンク角は 15°/s までしか回れないので、揚力を真上から下へ回すのに
+// 6〜12 秒かかる。そのぶん早く（まだ降りている間に）回し始めるよう、目標を低めにしてある（40 m/s では、回り
+// 終わるまでに上へ持ち上がりすぎ、解が大気から跳ね返る寸前の所へ移って、求解が収束しなかった）
+const ENTRY_CLIMB = 20;
 const ENTRY_LD = 0.27;      // 揚抗比
 const ENTRY_ROLL_RATE = 15 * DEG;   // バンクの切り替えの速さ [rad/s]（アルテミス I の実績。docs/mission.md の「再突入の誘導」）
 const ENTRY_BLEND = 10;     // 前半から後半へ移る時間 [s]
+const ENTRY_TRACK = 1.0;    // バンク角が指令を追う時定数 [s]（差が小さい所。推定）
 // パラシュート。NASA「NASA Answers Your Most Pressing Artemis II Questions」
 // （https://www.nasa.gov/missions/nasa-answers-your-most-pressing-artemis-ii-questions/）の計画:
 // 「Around 22,000 feet in altitude, the drogue parachutes will deploy」「At around 6,000 feet, the drogues will
@@ -378,22 +382,30 @@ const BETA_MAIN = 5.0;      // 主パラシュートの下。海面での終端�
 const DROGUE_SPAN = 1600;   // 減速用が開ききるまでに降りる高さ [m]（推定）
 const MAIN_SPAN = 400;      // 主パラシュートが開ききるまでに降りる高さ [m]（推定。段階的に開く間の 約 15 秒）
 export function flyEntry(eph, t0, y0, record, guide = { until: 135, g: 4, side: 1, rev: [] }) {
-  const y = Float64Array.from(y0);
+  // 状態: 位置 3・速度 3 と、実際に傾けているバンク角 y[6]（NaN = まだ誘導していない）。
+  // 縦の誘導の指令は、揚力を真上から真下へ移す所で 1 秒に 30° を超えて変わるが、機体はそれより速くは回れない。
+  // そこでバンク角を状態として一緒に積分し、指令を ENTRY_ROLL_RATE を超えない速さで追わせる（差が小さい所では
+  // 時定数 ENTRY_TRACK の 1 次遅れ。tanh でなめらかにつなぐ。刻みごとに角度を区切ると、誘導の変数に対する
+  // 着水地点が刻みの幅で折れ曲がり、求解が収束しない）
+  const y = new Float64Array(7); y.set(Array.from(y0).slice(0, 6)); y[6] = NaN;
   const pole = earthPole(t0, [0, 0, 0]), w = 7.2921159e-5;
   const vRel = [0, 0, 0], up = [0, 0, 0], lift = [0, 0, 0], side = [0, 0, 0];
   const rev = guide.rev ?? [], side0 = guide.side ?? 1;
-  let peakG = 0, bankNow = 0;
-  // 時刻 tt で傾けている向き [rad、−π〜π]。cmd はバンク角の大きさ（0〜π）。切り替えの最中は、近い側
-  // （cmd が 90° より小さければ揚力が真上を向く側、大きければ真下を向く側）を回って反対の側へ移る
-  const bankAt = (tt, cmd) => {
-    const s = tt - t0;
-    let sgn = side0, last = -Infinity;
-    for (const r of rev) if (s >= r) { sgn = -sgn; last = r; }
-    const turned = ENTRY_ROLL_RATE * (s - last);
-    if (!(turned < 2 * Math.PI)) return sgn * cmd;
-    if (cmd <= Math.PI / 2) return -sgn * Math.max(cmd - turned, -cmd);
-    const a = Math.min(cmd + turned, 2 * Math.PI - cmd);
-    return -sgn * (a > Math.PI ? a - 2 * Math.PI : a);
+  let peakG = 0, bankNow = 0, bankCmd = NaN;
+  const wrapPi = a => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+  // 時刻 tt に傾けたい側（+1 = 右、−1 = 左）。guide.rev の時刻（突入からの秒）ごとに入れ替わる
+  const sideAt = tt => {
+    let sgn = side0;
+    for (const r of rev) if (tt - t0 >= r) sgn = -sgn;
+    return sgn;
+  };
+  // 傾けている角度 phi から指令 cmd へ回る量。同じ側なら差のまま。反対の側へ移る時（バンクの切り替え）は、
+  // いま揚力が上を向いていれば真上を、下を向いていれば真下を通る（近い側を回る。アルテミス I の実績と同じ）。
+  // 回る向きを指令の大きさで決めると、大きさが 90° をまたぐたびに向きが入れ替わり、遅れている時に逆へ回る
+  const turnTo = (phi, cmd) => {
+    const e = cmd - phi;
+    if (cmd * phi >= 0 || Math.abs(phi) < Math.PI / 2) return e;
+    return e - 2 * Math.PI * Math.sign(e);
   };
   const lerp = (a, b, x) => a + (b - a) * Math.max(0, Math.min(1, x));
   const extra = (tt, yy, acc) => {
@@ -421,7 +433,7 @@ export function flyEntry(eph, t0, y0, record, guide = { until: 135, g: 4, side: 
     const hold = (sinkEq - d * v) / 150;
     // 誘導は、極超音速の間だけ（減速用パラシュートを開く前）。それより後は揚力を数えない
     let lv = 0, ll = 0;
-    bankNow = NaN;           // 誘導していない間
+    bankNow = NaN; bankCmd = NaN;   // 誘導していない間
     if (h > CHUTE_DROGUE && v > 600) {
       // 前半（guide.until 秒まで）: 高度の変化を ENTRY_CLIMB に保つ（引き起こして、浅く上る）
       // 後半: 減速を guide.g に保つ。切り替えは ENTRY_BLEND 秒かけてなめらかに（積分の刻みの途中で
@@ -429,7 +441,8 @@ export function flyEntry(eph, t0, y0, record, guide = { until: 135, g: 4, side: 
       const wHold = Math.max(0, Math.min(1, (tt - t0 - guide.until) / ENTRY_BLEND + 0.5));
       let ld = (1 - wHold) * ((guide.climb ?? ENTRY_CLIMB) - d * v) / 150 + wHold * (1.5 * (drag / want - 1) + hold);
       ld = Math.max(-ENTRY_LD, Math.min(ENTRY_LD, ld));
-      bankNow = bankAt(tt, Math.acos(ld / ENTRY_LD));
+      bankCmd = sideAt(tt) * Math.acos(ld / ENTRY_LD);
+      bankNow = Number.isNaN(yy[6]) ? bankCmd : wrapPi(yy[6]);
       // 誘導の終わり（秒速 600 m）へ向けて、揚力を 100 m/s かけて抜く（同じく、段をつけない）
       const fade = Math.min(1, (v - 600) / 100);
       lv = fade * ENTRY_LD * Math.cos(bankNow); ll = fade * ENTRY_LD * Math.sin(bankNow);
@@ -438,9 +451,32 @@ export function flyEntry(eph, t0, y0, record, guide = { until: 135, g: 4, side: 
     const g = drag * Math.hypot(1, lv, ll) / G0;
     if (g > peakG) peakG = g;
   };
+  // 7 つの量（位置・速度・バンク角）を進める RK4
+  const K = [0, 1, 2, 3].map(() => new Float64Array(7)), Yt = new Float64Array(7), ga = [0, 0, 0], ea = [0, 0, 0];
+  const deriv = (tt, yy, out) => {
+    gravity(eph, tt, yy, ga);
+    ea[0] = ea[1] = ea[2] = 0; extra(tt, yy, ea);
+    out[0] = yy[3]; out[1] = yy[4]; out[2] = yy[5];
+    out[3] = ga[0] + ea[0]; out[4] = ga[1] + ea[1]; out[5] = ga[2] + ea[2];
+    out[6] = Number.isNaN(bankCmd) || Number.isNaN(yy[6]) ? 0
+      : ENTRY_ROLL_RATE * Math.tanh(turnTo(wrapPi(yy[6]), bankCmd) / (ENTRY_ROLL_RATE * ENTRY_TRACK));
+  };
   let t = t0;
+  const step = dt => {
+    deriv(t, y, K[0]);
+    for (let i = 0; i < 7; i++) Yt[i] = y[i] + 0.5 * dt * K[0][i];
+    deriv(t + 0.5 * dt, Yt, K[1]);
+    for (let i = 0; i < 7; i++) Yt[i] = y[i] + 0.5 * dt * K[1][i];
+    deriv(t + 0.5 * dt, Yt, K[2]);
+    for (let i = 0; i < 7; i++) Yt[i] = y[i] + dt * K[2][i];
+    deriv(t + dt, Yt, K[3]);
+    for (let i = 0; i < 7; i++) y[i] += dt / 6 * (K[0][i] + 2 * K[1][i] + 2 * K[2][i] + K[3][i]);
+  };
   const bank = record ? [] : null, tmp = [0, 0, 0];
   const noteBank = () => { if (bank) { extra(t, y, tmp); bank.push([t, bankNow]); } };
+  // 誘導の始まりの角度は、その時の指令にそろえる（途中から誘導が始まる時も、刻みの始めに見る）
+  const startBank = () => { if (Number.isNaN(y[6])) { extra(t, y, tmp); if (!Number.isNaN(bankCmd)) y[6] = bankCmd; } };
+  startBank();
   if (record) record.push([t, y[0], y[1], y[2], y[3], y[4], y[5]]);
   noteBank();
   let drogueT = NaN, mainT = NaN;
@@ -448,8 +484,11 @@ export function flyEntry(eph, t0, y0, record, guide = { until: 135, g: 4, side: 
   const crossed = (level, h0, h1, ta) => (h0 >= level && h1 < level ? ta + (t - ta) * (h0 - level) / (h0 - h1) : NaN);
   while (norm(y) > R_EARTH && t < t0 + 3600) {
     const h = norm(y) - R_EARTH, ta = t;
-    const dt = (h > 60000 ? 1 : h > 3000 ? 0.5 : 0.25) * (guide.stepScale ?? 1);
-    rk4(eph, t, y, dt, extra);
+    // 刻みは全区間 0.25 秒。バンク角の指令は、揚力の上限と acos で折れ曲がる（回り始めの所）ので、粗い刻みでは
+    // RK4 の精度が落ちる（1 秒刻みだと、着水地点が細かい刻みの解から 約 3 km ずれた）
+    const dt = 0.25 * (guide.stepScale ?? 1);
+    startBank();
+    step(dt);
     t += dt;
     const h1 = norm(y) - R_EARTH;
     if (Number.isNaN(drogueT)) drogueT = crossed(CHUTE_DROGUE, h, h1, ta);
@@ -983,7 +1022,7 @@ export function* buildMission(sys) {
 // [ARB の長さ s, 推力の傾き rad, PRM の ΔV m/s, kick rad, A, B]
 export const LAUNCH_GUESS = [1166, 0.572, 46.8, 0.0215, 0.467, -0.00075];
 // 再突入の誘導の出発点 [浅く上る長さ s, 後半の減速 G]（総当たりで見た残差の地形から。解はこの近くに収束する）
-export const ENTRY_GUESS = [120, 3.4];
+export const ENTRY_GUESS = [126, 2.7];
 // 推力の較正: ここの簡単なモデル（SRB の推力曲線・操舵の損失）は実機より少し性能が高く出るので、3% 絞る。
 // SRB 分離の時の高度（約 50 km）と速度（約 1.3 km/s）が、公表されている実績に近くなる値
 const THRUST_CAL = 0.97;

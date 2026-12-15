@@ -359,6 +359,16 @@ test('帰還の機体の向き（entryAttitude）: バンクの切り替えよ�
   assert.ok(maxChuteOff < 0.01, `パラシュートの束が、大気に対する速度の逆から ${maxChuteOff}° ずれる`);
   // 速度の向きの変わる分（減速 約 3 G で、秒速 700〜2000 m なら 0.9〜2.5°/s）だけが、バンクに乗る
   assert.ok(maxExcess < 3, `再突入の間に、バンク角の変わる速さより ${maxExcess}°/s 速く回る`);
+  // バンク角そのものも、機体が回れる 15°/s を超えて変わらない（軌道の計算の側で上限を付けている。flyEntry の ENTRY_ROLL_RATE）
+  assert.ok(maxBank < 15.2, `再突入の間に、バンク角が ${maxBank}°/s で変わる`);
+  // 計算の記録（0.25 秒ごと）でも、隣どうしで直接確かめる（表示を 0.5 秒ごとに見るだけでは、1 刻みだけの超過を見逃す）
+  let maxRec = 0;
+  const rec = sp.bank;
+  for (let i = 1; i < rec.length; i++) {
+    if (Number.isNaN(rec[i][1]) || Number.isNaN(rec[i - 1][1])) continue;
+    maxRec = Math.max(maxRec, Math.abs(wrap(rec[i][1] - rec[i - 1][1])) / (rec[i][0] - rec[i - 1][0]) / DEG);
+  }
+  assert.ok(maxRec <= 15 + 1e-6, `軌道の計算の記録で、バンク角が ${maxRec}°/s で変わる`);
   // 吊られて傾いていく（28° を 15 秒）と振り子（±2°、16 秒）だけ
   assert.ok(maxChute < 3, `パラシュートの下で ${maxChute}°/s で回る`);
   assert.ok(maxWet < 0.01, `着水の後に ${maxWet}°/s で回る`);
