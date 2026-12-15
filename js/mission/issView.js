@@ -399,10 +399,19 @@ function goPlace(id) {
   head.az = p.az; head.tilt = p.tilt; head.fov = HEAD_FOV;
   markPlace();
 }
-/** いまいる場所（目にいちばん近い場所）。一覧の選択表示と、計器に使う */
+/**
+ * いまいる場所。一覧の選択表示と、計器に使う。範囲（zone）を持つ場所は、目がその中にいる時だけ選ぶ
+ * （分かれ道のそばでは、代表点への距離だけで選ぶと、隣の部屋の名前になることがある）。ほかは、目にいちばん近い場所
+ */
 function currentPlace() {
+  const inZone = places.find(p => p.zone?.containsPoint(eyeM));
+  if (inZone) return inZone;
   let best = places[0], bd = Infinity;
-  for (const p of places) { const d = p.eye.distanceToSquared(eyeM); if (d < bd) { bd = d; best = p; } }
+  for (const p of places) {
+    if (p.zone) continue;
+    const d = p.eye.distanceToSquared(eyeM);
+    if (d < bd) { bd = d; best = p; }
+  }
   return best;
 }
 function markPlace() {

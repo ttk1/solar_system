@@ -91,10 +91,13 @@ export function cabinLight(axisY, eye, layout) {
     };
   }
   const width = 1536, density = 42, pad = 4;
+  // 壁の明るさの上下の勾配を測る「上」: 軸の上の点と天井の向き。軸が天頂を向くモジュールを作る間だけ替える
+  let upBase = new THREE.Vector3(0, axisY, 0), upDir = new THREE.Vector3(0, 1, 0);
+  function setUp(base = new THREE.Vector3(0, axisY, 0), dir = new THREE.Vector3(0, 1, 0)) { upBase = base; upDir = dir; }
 
   // 中心 o、横向き ex、縦向き ey。面を作った直後に、対応する頂点の範囲を記録する。
   function panel(o, ex, ey, w, h, kind = 'wall') {
-    const p = { o, ex, ey, w, h, kind, normal: new THREE.Vector3().crossVectors(ex, ey),
+    const p = { o, ex, ey, w, h, kind, normal: new THREE.Vector3().crossVectors(ex, ey), upBase, upDir,
       nx: Math.ceil(w * density), ny: Math.ceil(h * density) };
     panels.push(p);
     return (b, start) => {
@@ -121,8 +124,9 @@ export function cabinLight(axisY, eye, layout) {
     // これは線形の照度。上に行くほど直接光が多く、下は床で散った光が主になる。
     const g = ctx.createLinearGradient(0, -h / 2, 0, h / 2);
     const base = corner ? 50 : end ? 64 : 70;
+    const y0 = d.subVectors(o, p.upBase).dot(p.upDir), ey0 = ey.dot(p.upDir);
     for (const t of [0, 1]) {
-      const y = o.y - axisY + (t - 0.5) * ey.y * h;
+      const y = y0 + (t - 0.5) * ey0 * h;
       const v = Math.round(base + 11 * y);
       g.addColorStop(t, 'rgb(' + v + ',' + v + ',' + (v + 2) + ')');
     }
@@ -263,5 +267,5 @@ export function cabinLight(axisY, eye, layout) {
     }
   }
   function setEarthLight(x) { earth.value = x; }
-  return { lamps, night, panel, shadow, bake, shade, install, setEarthLight, setCabinLight };
+  return { lamps, night, panel, shadow, bake, shade, install, setEarthLight, setCabinLight, setUp };
 }

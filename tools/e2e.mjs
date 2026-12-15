@@ -430,8 +430,12 @@ const SCENES = [
       requestAnimationFrame(f);
     },
     check: s => (s.iss?.place === 'node2' && s.iss.eye[0] > 5.1 && Math.abs(s.iss.eye[1] + 5) < 1e-6 && Math.abs(s.iss.eye[2]) < 1e-6 ? null : `進んでいない: ${JSON.stringify(s.iss)}`) },
-  { name: 'iss-kibo', what: 'ISS 船内: きぼう（奥の壁に、エアロックと 2 つの窓）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&iplace=jem', wait: 2000,
+  // 目は、船内保管室への分かれ道より奥に置く（代表点への距離だけで選ぶと、ここが「船内保管室」になっていた）
+  { name: 'iss-kibo', what: 'ISS 船内: きぼう（奥の壁に、エアロックと 2 つの窓）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&ieye=9.94,-5,-11.2&iaz=-1.57&iel=1.51', wait: 2000,
     check: s => (s.iss?.place === 'jem' ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
+  // 軸が天頂を向くモジュール。見下ろした口の先に、きぼうの床が見えること（外観のふたや外板で塞がれていないこと）は絵で見る
+  { name: 'iss-elm', what: 'ISS 船内: きぼうの船内保管室（収納のラックと袋。見下ろした口の先に、きぼうの床）', query: '?iss=1&t=2026-06-21T03:44:00Z&icam=inside&iplace=elm', wait: 2000,
+    check: s => (s.iss?.place === 'elm' && s.iss.eye[1] > -1 ? null : `ISS の表示 ${JSON.stringify(s.iss)}`) },
   // 船内灯を消した姿（共有リンクの ilamp=0）。点灯へ戻すスイッチは、切り替えの後のリンクで確かめる
   { name: 'iss-lab-dark', what: 'ISS 船内: デスティニーの消灯（画面・表示灯・奥のハーモニーの光だけが残る）', query: '?iss=1&ilamp=0&t=2026-06-21T03:44:00Z&icam=inside&iplace=lab', wait: 2000,
     check: s => (s.iss?.place === 'lab' && /ilamp=0/.test(s.share) ? null : `ISS の表示 ${JSON.stringify(s.iss)}・リンク ${s.share}`) },

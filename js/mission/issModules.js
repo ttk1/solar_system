@@ -1,4 +1,5 @@
-// ISS の船内: 米国側の結合部と実験棟の中（トランクウィリティ・ユニティ・デスティニー・ハーモニー・きぼう・コロンバス）。
+// ISS の船内: 米国側の結合部と実験棟の中（トランクウィリティ・ユニティ・デスティニー・ハーモニー・きぼう（船内実験室・
+// 船内保管室）・コロンバス）。
 //
 // Three.js の形状から手で組んである（外部のモデル・画像は使わない。模様は canvas に描く）。形は外観のモデル
 // （js/mission/issModel.js）の寸法に合わせてあり、同じ座標（+X = 進行方向、+Y = 天頂、+Z = 右舷、原点は中央のトラス）で作る。
@@ -32,10 +33,11 @@ const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
 /**
  * モジュールの向きの枠: o = 軸の上の基準の点、u = 軸の向き、w = 天頂、v = u × w（通路の断面の横の向き）。
- * at(s, a, b) は、軸に沿って s、横へ a、上へ b の点
+ * at(s, a, b) は、軸に沿って s、横へ a、上へ b の点。軸が天頂を向くモジュール（きぼうの船内保管室）では、
+ * 「上」（天井の面の向き）を w で渡す（u と直交すること）
  */
-function frame(o, u) {
-  const w = V(0, 1, 0), v = new THREE.Vector3().crossVectors(u, w);
+function frame(o, u, w = V(0, 1, 0)) {
+  const v = new THREE.Vector3().crossVectors(u, w);
   return { o, u, v, w, at: (s, a, b) => V(o.x + u.x * s + v.x * a + w.x * b, o.y + u.y * s + v.y * a + w.y * b, o.z + u.z * s + v.z * a + w.z * b) };
 }
 
@@ -1278,17 +1280,20 @@ export function createStationInterior() {
 
   // ---- きぼう（船内実験室。ハーモニーの左舷。軸は −Z）----
   const FK = frame(V(hx, Y0, 0), V(0, 0, -1));
+  let elmPort = null;           // 船内実験室の天井の、船内保管室への口
   {
     const s0 = -(L.kibo[1] - END), s1 = -(L.kibo[0] + END), r0 = s0 + 0.5, r1 = r0 + 6 * BAY;
     bulkhead(FK, s0, 'open', 1);
     aisle(FK, s0, r0, {});
-    // ラックは、床と前後の面に 6 台ずつ、天井に 5 台。天井の残りの所は、船内保管室への口（ここでは閉じたハッチ）
+    // ラックは、床と前後の面に 6 台ずつ、天井に 5 台。天井の残りの所は、船内保管室への口。開いた扉は、口より奥の
+    // 天井へ畳む（向きは推定）
     const e0 = r0 + 5 * BAY, e1 = L.elmS + 0.8;
     aisle(FK, r0, e0, { racks: { deck: [4, 1, 0, 5, 1], plus: [3, 0, 3, 3, 1], overhead: [2, 1, 2, 0, 1], minus: [1, 3, 3, 0, 3] } });
     aisle(FK, e0, r1, { racks: { deck: [4], plus: [0], minus: [3] }, faces: { overhead: null } });
     aisle(FK, r1, e1, { faces: { overhead: null } });
-    facePanel(FK, e0, e1, 'overhead', 'closed');
-    aisle(FK, e1, s1, {});
+    elmPort = facePanel(FK, e0, e1, 'overhead', 'open');
+    openDoor(FK, elmPort, 1);
+    aisle(FK, e1, s1, { bare: ['overhead'] });
     // 端の壁: まん中にエアロックの丸い扉、その両わきに丸い窓が 2 つ
     const o = FK.at(s1, 0, 0), ar = 0.42, wr = 0.2;
     const circ = (cx, cy, r) => roundedCircle(r, 48).map(([x, y]) => [cx + x, cy - y]);
@@ -1331,6 +1336,29 @@ export function createStationInterior() {
     }
   }
 
+  // ---- きぼうの船内保管室（船内実験室の天井の口の上。軸は天頂 +Y）----
+  // ラック 8 台（JAXA: 「8 つのラックを搭載することができます」「軌道上では主に保管庫として使用」）を、4 面に 2 台ずつ。
+  // 保管庫なので、ラックの絵は引き出し・布の覆い・袋を並べた面だけにし、上の区画の壁と端の壁にも袋を留める。
+  // 上の端は口の無い壁。中の並びと、どの面を「天井」とするかは推定（ここでは、船内実験室の奥（左舷）の側を天井にした）。
+  // ほかのモジュールの雑然さの並びを変えないよう、最後に作る
+  const FE = frame(V(hx, Y0, -L.elmS), V(0, 1, 0), V(0, 0, -1));
+  const elmS0 = L.elm[0] + END, elmS1 = L.elm[1] - END;
+  {
+    light.setUp(FE.o, FE.w);
+    const r0 = elmS0 + 0.3, r1 = r0 + 2 * BAY;
+    bulkhead(FE, elmS0, 'open', 1);
+    tunnel(elmPort.o, FE.at(elmS0, 0, 0), elmPort.ex, elmPort.ey);
+    aisle(FE, elmS0, r0, {});
+    aisle(FE, r0, r1, { racks: { deck: [5, 0], plus: [2, 5], overhead: [0, 2], minus: [5, 2] } });
+    aisle(FE, r1, elmS1, {});
+    bulkhead(FE, elmS1, null);
+    for (const [a, b] of [[-0.42, 0.38], [0.38, 0.4], [-0.4, -0.42], [0.42, -0.36]]) {
+      cargo(FE.at(elmS1, a, b), FE.v, FE.w, FE.u.clone().negate(), 0.5, 0.45, 0.3);
+    }
+    for (const [f, shift] of [[0, -0.3], [2, 0.25], [4, 0.1], [6, -0.2]]) bag(FE, (r1 + elmS1) / 2, f, [0.55, 0.45, 0.28], shift);
+    light.setUp();
+  }
+
   // 写真から場所を決めた機器と袋を優先し、残りの袋は取り付け面が空いている時だけ置く。
   for (const args of looseBags) bag(...args);
 
@@ -1342,7 +1370,10 @@ export function createStationInterior() {
   rail(U, N);
   rail(N, V(ux, Y0, L.node3[0] + END + 0.4));
   rail(N, L.cupolaEye.clone());
-  rail(Hn, V(hx, Y0, L.kibo[0] + END + 0.6));
+  const K = V(hx, Y0, -L.elmS);
+  rail(Hn, K);
+  rail(K, V(hx, Y0, L.kibo[0] + END + 0.6));
+  rail(K, FE.at(elmS1 - 0.6, 0, 0));
   rail(Hn, V(hx, Y0, L.columbus[1] - END - 0.8));
 
   // ---- 材質ごとにまとめる ----
@@ -1366,6 +1397,9 @@ export function createStationInterior() {
     { id: 'lab', name: 'デスティニー', eye: V(L.destiny[0] + 1.6, Y0, 0), az: az.fwd, tilt: level },
     { id: 'node2', name: 'ハーモニー', eye: V(L.harmony[0] + 1.2, Y0, 0), az: az.fwd, tilt: level },
     { id: 'jem', name: 'きぼう', eye: V(hx, Y0, L.kibo[1] - 1.6), az: az.port, tilt: level },
+    // 保管室は、船内実験室の天井より上（通り道と保管室の中）にいる時だけ「いまいる場所」にする
+    { id: 'elm', name: '船内保管室', eye: FE.at(elmS1 - 0.7, 0, 0), az: az.port, tilt: 0.45,
+      zone: new THREE.Box3(V(hx - HW, Y0 + HW, -L.elmS - HW), V(hx + HW, Y0 + L.elm[1], -L.elmS + HW)) },
     { id: 'columbus', name: 'コロンバス', eye: V(hx, Y0, L.columbus[0] + 1.4), az: az.stbd, tilt: level },
   ];
 

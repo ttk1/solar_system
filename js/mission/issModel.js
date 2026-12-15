@@ -53,6 +53,8 @@ const Z = {
 const NODE3_Z = Z.node3[0] + 1.6;
 /** きぼうの船内保管室が付く所（ハーモニーの軸から、左舷へ測った距離）。船内の天井の、ラック 5 台の先 */
 const ELM_S = 9.4;
+/** 船内保管室の上下の端の、与圧モジュールの列の軸からの高さ（長さ 4.2 m。JAXA） */
+const ELM_Y = [2.2, 6.4];
 
 // ---------------------------------------------------------------------------
 // 取り付け・取り外しの日（構成を日時で切り替える。出典は docs/iss.md の「構成の移り変わり」）
@@ -86,7 +88,7 @@ export const CUPOLA_EYE = new THREE.Vector3(UNITY_X, AXIS_Y - 2.9, NODE3_Z);   /
 export const ISS_LAYOUT = {
   axisY: AXIS_Y, unity: X.unity, destiny: X.destiny, harmony: X.harmony, unityX: UNITY_X, harmonyX: HARMONY_X,
   node3: Z.node3, node3Z: NODE3_Z, kibo: Z.kibo, columbus: Z.columbus, cupolaEye: CUPOLA_EYE,
-  elmS: ELM_S,
+  elmS: ELM_S, elm: ELM_Y,
 };
 
 // ---------------------------------------------------------------------------
@@ -261,9 +263,11 @@ export function createIss() {
   }
 
   // ---- 日本の実験棟「きぼう」（ハーモニーの左舷）----
-  pod(P, 'z', ...Z.kibo, 2.2, HARMONY_X, Y0, { tile: 3.55, cone: 0.6, cap1: false });    // 船内実験室（長さ 11.2 m、外径 4.4 m。JAXA）
+  // 船内実験室（長さ 11.2 m、外径 4.4 m。JAXA）。天頂の側に、船内保管室への口
+  pod(P, 'z', ...Z.kibo, 2.2, HARMONY_X, Y0, { tile: 3.55, cone: 0.6, cap1: false, holes: [{ h: -ELM_S, th: 3 * H }] });
   band(DK, 'z', -2.4, 1.12, HARMONY_X, Y0, 0.1);
-  pod(P, 'y', Y0 + 2.2, Y0 + 6.4, 2.2, HARMONY_X, -ELM_S, { cone: 0.5 });    // 船内保管室（天頂の側。長さ 4.2 m、外径 4.4 m。JAXA）
+  pod(P, 'y', Y0 + ELM_Y[0], Y0 + ELM_Y[1], 2.2, HARMONY_X, -ELM_S, { cone: 0.5, cap0: false });    // 船内保管室（天頂の側。長さ 4.2 m、外径 4.4 m。JAXA）
+  band(DK, 'y', Y0 + ELM_Y[0] + 0.05, 1.12, HARMONY_X, -ELM_S, 0.1);
   // 船外実験プラットフォーム（幅 5.0 m・長さ 5.2 m。JAXA）と、その上の実験装置の箱
   box(P, HARMONY_X + 0.4, Y0 - 0.3, -16.5, 5.0, 1.0, 5.2);
   box(T, HARMONY_X + 0.4, Y0 - 0.3, -13.75, 1.4, 1.4, 0.5);
