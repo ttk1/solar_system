@@ -541,6 +541,7 @@ function setCam(name) {
   cam = name;
   for (const b of $('issCams').querySelectorAll('button')) b.classList.toggle('active', b.dataset.cam === name);
   $('issInside').classList.toggle('hidden', name !== 'inside');
+  $('iss').classList.toggle('inside', name === 'inside');      // 狭い画面では、船内の間は外の位置の数値を隠す（css）
   stopWalk();
   if (!active) return;
   view.controlsCamera = name !== 'orbit';
@@ -695,6 +696,7 @@ const view = {
     cam = 'orbit';
     for (const b of $('issCams').querySelectorAll('button')) b.classList.toggle('active', b.dataset.cam === 'orbit');
     $('issInside').classList.add('hidden');
+    $('iss').classList.remove('inside');
     stopWalk();
     view.controlsCamera = false;
     controls.enabled = true;

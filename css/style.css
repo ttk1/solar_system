@@ -397,6 +397,9 @@ body.ui-hidden #panel, body.ui-hidden .card, body.ui-hidden #transport, body.ui-
   .card.compact > :not(header) { display: none; }
   #uiHide { display: none; }
   #mission, #iss { width: auto; }
+  /* ISS の船内の間は、外の位置の数値（高度・速さ・日照など）を隠して、場所の一覧・進む・船内灯だけにする（絵を広く見せる） */
+  #iss.inside #issTelemetry, #iss.inside #issNote { display: none; }
+  #iss.inside #issCams { margin-top: 8px; }
   #transport { left: 8px; right: 8px; transform: none; bottom: calc(8px + var(--safe-b)); gap: 4px; padding: 6px 8px; max-width: none; }
   #galaxyBar { left: 8px; right: 8px; transform: none; bottom: calc(8px + var(--safe-b)); gap: 6px; padding: 6px 8px; max-width: none; }
   #galaxyRuler { min-width: 0; flex: 1 1 auto; }
