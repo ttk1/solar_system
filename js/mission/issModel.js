@@ -469,6 +469,15 @@ export function createIss() {
     // 横へ垂れ下がるように開く。戸の大きさ・開く角度・丸い戸の蝶番の向きは、写真の見た目からの推定
     {
       const up = new THREE.Vector3(0, 1, 0);
+      // 多角形（反時計回り）の角を、半径 r の弧（1 つの角を 5 点）に置き換える
+      const roundCorners = (pts, r) => pts.flatMap((p, i) => {
+        const a = pts[(i + pts.length - 1) % pts.length], b = pts[(i + 1) % pts.length];
+        const u = [a[0] - p[0], a[1] - p[1]], w = [b[0] - p[0], b[1] - p[1]];
+        const lu = Math.hypot(...u), lw = Math.hypot(...w);
+        const p0 = [p[0] + u[0] / lu * r, p[1] + u[1] / lu * r], p1 = [p[0] + w[0] / lw * r, p[1] + w[1] / lw * r];
+        // 2 次のベジエ（角の点を制御点に）で弧に近づける
+        return [0, 0.25, 0.5, 0.75, 1].map(t => [0, 1].map(k => (1 - t) * (1 - t) * p0[k] + 2 * t * (1 - t) * p[k] + t * t * p1[k]));
+      });
       const shutter = (pts, o, ex, ey, ez) => {
         // 厚み 3 cm の板（縁は明るい灰色の金属）: 窓に向いていた面（ez の側）は、縁を残して黒に近い紺の板、
         // 裏は白い断熱材。形は、蝶番を y = 0 にした 2 次元の輪郭
@@ -491,8 +500,8 @@ export function createIss() {
         const ey = nr.clone().multiplyScalar(Math.cos(phi)).addScaledVector(up, Math.sin(phi));          // 蝶番から自由な縁へ
         const ez = nr.clone().multiplyScalar(Math.sin(phi)).addScaledVector(up, -Math.cos(phi));         // 窓に向いていた面（外・下向き）
         const ex = new THREE.Vector3().crossVectors(ey, ez);
-        // 台形（蝶番の側が広い）。角を少し落とす
-        shutter([[-0.5, 0], [0.5, 0], [0.33, 0.72], [-0.33, 0.72]], o, ex, ey, ez);
+        // 蝶番の側が少し広い台形で、角は丸い（写真の戸は、角の丸い四角に近い）
+        shutter(roundCorners([[-0.48, 0], [0.48, 0], [0.38, 0.72], [-0.38, 0.72]], 0.09), o, ex, ey, ez);
         // 蝶番の腕（戸の両わきの蝶番から、窓の上の枠へ）
         for (const s of [-0.42, 0.42]) {
           T.add(...strut(foot.clone().addScaledVector(ex, s), o.clone().addScaledVector(ex, s), 0.025, 6));
