@@ -280,16 +280,35 @@ export function createIss() {
   for (const s of [-1, 1]) {
     block(D, 0x858d96, TRS(HARMONY_X + 0.4 + s * 2.49, Y0 - 0.3, -16.5), 0.12, 0.23, 5.16);
   }
+  // 実験装置の取り付け場所は 12 か所（JAXA）。装置の標準の大きさは 0.8 × 1.0 × 1.85 m（JAXA）。写真（JAXA の
+  // 2016-02 の構成図）では、装置は板の上ではなく、縁から外へ長い向きを横にして張り出す。ここでは長い 2 辺に 4 か所
+  // ずつ、先の端に 2 か所、上の面の中ほどに 2 か所（通信の機器などの置き場）とした（並びと、空けた所は推定）。
+  // 取り付け口（EFU）は、上の面の縁に丸い金具として置く。写真の装置は白いものが多いので、金色の断熱材は 1 つだけ。
   {
-    const r = rng(7);
-    for (let i = 0; i < 9; i++) {
-      const bx = HARMONY_X - 1.6 + (i % 3) * 1.9, bz = -14.8 - Math.floor(i / 3) * 1.7, up = i % 2 ? 1 : -1;
-      const y = Y0 - 0.3 + up * (0.9 + r() * 0.3), h = 0.9 + r() * 0.5;
-      equipment(i % 4 === 0 ? GD : BX, D, TRS(bx, y, bz, up < 0 ? Math.PI : 0), 1.3, h, 1.2);
-      // 手前の中央は左右の窓からの視線を空ける。
-      for (const sx of i === 1 ? [0] : [-0.42, 0.42]) {
-        block(D, 0x727982, TRS(bx + sx, Y0 - 0.3 + up * 0.58, bz), 0.14, 0.42, 0.84);
+    const r = rng(7), cx = HARMONY_X + 0.4, cy = Y0 - 0.3, top = cy + 0.5;
+    const efu = (x, z) => W.add(new THREE.CylinderGeometry(0.3, 0.33, 0.1, 24), TRS(x, top + 0.05, z));
+    const payload = (i, m) => equipment(i === 5 ? GD : BX, D, m, 0.8, 1.85, 1.0, r() < 0.5 ? 0xffffff : 0xe8e4da);
+    let i = 0;
+    for (const s of [-1, 1]) {
+      for (const [k, z] of [-14.65, -15.95, -17.25, -18.55].entries()) {
+        efu(cx + s * 2.15, z);
+        if (s > 0 && k === 1) continue;   // 空いた口
+        const x = cx + s * (2.5 + 0.08 + 0.925);
+        payload(i++, TRS(x, cy + 0.12, z, 0, 0, -s * H));
+        block(D, 0x727982, TRS(cx + s * 2.54, cy + 0.12, z), 0.1, 0.62, 0.62);
       }
+    }
+    for (const sx of [-1.25, 1.25]) {
+      efu(cx + sx, -18.75);
+      payload(i++, TRS(cx + sx, cy + 0.12, -16.5 - 2.6 - 0.08 - 0.925, -H));
+      block(D, 0x727982, TRS(cx + sx, cy + 0.12, -19.14), 0.62, 0.62, 0.1);
+    }
+    // 上の面: 中ほどの 2 か所の口と、低い機器の箱、暗い色の点検の板（左右の窓からの視線を空けるため、低く抑える）
+    for (const z of [-15.4, -17.6]) efu(cx - 0.9, z);
+    equipment(BX, D, TRS(cx - 0.9, top + 0.3, -17.6), 0.7, 0.5, 0.9);
+    equipment(BX, D, TRS(cx + 0.8, top + 0.2, -15.3), 0.9, 0.3, 0.6);
+    for (const [x, z, w, d] of [[cx + 0.9, -17.7, 1.6, 1.1], [cx - 0.2, -16.5, 0.9, 0.7], [cx + 1.2, -14.4, 1.0, 0.5]]) {
+      block(D, 0x6b7179, TRS(x, top + 0.012, z), w, 0.025, d);
     }
   }
   // 「きぼう」のロボットアーム（親アーム 約 10 m。JAXA）: 船内実験室の外側の端の円錐の上に根元の台を置き、肩 → 肘 →

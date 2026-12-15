@@ -105,7 +105,7 @@ H の ISS の軌道は、作った日の 約 4 週間先までしか無く、予
 | M-ZV・M-ZA・M-N1・M-LAB・M-N2・M-N3 | NASA の各モジュールのページ（ズヴェズダ・ザーリャ・ユニティ・デスティニー・ハーモニー・トランクウィリティ）— https://www.nasa.gov/international-space-station/zvezda-service-module/ 、https://www.nasa.gov/international-space-station/zarya-module/ 、https://www.nasa.gov/international-space-station/unity-module/ 、https://www.nasa.gov/international-space-station/destiny-laboratory-module 、https://www.nasa.gov/international-space-station/harmony-module/ 、https://www.nasa.gov/international-space-station/tranquility-module/ |
 | M-RS・M-PO・M-PI | NASA の各モジュールのページ（ラスヴェット・ポイスク・ピアース）— https://www.nasa.gov/international-space-station/rassvet-mini-research-module/ 、https://www.nasa.gov/international-space-station/poisk-mini-research-module-2-yezof/ 、https://www.nasa.gov/international-space-station/pirs-docking-compartment/ |
 | M-PMM・M-BEAM・M-Q・M-COL | NASA の各モジュールのページ（PMM・BEAM・クエスト・コロンバス）— https://www.nasa.gov/international-space-station/permanent-multipurpose-module/ 、https://www.nasa.gov/international-space-station/bigelow-expandable-activity-module-beam/ 、https://www.nasa.gov/mission_pages/station/structure/elements/joint-quest-airlock 、https://nasa.gov/international-space-station/columbus-laboratory-module |
-| J | JAXA「きぼう」の船内実験室・船内保管室・船外実験プラットフォーム — https://iss.jaxa.jp/kibo/about/kibo/jpm/ 、https://iss.jaxa.jp/kibo/about/kibo/jlp/ 、https://iss.jaxa.jp/kibo/about/kibo/jef/ |
+| J | JAXA「きぼう」の船内実験室・船内保管室・船外実験プラットフォーム — https://iss.jaxa.jp/kibo/about/kibo/jpm/ 、https://iss.jaxa.jp/kibo/about/kibo/jlp/ 、https://iss.jaxa.jp/kibo/about/kibo/jef/ 。船外実験プラットフォームの実験装置の標準の大きさと、2016-02 の構成の写真 — https://iss.jaxa.jp/en/kiboexp/ef/ （2026-12-16 に確かめた） |
 | DLR | DLR（ドイツ航空宇宙センター）「Data and modules」（トラスの区画の長さ）— https://www.dlr.de/en/research-and-transfer/projects-and-missions/iss/data-and-modules 。表には明らかな誤記（P1 の打ち上げが 2022 年、S5 が S1 と同じ長さなど）があるので、NASA・JAXA のページに値のある所は、そちらを使った |
 | B-PMA3・B-IDA | NASA のブログ「Weekend Robotics Work Sets Up Thursday Spacewalk」（2017-03-27。PMA-3 を前日の日曜に移した）— https://www.nasa.gov/blogs/spacestation/2017/03/27/weekend-robotics-work-sets-up-thursday-spacewalk/ 、「Watch Spacewalkers Install New Commercial Docking Port on NASA TV」（2019-08-20。IDA-3 を 8 月 21 日の船外活動で取り付ける予定、IDA-2 は 2016 年の夏に取り付け）— https://www.nasa.gov/blogs/spacestation/2019/08/20/watch-spacewalkers-install-new-commercial-docking-port-on-nasa-tv/ |
 | CS | collectSPACE（報道。二次資料）「プリチャル」の到着の記事（大きさと、ナウカの地球の側の口）— https://www.collectspace.com/news/news-112621a-prichal-nodal-module-space-station.html |
@@ -126,7 +126,7 @@ H の ISS の軌道は、作った日の 約 4 週間先までしか無く、予
 | トランクウィリティ | 長さ 22 ft（6.71 m）、直径 14 ft | **6.71 m（前は 7.3）**、4.27 m（前は 4.48） | M-N3 |
 | きぼう 船内実験室 | 長さ 11.2 m、外径 4.4 m | 同じ | J |
 | きぼう 船内保管室 | 長さ 4.2 m、外径 4.4 m | 4.2 m（前は 4.0） | J |
-| きぼう 船外実験プラットフォーム | 幅 5.0 m・長さ 5.2 m・高さ 3.8 m。装置を付ける場所が 12 | 5.0 × 5.2 m（前は 5.4）。装置の箱は 9 個（数は合わせていない） | J |
+| きぼう 船外実験プラットフォーム | 幅 5.0 m・長さ 5.2 m・高さ 3.8 m。装置を付ける場所が 12。装置の標準の大きさ 0.8 × 1.0 × 1.85 m。写真では、装置は縁から外へ横向きに張り出す | 5.0 × 5.2 m、厚さ 1.0 m（推定）。取り付け口 12（長い 2 辺に 4 つずつ、先の端に 2 つ、上の面に 2 つ。並びは推定）、そのうち 9 つの縁に標準の大きさの装置を横向きに付けた | J |
 | コロンバス | 長さ 22.6 ft（6.89 m）、直径 14.7 ft（4.48 m） | 同じ | M-COL |
 | PMM（レオナルド） | 長さ 21.7 ft（6.61 m）、外径 14.76 ft（4.50 m） | 同じ | M-PMM |
 | BEAM | 長さ 13.2 ft（4.02 m）、直径 10.6 ft（3.23 m） | 同じ（前は 4.1 m） | M-BEAM |
@@ -194,7 +194,7 @@ H の ISS の軌道は、作った日の 約 4 週間先までしか無く、予
 - **トラスの上の機器**: AMS-02（S3 の天頂の側、内寄り）と、S3・P3 の上下の 4 つの台（ELC・ESP）。ESP-3 が P3 にあること（AE の写真の説明。13 × 7 ft の台）と、AMS-02 がトラスにあること（AE）までは資料。どの台がどこにあるかと、台の上の箱の並びは推定。トラスの格子の中の機器・配管、外板の手すり・配線・貫通部の覆いと留め具、断熱材のしわ、Z1 の枠、ズヴェズダの後ろの端のアンテナ、AMS-02 の細部、太陽電池の折り目、放熱板の配管も、写真の印象に寄せて置いただけ（1 つずつは実物と対応しない）。
 - **iROSA の大きさ**（18.3 m × 6 m）と傾き、**放熱板の大きさ**（長さ 約 23 m、幅 3.3 m）と持ち上がる角度、**トラスの断面**、パドルの幅（片側 5.9 m）: 写真の見た目と記憶からの推定。
 - **太陽電池の向き**: トラスの軸まわり（SARJ）と、パドルの長軸まわりの 2 軸で、いつも太陽へ正対させている。実際の運用（抵抗を減らす向き、影を避ける向き、夜の側での向き）は、出典を見つけていないので再現していない。放熱板とロシア側の太陽電池の向きは固定。
-- **きぼうの船外プラットフォームの上の装置**、アンテナ類: それらしく置いただけで、1 つずつは実物と対応していない。
+- **きぼうの船外プラットフォームの装置**、アンテナ類: 大きさと付き方（縁から横向き）は資料と写真に合わせたが、1 つずつは実物と対応していない（構成は時期で変わる）。上の面の低い箱と暗い板も、それらしく置いただけ。
 - **色と質感**: 白い断熱材、金属の外板、金色の関節などを、写真の印象に寄せた。ロゴ・文字・旗は入れていない。金色の断熱材（カプトンの箔）は、不規則な小さな面ごとに向きを変えた法線で、しわの寄った箔に見せる（白い断熱材のたるみの正弦波を強めて使うと、規則的な筋が木目に見えた。面を大きく・傾きを強くすると、宇宙を映す黒い面が増えて豹柄に見える）。しわの大きさと傾きは見た目で決めた値。
 - 乗組員、船外活動の装備、カナダアーム 2 の先の「デクスター」は描いていない。
 
