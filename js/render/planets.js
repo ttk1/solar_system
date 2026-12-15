@@ -24,6 +24,8 @@ import { moonlightRatio } from '../sim/moonlight.js';
 import { MOON_LIFT } from './sky.js';
 
 const N = BODIES.length;
+// スマホ・タブレット（指で操作する端末）。重い細部を、「高画質」を入れた時だけにする
+const COARSE_POINTER = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
 /** 赤道半径 [km]（体積等価の半径と扁平率から） */
 export function equatorialRadiusKm(b) {
@@ -936,7 +938,9 @@ export class Bodies {
         u.uCloudDetail.value = k * k * (3 - 2 * k);
         // 地表の細部は、もう少し遠くから（地心から 3 半径より近くで出始め、1.3 半径より近くで全部）。画面の上で画像の 1 画素が
         // 画面の 1 画素より小さい所では、シェーダーの側で元の読み方に戻る
-        const ks = Math.max(0, Math.min(1, (3 - d) / 1.7));
+        // スマホ・タブレットでは、「高画質」を入れた時だけ（8K に切り替えないのと同じ考え。近くの陸の画素ごとに画像を 27 回ほど
+        // 読むので、画素の多い端末では重い。2K の画像は拡大が大きく、かえって細部の計算が効く側に入る）
+        const ks = COARSE_POINTER && !this.hiRes ? 0 : Math.max(0, Math.min(1, (3 - d) / 1.7));
         u.uSurfDetail.value = ks * ks * (3 - 2 * ks);
         // 月明かり（夜の側の雲と地表）。向きと強さは、物理の位置（倍精度、誇張表示で動かす前）から
         const p = sys.p, e3 = EARTH * 3, m3 = MOON * 3;
