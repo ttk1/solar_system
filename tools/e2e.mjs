@@ -272,6 +272,13 @@ const SCENES = [
   { name: 'mission-share', what: 'アルテミス II: 共有リンク（日時・視点・窓の向き・機内灯つき）から、その場面を止めた状態で開く', query: '?t=2026-04-06T23:01:00Z&speed=-6.50&mission=at&mcam=pilot&mlook=moon&maz=0.10&mel=-0.10&mzoom=60&mlamp=0', wait: 9000,
     check: s => (s.mission && !s.running && s.time.startsWith('2026-04-06T23:01:0') && s.look.cameraFov === 60 && s.view.kind === 'mission'
       ? null : `ミッション ${s.mission}・再生 ${s.running}・日時 ${s.time}・画角 ${s.look.cameraFov}・視点 ${JSON.stringify(s.view)}`) },
+  { name: 'mission-share-orbit', what: 'アルテミス II: 「軌道全体」の共有リンク（月に注目した構図）を開き、作り直したリンクが同じ構図を指す', query: '?t=2026-04-06T23:01:00Z&mission=at&mcam=orbit&focus=4&cam=0.004,0.002,-0.003', wait: 9000,
+    check: s => {
+      const q = new URLSearchParams(s.share), cam = (q.get('cam') ?? '').split(',').map(Number), want = [0.004, 0.002, -0.003];
+      const ok = s.mission && !s.running && q.get('mission') === 'at' && q.get('mcam') === 'orbit' && q.get('focus') === '4'
+        && cam.length === 3 && cam.every((v, i) => Math.abs(v - want[i]) < 1e-4);
+      return ok ? null : `ミッション ${s.mission}・再生 ${s.running}・作り直したリンク ${s.share}`;
+    } },
   // ISS（軌道のデータとモデルは、始めた時に読む）。日時は、軌道のデータのうち実績の部分
   { name: 'iss-chase', what: 'ISS: 外から（昼の側。機体・太陽電池パドルの向き・影、地球の縁）', query: '?iss=1&t=2026-06-21T03:44:00Z', wait: 12000,
     check: s => (s.iss?.camera === 'chase' && /日なた/.test(s.iss.telemetry) && /実績/.test(s.iss.telemetry) && !s.running
