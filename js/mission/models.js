@@ -1022,27 +1022,32 @@ function buildCm(M) {
   // 窓 4 枚（円錐の面に沿わせる）と、その枠
   const slope = (rTop - CM_R) / (top - CM_BASE - 0.05);                             // dr/dy
   const cn = 1 / Math.hypot(1, slope), sn = -slope * cn;                            // 面の法線の（動径, 上）成分
-  const glass = new Builder(), frame = new Builder();
-  const place = (a, y, shape, outer) => {
+  const glass = new Builder(), frame = new Builder(), lip = new Builder();
+  // g = ガラスの形の [下の幅, 上の幅, 高さ, 角の丸み]。ガラスは、まわりの銀色の縁（外板から 3.5 cm 立ち上がる）より
+  // 一段奥に置く（写真 art002e004357 では、窓は明るい縁に囲まれた暗いくぼみに見える。縁の幅と高さは推定）
+  const place = (a, y, g, outer) => {
     const r = CM_R + slope * (y - CM_BASE - 0.05);
     const n = new THREE.Vector3(Math.cos(a) * cn, sn, Math.sin(a) * cn);
     const t = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
     const u = new THREE.Vector3().crossVectors(n, t);
     const at = d => new THREE.Matrix4().makeBasis(t, u, n).setPosition(Math.cos(a) * r + n.x * d, y + n.y * d, Math.sin(a) * r + n.z * d);
-    glass.add(new THREE.ShapeGeometry(shape, 6), at(0.022));
+    glass.add(new THREE.ShapeGeometry(windowShape(...g), 6), at(0.022));
     frame.add(new THREE.ShapeGeometry(outer, 6), at(0.012));
+    const rim = windowShape(g[0] + 0.07, g[1] + 0.07, g[2] + 0.07, g[3] + 0.035);
+    rim.holes.push(windowShape(...g));
+    lip.add(new THREE.ExtrudeGeometry(rim, { depth: 0.035, bevelEnabled: false, curveSegments: 6 }), at(0.012));
   };
   // 配置は機内（cockpit.js）と同じ: 窓 4 枚は乗員の頭の側に横に並び（前の 2 枚が ±15°、側面の 2 枚が ±52°）、
   // 側面のハッチは乗員の右（窓の並びの中心から 97°）。ハッチが塔の側（−Z）を向くので、窓の中心はそこから 97° 回った向き
   const HATCH_A = -Math.PI / 2, WIN_A = WINDOW_AZ;
   for (const da of [-0.26, 0.26]) {
-    place(WIN_A + da, 84.78, windowShape(0.5, 0.43, 0.48, 0.08), windowShape(0.64, 0.56, 0.62, 0.13));
+    place(WIN_A + da, 84.78, [0.5, 0.43, 0.48, 0.08], windowShape(0.64, 0.56, 0.62, 0.13));
   }
   for (const da of [-0.91, 0.91]) {
-    place(WIN_A + da, 84.78, windowShape(0.58, 0.49, 0.52, 0.09), windowShape(0.72, 0.62, 0.66, 0.14));
+    place(WIN_A + da, 84.78, [0.58, 0.49, 0.52, 0.09], windowShape(0.72, 0.62, 0.66, 0.14));
   }
   // 側面のハッチ（塔の側）の枠と窓
-  place(HATCH_A, 84.78, windowShape(0.22, 0.22, 0.22, 0.1), windowShape(1.0, 0.84, 0.95, 0.18));
+  place(HATCH_A, 84.78, [0.22, 0.22, 0.22, 0.1], windowShape(1.0, 0.84, 0.95, 0.18));
   // 姿勢制御スラスター: 楕円の台に、噴射口が 2 つ並ぶ（飛行中の写真 art002e004357。周方向に長い楕円で、
   // 中に銀の縁の丸い口が 2 つ）。下の縁の近くに 4 か所、上部に 4 か所（上部は口 1 つ。前方の覆いの継ぎ目のすぐ下）
   const ring = new Builder(), hole = new Builder();
@@ -1065,7 +1070,7 @@ function buildCm(M) {
     pod(a, 83.55, 2);
     pod(a + Math.PI / 4, 85.25, 1);
   }
-  inner.add(glass.mesh(M.glass), frame.mesh(M.darkSteel), ring.mesh(M.steel), hole.mesh(M.black));
+  inner.add(glass.mesh(M.glass), frame.mesh(M.darkSteel), lip.mesh(M.steel), ring.mesh(M.steel), hole.mesh(M.black));
 
   // ---- 前方の覆いを外した後に見える、パラシュートの区画（回収の写真 KSC-20260411-KED01-0300・0232）----
   // 床の輪、中央のドッキング用のトンネル、パラシュートを打ち出す筒（減速用 2・引き出し用 3）、主パラシュートの取り付け金具。
