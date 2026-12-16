@@ -366,6 +366,7 @@ function materials() {
     steel: std({ color: 0x8a8e94, roughness: 0.45, metalness: 0.7, envMapIntensity: 0.8 }),
     darkSteel: std({ color: 0x3c3f44, roughness: 0.6, metalness: 0.5, envMapIntensity: 0.5 }),
     nozzle: std({ color: 0x34373c, roughness: 0.4, metalness: 0.85, envMapIntensity: 0.9 }),
+    harness: std({ color: 0xc27a55, roughness: 0.75, metalness: 0.05, envMapIntensity: 0.3 }),
     // 姿勢制御スラスターのノズル: 写真では青みのある金属
     rcsNozzle: std({ color: 0x7f90a6, roughness: 0.35, metalness: 0.6, envMapIntensity: 0.8 }),
     // 補助エンジンのノズル: 写真ではつやの少ない明るい灰色（暗い宇宙を映す金属にすると黒く沈む）
@@ -820,6 +821,23 @@ function buildEsm(M) {
   inner.add(podWrap.mesh(M.mliWhite));
   const rcsGeo = rcs.build();
   inner.add(new THREE.Mesh(rcsGeo, M.rcsNozzle), new THREE.Mesh(rcsGeo, M.nozzleIn));
+  // クルーモジュールアダプターの板を這い、胴へ斜めに下りる配線の束（橙色の被覆。写真 art002e012489。通る位置・本数・太さは推定）
+  const harness = new Builder();
+  // クルーモジュールアダプター（円錐の板）の面の半径。胴（白い帯）より下は胴の半径
+  const surfR = y => (y > ESM_TOP ? 2.07 + (y - ESM_TOP) / 0.85 * 0.35 : ESM_R + 0.025);
+  // 角度は、アダプターの通信アンテナ（π/4 ＋ 90° ごと）の板の上を通らない範囲
+  for (const [a0, a1, dy, rr] of [[1.1, 2.0, 0, 0.032], [1.15, 1.95, 0.07, 0.022], [2.7, 3.6, 0.03, 0.028], [4.25, 5.15, 0.02, 0.03]]) {
+    const pts = [];
+    for (let i = 0; i <= 16; i++) {
+      const u = i / 16, a = a0 + (a1 - a0) * u;
+      // アダプターの板の継ぎ目に沿って這い、終わりの 3 割で、白い帯をまたいで胴へ斜めに下りる
+      const y = ESM_TOP + 0.38 + dy - Math.max(0, (u - 0.7) / 0.3) * 0.95;
+      const r = surfR(y) + rr + 0.012;
+      pts.push(new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r));
+    }
+    harness.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 48, rr, 6));
+  }
+  inner.add(harness.mesh(M.harness));
   // 配管の覆い（縦に走る）
   for (const a of [0.5, 2.1, 3.7, 5.3]) {
     metal.add(new THREE.BoxGeometry(0.1, 2.0, 0.22), TRS(Math.cos(a) * (ESM_R + 0.04), 80.55, Math.sin(a) * (ESM_R + 0.04), 0, -a, 0));
