@@ -260,6 +260,21 @@ function materials() {
     }
   });
 
+  // 移動式発射台の台座の側面: 明るい灰色の縦長のパネル（1 枚の絵が横 12 m・高さ 7.6 m）。継ぎ目、上下の帯、雨だれの汚れ
+  const mlSideTex = canvasTexture(512, 256, (ctx, w, h) => {
+    const r = rng(97);
+    ctx.fillStyle = '#a3a8ad'; ctx.fillRect(0, 0, w, h);
+    mottle(ctx, w, h, r, 160, q => { const l = 150 + q() * 40; return [l, l + 3, l + 7]; }, 0.18, 10, 60);
+    ctx.fillStyle = 'rgba(70,74,80,0.55)';
+    for (let k = 0; k <= 8; k++) ctx.fillRect(k * w / 8 - 1, 0, 2, h);
+    ctx.fillStyle = 'rgba(80,84,90,0.6)';
+    ctx.fillRect(0, 10, w, 3); ctx.fillRect(0, h - 14, w, 3);
+    for (let i = 0; i < 60; i++) {
+      ctx.fillStyle = `rgba(60,58,52,${(0.04 + r() * 0.08).toFixed(3)})`;
+      ctx.fillRect(r() * w, 13 + r() * 20, 1 + r() * 3, 30 + r() * 120);
+    }
+  });
+
   // 再突入の後のクルーモジュールの外装（回収の写真 KSC-20260411-KED01-0300・0232）: 銀色の反射テープが焼けて、
   // 下の黒い耐熱タイルが出ている。タイルの目地の格子に、焼け残った銀色のまだらと、タイルのすき間の白い詰め物が点々と残る
   const charred = canvasTexture(512, 512, (ctx, w, h) => {
@@ -377,6 +392,7 @@ function materials() {
     blanket: std({ map: foam, color: 0xe8e2d2, roughness: 0.95, envMapIntensity: 0.08 }),
     radiatorPanel: std({ map: radiator, roughness: 0.32, metalness: 0.2, envMapIntensity: 0.6 }),
     deckPlate: std({ map: deckTex, roughness: 0.85, envMapIntensity: 0.08 }),
+    mlSide: std({ map: mlSideTex, roughness: 0.7, metalness: 0.2, envMapIntensity: 0.25 }),
     pipe: std({ color: 0xb9bcc2, roughness: 0.5, metalness: 0.55, envMapIntensity: 0.5 }),
     hazard: std({ color: 0xd8a81e, roughness: 0.7, envMapIntensity: 0.1 }),
     base: std({ color: 0xb9b8b0, roughness: 0.85 }),
@@ -1861,6 +1877,22 @@ export function createLaunchSite() {
     deck.add(new THREE.BoxGeometry(w, 1.1, d), TRS(x, DECK_TOP + 0.55, z));
   }
   structures.add(deck.mesh(M.deckPlate));
+  // 台座の側面の外板: 明るい灰色の縦長のパネル（移動中の写真 KSC-01172026-Artemis II_Rollout-33・
+  // KSC-03202026-Artemis II_Second_Rollout-4。パネルの幅と汚れは推定）。床と同じ暗い鋼板のままだと、写真より暗く沈む
+  {
+    const sides = new Builder();
+    const side = (len, x, z, ry) => {
+      const g = new THREE.PlaneGeometry(len, dh);
+      const uv = g.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * len / 12);
+      sides.add(g, TRS(x, dy, z, 0, ry, 0));
+    };
+    side(41, 0, 18.02, 0);
+    side(41, 0, -32.02, Math.PI);
+    side(50, 20.52, -7, Math.PI / 2);
+    side(50, -20.52, -7, -Math.PI / 2);
+    structures.add(sides.mesh(M.mlSide));
+  }
   // 床の上の細部: 排気口のまわりの防護壁、消音用の放水管（大きな曲がり管）、配管、機器の箱、床のへりの手すり
   {
     const pipes = new Builder(), boxes = new Builder(), hazard = new Builder();
