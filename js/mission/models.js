@@ -366,6 +366,8 @@ function materials() {
     steel: std({ color: 0x8a8e94, roughness: 0.45, metalness: 0.7, envMapIntensity: 0.8 }),
     darkSteel: std({ color: 0x3c3f44, roughness: 0.6, metalness: 0.5, envMapIntensity: 0.5 }),
     nozzle: std({ color: 0x34373c, roughness: 0.4, metalness: 0.85, envMapIntensity: 0.9 }),
+    // 補助エンジンのノズル: 写真ではつやの少ない明るい灰色（暗い宇宙を映す金属にすると黒く沈む）
+    auxNozzle: std({ color: 0xa9a7a4, roughness: 0.6, metalness: 0.15, envMapIntensity: 0.3 }),
     // ノズルの内側: 外より明るい、つやの無い面（開口の奥行きが分かるように）
     nozzleIn: std({ color: 0x8c7f74, roughness: 0.85, metalness: 0.1, envMapIntensity: 0.1, side: THREE.BackSide }),
     carbon: std({ color: 0x17181b, roughness: 0.55, metalness: 0.35, envMapIntensity: 0.5 }),
@@ -829,12 +831,20 @@ function buildEsm(M) {
   // スロートの穴の向こうの外装（金色の断熱材）が透けて見える
   const nozzles = new Builder()
     .add(revolve([[0.75, 77.9], [0.7, 78.25], [0.55, 78.7], [0.36, 79.05], [0.22, 79.25], [0.13, 79.36], [0.19, 79.5], [0.19, 79.62], [0, 79.62]], { smooth: true, seg: 32 }));
-  for (let k = 0; k < 8; k++) {
-    const a = k / 8 * Math.PI * 2 + Math.PI / 8;
-    nozzles.add(new THREE.CylinderGeometry(0.06, 0.14, 0.4, 12, 1, true), TRS(Math.cos(a) * 1.5, ESM_BOTTOM - 0.22, Math.sin(a) * 1.5));
-  }
   const bells = nozzles.build();
   inner.add(new THREE.Mesh(bells, M.nozzle), new THREE.Mesh(bells, M.nozzleIn));
+  // 補助エンジン: 底の縁の近くから下へ突き出す、明るい灰色の細長い円錐。2 基ずつ並び、わずかに外へ開く
+  // （飛行中の写真 art002e012489。長さ・太さ・4 組の並び・開きの角度は、写真の見え方からの推定）
+  const aux = new Builder();
+  const auxBell = revolve([[0.15, -0.62], [0.13, -0.46], [0.09, -0.26], [0.055, -0.09], [0.045, 0], [0.075, 0.03], [0.075, 0.12], [0, 0.12]], { smooth: true, seg: 20 });
+  for (let k = 0; k < 4; k++) {
+    for (const d of [-0.14, 0.14]) {
+      const a = k * Math.PI / 2 + Math.PI / 4 + d;
+      aux.add(auxBell, TRS(Math.cos(a) * 1.72, ESM_BOTTOM - 0.02, Math.sin(a) * 1.72, 0, -a, 0.1));
+    }
+  }
+  const auxGeo = aux.build();
+  inner.add(new THREE.Mesh(auxGeo, M.auxNozzle), new THREE.Mesh(auxGeo, M.nozzleIn));
   // 主エンジンの出口の輪と、首振りの枠。タンクの球の下の面（金色の断熱材の間にのぞく）
   const eng = new Builder();
   eng.add(new THREE.TorusGeometry(0.75, 0.025, 8, 40), TRS(0, 77.92, 0, Math.PI / 2, 0, 0));
