@@ -323,9 +323,10 @@ function materials() {
   const bag = canvasTexture(256, 128, (ctx, w, h) => {
     const r = rng(139);
     const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, '#f04c22'); g.addColorStop(1, '#d43a18');
+    // 写真では日に透けて鮮やかな赤橙に見える（濃いれんが色にならないよう、地を明るめに、むらを弱めに）
+    g.addColorStop(0, '#ff4a26'); g.addColorStop(1, '#e8391b');
     ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
-    mottle(ctx, w, h, r, 60, () => [150, 30, 10], 0.18, 6, 30);
+    mottle(ctx, w, h, r, 60, () => [190, 45, 15], 0.1, 6, 30);
     ctx.fillStyle = 'rgba(120,25,8,0.6)';
     for (let i = 0; i < 12; i++) ctx.fillRect(i * w / 12, 0, 1.5, h);
     // 白いひも: 上半分に、ジグザグの網
@@ -390,7 +391,7 @@ function materials() {
     charred: std({ map: charred, roughness: 0.62, metalness: 0.35, envMapIntensity: 0.7 }),
     heatShieldBurnt: std({ color: 0x1e1a17, roughness: 0.95, envMapIntensity: 0.05 }),
     chute: std({ map: chute, roughness: 0.85, envMapIntensity: 0.1, side: THREE.DoubleSide }),
-    bag: std({ map: bag, roughness: 0.45, envMapIntensity: 0.35 }),
+    bag: translucent(std({ map: bag, roughness: 0.5, envMapIntensity: 0.5 }), 0.45),
     target: std({ map: target, roughness: 0.6, envMapIntensity: 0.1 }),
   };
   return _mats;
@@ -866,6 +867,22 @@ float bNoise(vec3 x) {
              mix(mix(bHash(i + vec3(0, 0, 1)), bHash(i + vec3(1, 0, 1)), f.x), mix(bHash(i + vec3(0, 1, 1)), bHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
 }
 `;
+/**
+ * 薄い布の透け: 太陽の反対の側を向いた面にも、布を通った光を足す（写真 KSC-20260411-KED01-0300 の浮き袋は、
+ * 逆光でも赤橙に明るく光る）。太陽は、影を落とす最初の平行光（three.js は影を落とす光を先に並べる）。k = 通す割合（推定）。
+ * 太陽が沈めば光の強さとともに消えるので、夜には光らない
+ */
+function translucent(mat, k) {
+  mat.onBeforeCompile = sh => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+      #if NUM_DIR_LIGHTS > 0
+        float transmit = max(dot(-normal, directionalLights[ 0 ].direction), 0.0);
+        reflectedLight.indirectDiffuse += diffuseColor.rgb * directionalLights[ 0 ].color * (transmit * ${k.toFixed(3)});
+      #endif`);
+  };
+  mat.customProgramCacheKey = () => `translucent${k}`;
+  return mat;
+}
 function burnMaterials(M) {
   const uniforms = { uBurn: { value: 0 }, uChar: { value: M.charred.map } };
   const shellMat = M.tile.clone();
