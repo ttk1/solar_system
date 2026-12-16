@@ -303,10 +303,10 @@ const SCENES = [
         ? null : `主パラシュート ${JSON.stringify(m)}`;
     } },
   { name: 'mission-mains-chase', what: 'アルテミス II: 着水の 76 秒前、離れた外から主パラシュート 3 つと機体を見上げる（共有リンクの視点の指定）',
-    query: '?mission=at&t=2026-04-11T00:06:10Z&mcam=chase&maz=0.6&mel=-0.3&mzoom=150', wait: 2000,
+    query: '?mission=at&t=2026-04-11T00:06:10Z&mcam=chase&maz=0.6&mel=-0.5&mzoom=230', wait: 2000,
     check: s => {
       const m = s.missionView, r = m?.recovery;
-      return m && !m.inside && !s.running && Math.abs(m.splashDt + 76) <= 2 && r.mains === 3 && r.mainOpen === 1 && r.drogues === 0
+      return m && !m.inside && !s.running && Math.abs(m.splashDt + 76) <= 2 && r.mains === 3 && r.mainsInFrame === 3 && r.mainOpen === 1 && r.drogues === 0
         ? null : `外からの主パラシュート ${JSON.stringify(m)}`;
     } },
   { name: 'mission-sea-pilot', what: 'アルテミス II: 着水の 10 秒前、機内から水平線を見る', query: '?mission=splash&mdt=140&mcam=pilot&mpause=1', wait: 2000,

@@ -413,8 +413,8 @@ function materials() {
     charred: std({ map: charred, roughness: 0.62, metalness: 0.35, envMapIntensity: 0.7 }),
     heatShieldBurnt: std({ color: 0x1e1a17, roughness: 0.95, envMapIntensity: 0.05 }),
     // 布は薄く、下から見上げると日に透けて明るい（機内からの写真）。透ける割合は推定
-    chute: translucent(std({ map: chute, roughness: 0.85, envMapIntensity: 0.1, side: THREE.DoubleSide }), 0.6),
-    bag: translucent(std({ map: bag, roughness: 0.5, envMapIntensity: 0.5 }), 0.45),
+    chute: translucent(std({ map: chute, roughness: 0.85, envMapIntensity: 0.1, side: THREE.DoubleSide }), 1.0),
+    bag: translucent(std({ map: bag, roughness: 0.5, envMapIntensity: 0.5 }), 0.9),
     target: std({ map: target, roughness: 0.6, envMapIntensity: 0.1 }),
   };
   return _mats;
@@ -825,13 +825,14 @@ function buildEsm(M) {
     // 台は、外へ向かってすぼまる八角の台座（箱に見えないように）。その上に、4 方向へ向いたノズルの束
     podWrap.add(new THREE.CylinderGeometry(0.15, 0.27, 0.3, 8), TRS(c * (ESM_R + 0.13), 80.9, s * (ESM_R + 0.13), 0, -a, -Math.PI / 2, 1, 1, 1.25));
     podWrap.add(new THREE.CylinderGeometry(0.13, 0.15, 0.1, 8), TRS(c * (ESM_R + 0.32), 80.9, s * (ESM_R + 0.32), 0, -a, -Math.PI / 2));
-    for (const dy of [-0.11, 0.11]) {
-      rcs.add(new THREE.CylinderGeometry(0.035, 0.075, 0.2, 12, 1, true), TRS(c * (ESM_R + 0.45), 80.9 + dy, s * (ESM_R + 0.45), 0, -a, Math.PI / 2));
-    }
+    // ノズル 1 本: 中心 p に置き、広い口を out の向きへ（円筒の +Y が細い側なので、+Y を out の反対へ向ける）
+    const radial = new THREE.Vector3(c, 0, s), tangent = new THREE.Vector3(-s, 0, c), up = new THREE.Vector3(0, 1, 0);
+    const nozzle = (p, out) => rcs.add(new THREE.CylinderGeometry(0.035, 0.075, 0.2, 12, 1, true),
+      new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(up, out.clone().negate())).setPosition(p));
+    for (const dy of [-0.11, 0.11]) nozzle(radial.clone().multiplyScalar(ESM_R + 0.45).setY(80.9 + dy), radial);
     for (const dt of [-1, 1]) {
-      rcs.add(new THREE.CylinderGeometry(0.035, 0.075, 0.2, 12, 1, true),
-        TRS(c * (ESM_R + 0.3) - s * dt * 0.2, 80.9, s * (ESM_R + 0.3) + c * dt * 0.2, dt * Math.PI / 2, -a, 0));
-      rcs.add(new THREE.CylinderGeometry(0.035, 0.075, 0.2, 12, 1, true), TRS(c * (ESM_R + 0.3), 80.9 + dt * 0.2, s * (ESM_R + 0.3), 0, 0, dt > 0 ? 0 : Math.PI));
+      nozzle(radial.clone().multiplyScalar(ESM_R + 0.3).addScaledVector(tangent, dt * 0.2).setY(80.9), tangent.clone().multiplyScalar(dt));
+      nozzle(radial.clone().multiplyScalar(ESM_R + 0.3).setY(80.9 + dt * 0.2), up.clone().multiplyScalar(dt));
     }
   }
   inner.add(podWrap.mesh(M.mliWhite));
@@ -839,8 +840,8 @@ function buildEsm(M) {
   inner.add(new THREE.Mesh(rcsGeo, M.rcsNozzle), new THREE.Mesh(rcsGeo, M.nozzleIn));
   // クルーモジュールアダプターの板を這い、胴へ斜めに下りる配線の束（橙色の被覆。写真 art002e012489。通る位置・本数・太さは推定）
   const harness = new Builder();
-  // クルーモジュールアダプター（円錐の板）の面の半径。胴（白い帯）より下は胴の半径
-  const surfR = y => (y > ESM_TOP ? 2.07 + (y - ESM_TOP) / 0.85 * 0.35 : ESM_R + 0.025);
+  // 面の半径: クルーモジュールアダプター（円錐の板）、胴の上の白い帯、その下の胴
+  const surfR = y => (y > ESM_TOP ? 2.07 + (y - ESM_TOP) / 0.85 * 0.35 : y > ESM_TOP - 0.3 ? ESM_R + 0.025 : ESM_R);
   // 角度は、アダプターの通信アンテナ（π/4 ＋ 90° ごと）の板の上を通らない範囲
   for (const [a0, a1, dy, rr] of [[1.1, 2.0, 0, 0.032], [1.15, 1.95, 0.07, 0.022], [2.7, 3.6, 0.03, 0.028], [4.25, 5.15, 0.02, 0.03]]) {
     const pts = [];
@@ -848,10 +849,12 @@ function buildEsm(M) {
       const u = i / 16, a = a0 + (a1 - a0) * u;
       // アダプターの板の継ぎ目に沿って這い、終わりの 3 割で、白い帯をまたいで胴へ斜めに下りる
       const y = ESM_TOP + 0.38 + dy - Math.max(0, (u - 0.7) / 0.3) * 0.95;
-      const r = surfR(y) + rr + 0.012;
+      const r = surfR(y) + rr + 0.004;
       pts.push(new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r));
     }
     harness.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 48, rr, 6));
+    // 管の両端は開いているので、球でふさぐ
+    for (const p of [pts[0], pts[pts.length - 1]]) harness.add(new THREE.SphereGeometry(rr, 8, 6), TRS(p.x, p.y, p.z));
   }
   inner.add(harness.mesh(M.harness));
   // 配管の覆い（縦に走る）
@@ -880,7 +883,9 @@ function buildEsm(M) {
   for (let k = 0; k < 4; k++) {
     for (const d of [-0.14, 0.14]) {
       const a = k * Math.PI / 2 + Math.PI / 4 + d;
-      aux.add(auxBell, TRS(Math.cos(a) * 1.72, ESM_BOTTOM - 0.02, Math.sin(a) * 1.72, 0, -a, 0.1));
+      // 燃焼室の上端（+0.12）を、底の断熱材（この半径で ESM_BOTTOM − 0.02）より下に置く。上に出すと、断熱材が
+      // スロートをふさいで、後ろからのぞいた時にノズルの奥に白い円が見える
+      aux.add(auxBell, TRS(Math.cos(a) * 1.72, ESM_BOTTOM - 0.16, Math.sin(a) * 1.72, 0, -a, 0.1));
     }
   }
   const auxGeo = aux.build();
@@ -921,7 +926,8 @@ float bNoise(vec3 x) {
 `;
 /**
  * 薄い布の透け: 太陽の反対の側を向いた面にも、布を通った光を足す（写真 KSC-20260411-KED01-0300 の浮き袋は、
- * 逆光でも赤橙に明るく光る）。太陽は、影を落とす最初の平行光（three.js は影を落とす光を先に並べる）。k = 通す割合（推定）。
+ * 逆光でも赤橙に明るく光る）。太陽は、影を落とす最初の平行光（three.js は影を落とす光を先に並べる）。k = 同じ角度で
+ * 表から日が当たった時の拡散光に対する割合（推定。three.js の拡散と同じ BRDF_Lambert を通すので、1 で表と同じ明るさ）。
  * 太陽が沈めば光の強さとともに消えるので、夜には光らない
  */
 function translucent(mat, k) {
@@ -929,7 +935,7 @@ function translucent(mat, k) {
     sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
       #if NUM_DIR_LIGHTS > 0
         float transmit = max(dot(-normal, directionalLights[ 0 ].direction), 0.0);
-        reflectedLight.indirectDiffuse += diffuseColor.rgb * directionalLights[ 0 ].color * (transmit * ${k.toFixed(3)});
+        reflectedLight.indirectDiffuse += BRDF_Lambert( diffuseColor.rgb ) * directionalLights[ 0 ].color * (transmit * ${k.toFixed(3)});
       #endif`);
   };
   mat.customProgramCacheKey = () => `translucent${k}`;
@@ -1045,8 +1051,10 @@ function buildCm(M) {
     const r = CM_R + slope * (y - CM_BASE - 0.05);
     const n = new THREE.Vector3(Math.cos(a) * cn, sn, Math.sin(a) * cn);
     const t = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
-    const u = new THREE.Vector3().crossVectors(n, t);
-    const at = d => new THREE.Matrix4().makeBasis(t, u, n).setPosition(Math.cos(a) * r + n.x * d, y + n.y * d, Math.sin(a) * r + n.z * d);
+    // n × t は斜面を下へ向くので、形の上（上の幅 wt。機内の cockpit.js の窓と同じ向き）が上へ来るよう、t と一緒に裏返す
+    // （(−t, t × n, n) も右手系。窓の形は左右対称なので、t の向きを変えても形は変わらない）
+    const u = new THREE.Vector3().crossVectors(t, n), tm = t.clone().negate();
+    const at = d => new THREE.Matrix4().makeBasis(tm, u, n).setPosition(Math.cos(a) * r + n.x * d, y + n.y * d, Math.sin(a) * r + n.z * d);
     glass.add(new THREE.ShapeGeometry(windowShape(...g), 6), at(0.022));
     frame.add(new THREE.ShapeGeometry(outer, 6), at(0.012));
     const rim = windowShape(g[0] + 0.07, g[1] + 0.07, g[2] + 0.07, g[3] + 0.035);

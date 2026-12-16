@@ -60,7 +60,7 @@ function missionState() {
   const inside = !!cockpit && shown(cockpit);
   // 窓の中心は機内の −Z。頭を動かした後のカメラの正面とは別に測る
   const windowDir = inside ? cockpit.getWorldDirection(new THREE.Vector3()).negate() : null;
-  const recovery = { drogues: 0, mains: 0, mainOpen: 0, sea: false, seaBelowEye: null, foam: false };
+  const recovery = { drogues: 0, mains: 0, mainsInFrame: 0, mainOpen: 0, sea: false, seaBelowEye: null, foam: false };
   let chuteAngle = null;
   let cm = null;
   const debris = {};
@@ -79,6 +79,9 @@ function missionState() {
           if (o.name === 'main') {
             recovery.mains++;
             recovery.mainOpen = round(o.scale.x, 1000);
+            // 傘が画面の中に入っている数（布の中心が、画面の縁から 1 割以上内側。頂部まで切れずに写る目安）
+            const p = o.getWorldPosition(new THREE.Vector3()).project(app.engine.localCamera);
+            if (Math.max(Math.abs(p.x), Math.abs(p.y)) <= 0.8 && Math.abs(p.z) <= 1) recovery.mainsInFrame++;
           } else recovery.drogues++;
           if (inside) {
             const dir = o.getWorldPosition(new THREE.Vector3()).sub(app.engine.localCamera.position);
