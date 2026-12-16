@@ -298,25 +298,26 @@ function materials() {
   });
 
   // 主パラシュート・減速用パラシュートの布（オレンジと白。回収の写真 KSC-20260410-PH-JMB01_0001）。
-  // 横（u）が周方向の布（ゴア）、縦（v）が下の縁（0）→ 頂部（1）。ゴアごとにオレンジと白が交互で、段（リング）によって
-  // 入れ替わる。段の間には細いすき間（リングセイルのスロット）、ところどころに青い小さな四角
-  const chute = canvasTexture(512, 256, (ctx, w, h) => {
-    const r = rng(137), gores = 32, rings = 9, gw = w / gores, rh = h / rings;
+  // 横（u）が周方向の布（ゴア）、縦（v）が下の縁（0）→ 頂部（1）。オレンジと白の幅の広い帯（1 周に 20 本。ゴア 2 枚ずつ）が
+  // 下の縁から頂部まで通り、中ほどの 1 段だけ色が入れ替わる。段とゴアの縫い目は細く明るい線（写真では格子が淡く見えるだけ）。
+  // 下から 3 段目に青い小さな四角（帯の数・入れ替わる段は写真からの目測）
+  const chute = canvasTexture(1024, 256, (ctx, w, h) => {
+    const r = rng(137), gores = 40, rings = 9, gw = w / gores, rh = h / rings;
     for (let j = 0; j < rings; j++) {
-      const flip = j === 2 || j === 5 || j === 7 ? 1 : 0;
+      const flip = j === 4 ? 1 : 0;
       for (let i = 0; i < gores; i++) {
-        const orange = (i + flip) % 2 === 0;
-        const l = r() * 10;
-        ctx.fillStyle = orange ? `rgb(${222 + l | 0},${84 + l | 0},${40 + l * 0.5 | 0})` : `rgb(${238 + l * 0.5 | 0},${236 + l * 0.5 | 0},${230 | 0})`;
+        const orange = ((i >> 1) + flip) % 2 === 0;
+        const l = r() * 8;
+        ctx.fillStyle = orange ? `rgb(${226 + l | 0},${92 + l | 0},${44 + l * 0.5 | 0})` : `rgb(${240 + l * 0.4 | 0},${238 + l * 0.4 | 0},${232 | 0})`;
         ctx.fillRect(i * gw, h - (j + 1) * rh, gw, rh);
       }
     }
-    ctx.fillStyle = 'rgba(40,30,25,0.55)';
-    for (let j = 1; j < rings; j++) ctx.fillRect(0, h - j * rh - 1, w, 2);
-    ctx.fillStyle = 'rgba(120,110,100,0.35)';
+    ctx.fillStyle = 'rgba(200,190,180,0.45)';
+    for (let j = 1; j < rings; j++) ctx.fillRect(0, h - j * rh - 1, w, 1.5);
+    ctx.fillStyle = 'rgba(150,140,130,0.3)';
     for (let i = 0; i <= gores; i++) ctx.fillRect(i * gw - 0.5, 0, 1, h);
     ctx.fillStyle = '#2f5aa8';
-    for (let i = 1; i < gores; i += 5) ctx.fillRect(i * gw + gw * 0.3, h - 3.4 * rh, gw * 0.4, rh * 0.35);
+    for (let i = 1; i < gores; i += 4) ctx.fillRect(i * gw + gw * 0.25, h - 2.6 * rh, gw * 0.5, rh * 0.35);
   });
 
   // 起こすための浮き袋（オレンジ色の球。写真 KSC-20260411-KED01-0300）: 縦の縫い目と、白いひもの網
@@ -390,7 +391,8 @@ function materials() {
     deck: std({ map: white, color: 0x858a92, roughness: 0.85, envMapIntensity: 0.08 }),
     charred: std({ map: charred, roughness: 0.62, metalness: 0.35, envMapIntensity: 0.7 }),
     heatShieldBurnt: std({ color: 0x1e1a17, roughness: 0.95, envMapIntensity: 0.05 }),
-    chute: std({ map: chute, roughness: 0.85, envMapIntensity: 0.1, side: THREE.DoubleSide }),
+    // 布は薄く、下から見上げると日に透けて明るい（機内からの写真）。透ける割合は推定
+    chute: translucent(std({ map: chute, roughness: 0.85, envMapIntensity: 0.1, side: THREE.DoubleSide }), 0.6),
     bag: translucent(std({ map: bag, roughness: 0.5, envMapIntensity: 0.5 }), 0.45),
     target: std({ map: target, roughness: 0.6, envMapIntensity: 0.1 }),
   };
