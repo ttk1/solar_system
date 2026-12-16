@@ -305,6 +305,8 @@ export function buildShareUrl() {
     // 降下帯の途中（地球へ降りる・上がる途中）: 地点（下の lat・lon）の上の、位置と、降りきった時の方位
     const a = app.approachState();
     qp.set('apz', a.z.toFixed(3)); qp.set('apyaw', (a.yaw / DEG).toFixed(1));
+    // 画面を回す角が ±180° の外（方位を何周か回した後）か、その境目の近くの時だけ載せる（js/app.js の enterApproachAt）
+    if (a.spin != null && Math.abs(a.spin) > 170) qp.set('apspin', a.spin.toFixed(1));
   } else if (!S.galaxy) {
     if (S.focus) qp.set(S.focus.type === 'body' ? 'focus' : 'comet', String(S.focus.i));
     pose();
@@ -393,7 +395,9 @@ function applyUrl() {
         if (look === 'moon') app.lookAtBody(MOON, fov ?? undefined);
       } else if (num('apz') != null) {
         // 降下帯の途中から（地点は、上で読んだ lat・lon）
-        app.enterApproachAt(S.lat, S.lon, Math.max(0, Math.min(1, num('apz'))), (num('apyaw') ?? 0) * DEG);
+        const spin = num('apspin');
+        app.enterApproachAt(S.lat, S.lon, Math.max(0, Math.min(1, num('apz'))), (num('apyaw') ?? 0) * DEG,
+          spin == null ? null : Math.max(-36000, Math.min(36000, spin)) * DEG);
       } else {
         applySharedView(qp);
       }

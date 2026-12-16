@@ -607,7 +607,32 @@ const AP_NOTCH = 1 / 28;
 const AP_WHEEL_SPEED = 1.4, AP_AUTO_SPEED = 0.2;
 /** 降下帯にいる間の状態（いなければ null）: { z, zTarget, v, speed, yaw, pitch, fovLow, fovHigh, wasReal } */
 let approach = null;
-const _q0 = new THREE.Quaternion(), _q1 = new THREE.Quaternion(), _m4 = new THREE.Matrix4();
+/**
+ * 画面に触れている指・押しているボタン（ポインターの id）。降下帯の上の端を指を置いたまま抜けた時は、指が全部離れるまで
+ * OrbitControls を止めておく（holdOrbit）。OrbitControls は、止めている間の指の動きを知らないので、古い位置から跳ぶ
+ */
+const activePointers = new Set();
+let holdOrbit = false;
+/**
+ * 指を待つのをやめる。宇宙の視点で地球を見ているままなら、OrbitControls を戻す（ほかの表示へ移っていたら、
+ * その表示が操作の可否を決めるので触らない）
+ */
+function releaseHold() {
+  if (!holdOrbit) return;
+  holdOrbit = false;
+  if (!approach && !S.surface && !S.mission && !S.galaxy) controls.enabled = true;
+}
+/**
+ * OrbitControls の減衰で残っている動き（回転・平行移動・寄り引き）を捨てる。降下帯へ入る・出る時に使う
+ * （誇張表示の大きさで残った平行移動が、実スケールに切り替えた後に効くと、地球が画面の外へ流れる）。
+ * 同梱の版（vendor/three）の内部の値を直に触る。版を上げた時は、名前が変わっていないかを確かめる
+ */
+function stopOrbitInertia() {
+  controls._sphericalDelta?.set(0, 0, 0);
+  controls._panOffset?.set(0, 0, 0);
+  if ('_scale' in controls) controls._scale = 1;
+}
+const _q0 = new THREE.Quaternion(), _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _m4 = new THREE.Matrix4();
 /** 地球の半径 [m]（実スケールの描画の半径から）と、地表モードの時の宇宙のカメラの高度 [m] */
 const earthRadiusM = () => bodies.radius[EARTH] / M2U;
 const surfaceCamAlt = () => earthRadiusM() * (OBS_EYE - 1);
@@ -623,12 +648,20 @@ function apTilt(h) {
 }
 export const inApproach = () => !!approach;
 /** 確認用: 降下帯の中の位置（いなければ null） */
-export const approachState = () => (approach ? { z: approach.z, zTarget: approach.zTarget, height: apHeight(approach.z), yaw: approach.yaw } : null);
+// roll: 画面の左右の向きが、地平面からどれだけ傾いているか [度]（地平線の傾き）
+export const approachState = () => (approach ? {
+  z: approach.z, zTarget: approach.zTarget, height: apHeight(approach.z), yaw: approach.yaw,
+  // spin: 真下を見る時に、黄道の北から正面の方位まで画面を回す角 [度]。前のコマから続けるので、±180° を越えうる
+  spin: approach.roll === undefined ? null : approach.roll / DEG,
+  roll: Math.asin(Math.max(-1, Math.min(1, _w4.set(1, 0, 0).applyQuaternion(camera.quaternion).dot(upS)))) / DEG,
+} : null);
+const _w4 = new THREE.Vector3(), _w5 = new THREE.Vector3(), _w6 = new THREE.Vector3();
 /**
  * 降下帯の途中から始める（共有リンク用）: 緯度・経度 [度] の地点の上の、位置 z（0 = 上の端、1 = 地表）。
- * yaw は、降りきった時に正面になる方位 [rad]
+ * yaw は、降りきった時に正面になる方位 [rad]。spin は、画面を回す角 [rad]（approachState の spin。省くと、方位から
+ * ±180° の中で決める。何周か回した後の構図は、これが無いと、真下を見て画面を回している高さで、違う向きになる）
  */
-export function enterApproachAt(lat, lon, z, yaw = 0) {
+export function enterApproachAt(lat, lon, z, yaw = 0, spin = null) {
   if (S.surface || S.mission || S.galaxy) return;
   approach = null;
   bodies.place(sys);
@@ -642,6 +675,7 @@ export function enterApproachAt(lat, lon, z, yaw = 0) {
   if (S.speedLog > SURFACE_MAX_SPEED_LOG) setSpeedLog(SURFACE_MAX_SPEED_LOG);
   const zz = Math.max(0.001, Math.min(0.999, z));
   approach = { z: zz, zTarget: zz, v: 0, speed: AP_WHEEL_SPEED, yaw, pitch: 0.18, fovLow: 70, fovHigh, wasReal };
+  if (Number.isFinite(spin)) approach.roll = spin;      // 最初のコマで、これにいちばん近い周の角を選ぶ
   hooks.onFocus();
 }
 
@@ -661,6 +695,7 @@ function enterApproachFromOrbit() {
   if (!wasReal) setSetting('real', true);
   fly = null;
   controls.enabled = false;
+  stopOrbitInertia();
   S.focus = { type: 'body', i: EARTH };
   // 地点の真上に留まるので、速い再生のままだと、昼と夜がめまぐるしく入れ替わる。地表モードと同じ上限へ下げる
   if (S.speedLog > SURFACE_MAX_SPEED_LOG) {
@@ -688,9 +723,10 @@ export function descendToSurface(zTarget = 1) {
 }
 /** 降下帯を、ほかの場面へ移る前に片付ける（地球に注目した視点へ戻す） */
 export function cancelApproach() {
-  if (approach) approachToOrbit();
+  if (approach) approachToOrbit(false);
 }
-function approachToOrbit() {
+/** hold: 指を置いたまま抜けた時に、指が離れるまで OrbitControls を止めるか（ほかの表示へ移る片付けの時は止めない） */
+function approachToOrbit(hold) {
   const a = approach, earth = bodies.position(EARTH);
   approach = null;
   // 降下帯のいちばん上（z = 0 の高さ）にぴったり置く。抜けた時の z は、最後のコマの歩幅で 0〜0.0005 の間に散るので、
@@ -704,7 +740,10 @@ function approachToOrbit() {
   S.focus = { type: 'body', i: EARTH };
   focusPosition(focusPrev);
   controls.minDistance = bodies.radius[EARTH] * AP_TOP * 0.99;
-  controls.enabled = true;
+  stopOrbitInertia();
+  // 指を置いたまま抜けた時は、指が全部離れてから OrbitControls に渡す（下の pointerup）
+  holdOrbit = hold && activePointers.size > 0;
+  controls.enabled = !holdOrbit;
   fly = null;
   hooks.onFocus(); hooks.onSurface();
 }
@@ -726,15 +765,27 @@ function updateApproach(realDt) {
   a.z += a.v * realDt;
   if (Math.abs(a.zTarget - a.z) < 2e-4 && Math.abs(a.v) < 0.01) { a.z = a.zTarget; a.v = 0; }
   if (a.zTarget >= 1 && a.z >= 0.9995) { approachToSurface(); return; }
-  if (a.zTarget <= 0 && a.z <= 0.0005) { approachToOrbit(); return; }
+  if (a.zTarget <= 0 && a.z <= 0.0005) { approachToOrbit(true); return; }
   a.z = Math.max(0, Math.min(1, a.z));
 
   updateLocalFrame();
   const earth = bodies.position(EARTH);
   const h = apHeight(a.z), alt = surfaceCamAlt() + h - EYE_HEIGHT;       // 宇宙のカメラの高度 [m]
   camera.position.copy(earth).addScaledVector(upS, bodies.radius[EARTH] + alt * M2U);
-  // 向き: 真下（地球の中心。画面の上は黄道の北 = 地球に注目した視点と同じ）から、着いた時の向きへ
-  _q0.setFromRotationMatrix(_m4.lookAt(camera.position, earth, _yUp));
+  // 向き: 真下（地球の中心）から、着いた時の向きへ。真下を見る時の画面の上は、上の端では黄道の北（地球に注目した視点と
+  // 同じ）、400 km より下では着いた時の正面の方位。その間（真下を見ている高さ）で、画面を回して合わせておく。
+  // 一度に補間すると、地表から南などを向いて上がる時に、視線を起こしている途中の高さで地平線が傾いていた
+  // 回す角は、黄道の北から正面の方位まで、真下を見る軸のまわりに測り、前のコマから続くように 360° の重なりを選ぶ
+  // （最短の回転で補間すると、正面と黄道の北がちょうど反対の向きをまたいだ時に、画面が 180° 回る）
+  _w1.set(0, 0, 0).addScaledVector(northS, Math.cos(a.yaw)).addScaledVector(eastS, Math.sin(a.yaw));     // 正面の方位
+  _w4.subVectors(earth, camera.position).normalize();                                                    // 真下
+  _q2.setFromRotationMatrix(_m4.lookAt(camera.position, earth, _yUp));
+  _w5.set(0, 1, 0).applyQuaternion(_q2);                                    // 真下を見る時の画面の上（黄道の北の側）
+  let roll = Math.atan2(_w6.crossVectors(_w5, _w1).dot(_w4), _w5.dot(_w1));
+  if (a.roll !== undefined) roll += 2 * Math.PI * Math.round((a.roll - roll) / (2 * Math.PI));
+  a.roll = roll;
+  const r = Math.max(0, Math.min(1, Math.log(Math.max(h, 4e5) / 4e5) / Math.log(apTopHeight() / 4e5)));
+  _q0.setFromAxisAngle(_w4, roll * (1 - r * r * (3 - 2 * r))).multiply(_q2);
   const cp = Math.cos(a.pitch);
   _w2.set(0, 0, 0).addScaledVector(northS, cp * Math.cos(a.yaw)).addScaledVector(eastS, cp * Math.sin(a.yaw)).addScaledVector(upS, Math.sin(a.pitch));
   _q1.setFromRotationMatrix(_m4.lookAt(camera.position, _w3.copy(camera.position).add(_w2), upS));
@@ -929,31 +980,87 @@ function pick(clientX, clientY) {
   let downX = 0, downY = 0, downT = 0;
   const pointers = new Map();
   let lastX = 0, lastY = 0, pinch = 0;
+  // 宇宙の視点で地球に注目している時: 2 本指を広げて、降下帯の上の端まで寄りきったら、降下帯へ入る（ホイールと同じ）。
+  // それまでの寄り引きは OrbitControls が受け持つので、ここでは指の位置を見るだけにする
+  const orbitPinchable = () => !S.surface && !approach && !S.mission && !S.galaxy && !fly
+    && S.focus?.type === 'body' && S.focus.i === EARTH;
+  /** 指の間隔の比（広げると 1 より大きい） → 降下帯の位置の動き。間隔が 2 倍で、全体の 約 1/4 */
+  const PINCH_Z = 0.35;
+  // つついた判定は、1 本の指（ボタン）だけで押して離した時に限る（ピンチの後に指を離した時を、つついたと取らない）
+  let tapOK = true;
+  // 指が離れたのは、画面のどこでも拾う（キャンバスの外で離しても、触れている指の数がずれないように）
+  const release = e => {
+    activePointers.delete(e.pointerId);
+    if (activePointers.size === 0) releaseHold();
+  };
+  addEventListener('pointerup', release, true);
+  addEventListener('pointercancel', release, true);
   cv.addEventListener('pointerdown', e => {
     downX = e.clientX; downY = e.clientY; downT = performance.now();
-    if (!S.surface && !approach) return;
+    tapOK = activePointers.size === 0;
+    activePointers.add(e.pointerId);
+    if (!S.surface && !approach) {
+      if (e.pointerType === 'touch' && orbitPinchable()) {
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        // 1 本の指のまま降下帯へ入った時（降りるボタンなど）、最初のドラッグがこの位置から測られるように
+        if (pointers.size === 1) { lastX = e.clientX; lastY = e.clientY; }
+        else if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); }
+      }
+      return;
+    }
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     cv.setPointerCapture(e.pointerId);
     if (pointers.size === 1) { lastX = e.clientX; lastY = e.clientY; }
     else if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); }
   });
   cv.addEventListener('pointermove', e => {
-    if (!S.surface && !approach) return;
     const p = pointers.get(e.pointerId);
     if (!p) return;
     p.x = e.clientX; p.y = e.clientY;
+    // 2 本指の間隔と、前の間隔との比（広げると 1 より大きい）
+    let spread = 1;
+    if (pointers.size >= 2) {
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinch > 0 && d > 0) spread = d / pinch;
+      pinch = d;
+    }
+    if (!S.surface && !approach) {
+      if (pointers.size === 1) { lastX = e.clientX; lastY = e.clientY; }
+      // 地球に寄りきった所で、さらに広げたら、降下帯へ入る
+      if (spread > 1 && orbitPinchable()
+        && camera.position.distanceTo(controls.target) <= bodies.radius[EARTH] * AP_TOP * 1.02) {
+        enterApproachFromOrbit();
+        if (approach) {
+          approach.zTarget = Math.min(1.02, approach.z + Math.log(spread) * PINCH_Z);
+          approach.speed = AP_WHEEL_SPEED;
+        }
+      }
+      return;
+    }
     if (approach) {
+      if (pointers.size >= 2) {
+        // 2 本指: 広げると降りる、つまむと昇る（ホイールと同じく、行き過ぎた先は地表モード・地球の視点へ渡す合図）
+        approach.zTarget = Math.max(-0.02, Math.min(1.02, approach.zTarget + Math.log(spread) * PINCH_Z));
+        approach.speed = AP_WHEEL_SPEED;
+        return;
+      }
       // 降下帯: 地面をつかんで動かす（降りる地点が動く）
-      if (pointers.size === 1) panApproach(e.clientX - lastX, e.clientY - lastY);
+      panApproach(e.clientX - lastX, e.clientY - lastY);
       lastX = e.clientX; lastY = e.clientY;
       return;
     }
     if (pointers.size >= 2) {
-      // 2 本指: 指の間隔で画角を変える（広げる = 望遠）
-      const [a, b] = [...pointers.values()];
-      const d = Math.hypot(a.x - b.x, a.y - b.y);
-      if (pinch > 0 && d > 0) S.fov = Math.max(1.5, Math.min(110, S.fov * pinch / d));
-      pinch = d;
+      // 2 本指: 指の間隔で画角を変える（広げる = 望遠）。広角の端でさらにつまむと、降下帯を上がる（ホイールと同じ）
+      if (spread < 1 && S.fov >= 109.9) {
+        setSurface(false, { rise: true });
+        if (approach) {
+          approach.zTarget = 1 + Math.log(spread) * PINCH_Z;
+          approach.speed = AP_WHEEL_SPEED;
+        }
+        return;
+      }
+      S.fov = Math.max(1.5, Math.min(110, S.fov / spread));
       return;
     }
     // 空をつかんで動かす感覚: 右へ引くと左を向く
@@ -969,7 +1076,7 @@ function pick(clientX, clientY) {
   };
   cv.addEventListener('pointerup', e => {
     end(e);
-    if (S.surface || S.mission || S.galaxy || approach) return;
+    if (S.surface || S.mission || S.galaxy || approach || !tapOK) return;
     if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5 || performance.now() - downT > 500) return;
     const hit = pick(e.clientX, e.clientY);
     if (hit) setFocus(hit.type, hit.i);
@@ -1030,6 +1137,8 @@ export function setGalaxyScale(on) {
     if (S.mission) S.mission.close();
     if (S.surface) setSurface(false);
     cancelApproach();
+    // 指を待って OrbitControls を止めている時は、止めたことを銀河の表示に「元の状態」として覚えさせない
+    if (holdOrbit) { holdOrbit = false; controls.enabled = true; }
     if (S.focus) { S.focus = null; hooks.onFocus(); }
     galaxyView ??= new GalaxyView(engine);
     galaxyView.setActive(true);

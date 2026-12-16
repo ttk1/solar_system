@@ -14,7 +14,7 @@
 //   --wait ミリ秒           --shot の場面で、撮る前に待つ時間（既定 1500）
 //   --size 幅x高さ          画面の大きさ（既定 1280x800）
 //   --state                 撮った時の window.__app.state() を出す（場面の日時・向きを詰める時、check の値を決める時に）
-//   --jobs N                N 個の場面を並べて回す（1〜8、既定 3）。止めた場面は、カメラと絵の中心が止まってから撮る（1 つずつ回した時と同じ絵になるように）
+//   --jobs N                N 個の場面を並べて回す（1〜8、既定 5）。止めた場面は、カメラと絵の中心が止まってから撮る（1 つずつ回した時と同じ絵になるように）
 //   --still                 撮った後も 20 コマ描かせて撮り直し、絵が変わらないかを最後に出す（撮る時の決め方を確かめる時に）
 //   --max-wait ミリ秒       場面の決まった待ち（wait）を、この長さまでに縮める（待ちを見直す時に。絵は shotdiff.mjs で前と比べる）
 //   --watch                 1 つの場面（--only か --shot で 1 つ選ぶ）を撮った後、ブラウザを開いたまま、リポジトリのファイルが変わるたびに
@@ -90,6 +90,55 @@ const zoomOutCheck = (camera, minSteps, expectKm) => s => {
     && Math.abs(s.cameraEarthKm / want - 1) < 0.03 && !s.running
     ? null : `軌道全体への移り方: 視点 ${camera(s)}・注目 ${JSON.stringify(s.focus)}・上 ${s.cameraUpY}・記録 ${JSON.stringify(p)}・地球から ${s.cameraEarthKm} km（期待 ${Math.round(want)} km）`;
 };
+// タッチ端末の 2 本指の操作（ピンチ）を、作りもののポインターで送る。phases: 続けて行う操作の列で、それぞれ
+// { dir: 1 = 広げる・-1 = つまむ, done: 終える条件（A => 真偽 の式の文字列）, n: 上限のコマ数, drift: 毎コマ指の中心を右へずらす画素,
+// keep: 真なら n コマ続けるだけで、done を合否に数えない }。
+// 毎コマ、指の間隔を 1.1 倍（つまむ時は 1/1.1 倍）にし、広がりきったら指を離して置き直す（操作の切り替わりでは離さない）。
+// 最後に指を離し、30 コマ待つ。記録（window.__app.probe）: frames = 送ったコマ数、ok = 全部の done が真になったか、
+// entry = 降下帯へ入る直前の { d: カメラの地心距離 /地球の半径, fov: 地表モードの画角 }、
+// after = 指を離して 30 コマ後の { d, tgt: 注視点の地心からのずれ /地球の半径, enabled: 宇宙の視点の操作が戻ったか }
+const pinchBefore = phases => `async () => {
+  const A = window.__app, cv = A.app.engine.renderer.domElement, cam = A.app.engine.camera;
+  cv.setPointerCapture = () => {}; cv.releasePointerCapture = () => {};   // 作りもののポインターは、捕まえられない
+  const frame = () => new Promise(r => requestAnimationFrame(r));
+  let cx = innerWidth / 2;
+  const cy = innerHeight / 2, lo = 40, hi = 300;
+  const send = (type, id, x) => cv.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'touch', isPrimary: id === 11, clientX: x, clientY: cy, bubbles: true }));
+  // 地球の半径は、その時の値を読む（降下帯へ入ると、誇張表示から実スケールへ切り替わる）
+  const R = () => A.app.bodies.radius[3], earth = () => A.app.bodies.position(3);
+  const look = () => ({ d: Math.round(cam.position.distanceTo(earth()) / R() * 1000) / 1000, fov: Math.round(A.state().look.fov * 10) / 10,
+    dt: Math.round(cam.position.distanceTo(A.app.engine.controls.target) / R() * 1000) / 1000 });
+  const phases = [${phases.map(p => `{ dir: ${p.dir}, done: ${p.done}, n: ${p.n ?? 600}, drift: ${p.drift ?? 0}, keep: ${!!p.keep} }`).join(', ')}];
+  let gap = phases[0].dir > 0 ? lo : hi, frames = 0, ok = true, entry = null;
+  const down = () => { send('pointerdown', 11, cx - gap / 2); send('pointerdown', 12, cx + gap / 2); };
+  const up = () => { send('pointerup', 11, cx - gap / 2); send('pointerup', 12, cx + gap / 2); };
+  for (let i = 0; i < 5; i++) await frame();
+  down();
+  for (const ph of phases) {
+    // 切り替わりの直後に、指を置き直さずに動かせるように（その操作の上限か 20 コマまで）、足りない時だけ、ここで置き直す
+    const room = 1.1 ** Math.min(ph.n, 20);
+    if (frames > 0 && (ph.dir > 0 ? gap * room > hi : gap / room < lo)) { up(); gap = ph.dir > 0 ? lo : hi; down(); }
+    let k = 0;
+    for (; k < ph.n && !ph.done(A); k++, frames++) {
+      gap = ph.dir > 0 ? gap * 1.1 : gap / 1.1;
+      if (gap > hi || gap < lo) { up(); gap = ph.dir > 0 ? lo : hi; down(); continue; }
+      cx += ph.drift;
+      // 指 1 本ずつ動かし、そのたびに「入る直前」を記録する（1 本目の動きで、OrbitControls が先に寄ることがある）
+      for (const [id, x] of [[11, cx - gap / 2], [12, cx + gap / 2]]) {
+        const pre = look(), was = A.app.inApproach();
+        send('pointermove', id, x);
+        if (!was && A.app.inApproach() && !entry) entry = pre;
+      }
+      await frame();
+    }
+    ok = ok && (ph.keep || ph.done(A));         // keep: 決まったコマ数だけ続ける操作（終える条件を見ない）
+  }
+  const held = !A.app.engine.controls.enabled;          // 離す直前: 宇宙の視点の操作を止めているか
+  up();
+  for (let i = 0; i < 30; i++) await frame();
+  const after ={ ...look(), tgt: Math.round(A.app.engine.controls.target.distanceTo(earth()) / R() * 1000) / 1000, enabled: A.app.engine.controls.enabled };
+  A.probe = { frames, ok, entry, held, after };
+}`;
 // 「軌道全体」から、機体を指して寄る → 今の絵のまま「外から」へ（js/mission/glideIn.js）。先に機体から離れた所で寄って、
 // それでは移らない（地球を中心にしたズームのまま）ことを確かめる。機体の画面の位置は、機体の名前の札（下の縁から 10 px 下）から
 const zoomInBefore = (kind, name) => `async () => {
@@ -175,6 +224,58 @@ const SCENES = [
     before: () => window.__app.app.descendToSurface(0.6),
     check: s => (!s.surface && s.approach && Math.abs(s.approach.z - 0.6) < 0.01 && s.approach.height > 1500 && s.approach.height < 4000
       ? null : `地表 ${s.surface}・降下帯 ${JSON.stringify(s.approach)}`) },
+  // タッチ端末: 地球に注目した視点から 2 本指を広げ続ける → 寄りきった所で降下帯へ入り、さらに広げると降りる
+  { name: 'approach-pinch', what: 'タッチ端末: 地球に注目した視点からピンチで寄り続けて、降下帯の途中まで降りる', query: '?t=2026-06-21T03:00Z&jump=1&focus=3', wait: 3000,
+    // 入るのは、寄りきった所（降下帯の上の端、地球の半径の 2.2 倍）から
+    before: pinchBefore([{ dir: 1, done: 'A => (A.app.approachState()?.zTarget ?? 0) >= 0.5' }]),
+    check: s => (!s.surface && s.approach && s.approach.z >= 0.5 && s.approach.z < 0.7 && s.probe?.ok
+      && s.probe.entry?.d > 2.1 && s.probe.entry.d < 2.25
+      ? null : `地表 ${s.surface}・降下帯 ${JSON.stringify(s.approach)}・記録 ${JSON.stringify(s.probe)}`) },
+  // 往復: 誇張表示の地球に、指の中心をずらしながら広げて降下帯へ入り（OrbitControls に平行移動の慣性が残る）、
+  // 指を置いたままつまんで上の端を抜け、さらに 5 コマつまんでから離す。戻った後に、注視点が地球の中心にあり
+  // （残った慣性が実スケールで効くと、地球が画面の外へ流れる）、離すまで宇宙の視点の操作が跳ばずに、離した後に戻る
+  { name: 'approach-pinch-roundtrip', what: 'タッチ端末: ピンチで降下帯へ入って、指を置いたまま上の端を抜けて戻る（地球が中心のまま）', query: '?t=2026-06-21T03:00Z&jump=1&focus=3', wait: 3000,
+    before: pinchBefore([
+      { dir: 1, drift: 4, done: 'A => (A.app.approachState()?.zTarget ?? 0) >= 0.1' },
+      { dir: -1, done: 'A => !A.app.inApproach()' },
+      { dir: -1, n: 5, done: 'A => false', keep: true },
+    ]),
+    check: s => (!s.surface && !s.approach && s.probe?.ok && s.probe.held && s.probe.after.tgt < 0.01 && s.probe.after.enabled
+      && s.probe.after.d > 2.1 && s.probe.after.d < 2.3 && s.focus?.i === 3 && s.view.kind === 'space'
+      ? null : `地表 ${s.surface}・降下帯 ${JSON.stringify(s.approach)}・記録 ${JSON.stringify(s.probe)}・注目 ${JSON.stringify(s.focus)}`) },
+  // 降下帯の高い所（真下を見て、画面を回して合わせている高さ）で、方位を 5° ずつ 1 周回す。正面と黄道の北がちょうど
+  // 反対の向きをまたいでも、画面が一度に回らない（最短の回転で補間していた時は、またぐ所で 約 90° 跳ぶ）。
+  // 記録: turn = コマの間のカメラの向きの差の最大 [度]
+  { name: 'approach-yaw-sweep', what: '降下帯の高い所で方位を 1 周回す（画面が跳ばない）', query: '?t=2026-06-21T03:00:00Z&jump=1&lat=0&lon=0&apz=0.110&apyaw=0', wait: 3000,
+    before: `async () => {
+      const A = window.__app, cam = A.app.engine.camera, frame = () => new Promise(r => requestAnimationFrame(r));
+      for (let i = 0; i < 3; i++) await frame();
+      let turn = 0;
+      const q = cam.quaternion.clone();
+      for (let i = 0; i < 72; i++) {
+        A.app.rotateView(5 * Math.PI / 180, 0);
+        await frame();
+        turn = Math.max(turn, cam.quaternion.angleTo(q) * 180 / Math.PI); q.copy(cam.quaternion);
+      }
+      A.probe = { turn: Math.round(turn * 10) / 10 };
+    }`,
+    check: s => (s.approach && s.probe?.turn < 10 ? null : `降下帯 ${JSON.stringify(s.approach)}・記録 ${JSON.stringify(s.probe)}`) },
+  // 共有リンク: 方位を何周か回した後の降下帯（画面を回す角 apspin が ±180° の外）。開いた後も同じ周の角になり、
+  // 作り直したリンクにも同じ値が載る（載せないと、真下を見て画面を回している高さで、開き直すと向きが違う）
+  { name: 'share-approach-spin', what: '共有リンク: 降下帯の高い所、方位を 1 周半回した後の画面の回り（apspin）', query: '?t=2026-06-21T03:00:00Z&jump=1&lat=0.0000&lon=0.0000&apz=0.110&apyaw=180.0&apspin=540.0', wait: 3000,
+    check: s => {
+      const q = new URLSearchParams(s.share ?? '');
+      const spin = s.approach?.spin, back = Number(q.get('apspin'));
+      return s.approach && Math.abs(spin - 540) < 180 && Math.abs(back - spin) < 0.1 ? null : `降下帯 ${JSON.stringify(s.approach)}・作り直したリンク ${s.share}`;
+    } },
+  // 地表モードで、広角の端（110°）からさらにつまむ → 降下帯を上がる（ホイールで引ききった時と同じ）
+  { name: 'surface-pinch-rise', what: 'タッチ端末: 地表モードの広角の端からつまんで、降下帯を少し上がる', query: '?t=2026-06-21T03:00Z&jump=1&surface=1&yaw=180&pitch=20&fov=100', wait: 3000,
+    before: pinchBefore([{ dir: -1, done: 'A => (A.app.approachState()?.zTarget ?? 1) <= 0.85' }]),
+    // 上がり始めるのは、広角の端（110°）から。南を向いたまま上がり、視線を起こしている途中の高さでも、地平線が傾かない
+    // （前は 約 25° 傾いていた）
+    check: s => (!s.surface && s.approach && s.approach.z <= 0.85 && s.approach.z > 0.6 && s.probe?.ok && Math.abs(s.approach.roll) < 0.5
+      && s.probe.entry?.fov >= 109.9
+      ? null : `地表 ${s.surface}・降下帯 ${JSON.stringify(s.approach)}・記録 ${JSON.stringify(s.probe)}`) },
   { name: 'surface-night', what: '地表モード: 東京の夜（星座線つき）', query: '?t=2026-12-13T13:00Z&jump=1&surface=1&const=1&yaw=180&pitch=40', wait: 3000,
     // ISS の軌道のデータ（数百 KB）は、地表モードに入っただけでは読まない（スイッチ「ISS」を使った時だけ）
     check: s => (s.issSky.loaded ? 'スイッチ「ISS」を入れていないのに、ISS の軌道のデータを読んだ' : null) },
@@ -501,7 +602,7 @@ for (const name of QUICK) assert.ok(SCENES.some(s => s.name === name), `QUICK �
 
 // ---- 引数 ----
 const args = process.argv.slice(2);
-const opt = { only: null, shots: [], page: 'index.html', evals: [], wait: 1500, size: [1280, 800], list: false, jobs: 3 };
+const opt = { only: null, shots: [], page: 'index.html', evals: [], wait: 1500, size: [1280, 800], list: false, jobs: 5 };
 for (let i = 0; i < args.length; i++) {
   const a = args[i], next = () => args[++i];
   if (a === '--only') {
@@ -680,9 +781,17 @@ async function settle(b, scene) {
     lateLoads.push(`${scene.name}（${((Date.now() - t0) / 1000).toFixed(1)} 秒）`);
   }
   // 知らせ（トースト）が出ていれば、消えるまで待つ（壁時計の数秒で消えるので、並べて遅くなると、撮る時に出ていたり
-  // 消えていたりする。search-solar の到着の知らせで起きた）。消えない時は、そのまま撮る
-  const toast = () => evalWithin(b, 'window.__app ? window.__app.state().toast : false', 30_000);
-  for (const t0 = Date.now(); await toast() && Date.now() - t0 < 15_000;) await sleep(250);
+  // 消えていたりする。search-solar の到着の知らせで起きた）。消えない時は、そのまま撮る。
+  // カメラが止まるのを待つ間に出た知らせ（遅い時は、到着がその間に来る。5 並列で起きた）も、撮る前にもう一度待つ
+  // 出ている印が外れた後も、消える動き（150 ms）の間は薄く残るので、透明になるまでを「出ている」とみなす
+  const toast = () => evalWithin(b, `window.__app ? (window.__app.state().toast
+    || getComputedStyle(document.getElementById('toast')).opacity !== '0') : false`, 30_000);
+  const waitToast = async () => {
+    let shown = false;
+    for (const t0 = Date.now(); await toast() && Date.now() - t0 < 15_000;) { shown = true; await sleep(250); }
+    if (shown) await framesWithin(b, 1, 30_000);       // 消えた後の絵を、1 コマ描かせてから撮る
+  };
+  await waitToast();
   // 止めた場面は、カメラが止まるまで待ち足す（3 コマ続けて同じ姿勢）。ソフトウェア描画では 1 コマに進む時間が 0.1 秒に
   // 抑えられ（js/app.js の frame）、移る・寄るといった動きが壁時計より遅れて進む。並べて回すと 1 コマがさらに遅くなるので、
   // 決まった時間だけでは、動きの途中を撮ることがある。再生中の場面（cameraPose が null）は、今までどおり決まった時間で撮る。
@@ -702,6 +811,7 @@ async function settle(b, scene) {
     }
     if (moved) lateMotion.push(`${scene.name}（${((Date.now() - t0) / 1000).toFixed(1)} 秒${same < 2 ? '、止まらなかった' : ''}）`);
   }
+  await waitToast();
   return (await b.cdp.send('Page.captureScreenshot', { format: 'png' })).data;
 }
 
