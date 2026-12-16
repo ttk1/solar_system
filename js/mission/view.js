@@ -752,7 +752,8 @@ function updateHud() {
   const low = altitude < 2e6;
   const rows = [];
   const row = (k, v) => rows.push(`<dt>${k}</dt><dd>${v}</dd>`);
-  row('高度', low ? `${(altitude / 1000).toFixed(altitude < 1e5 ? 1 : 0)} km` : fmtDist(altitude));
+  // 着水の後は、海面の高さと地球の形の差で数 m だけ負になる。「-0.0 km」と出さないよう、0 で切る
+  row('高度', low ? `${(Math.max(0, altitude) / 1000).toFixed(altitude < 1e5 ? 1 : 0)} km` : fmtDist(altitude));
   row(low ? '対地速度' : '速さ', `${((low ? vGround : vIn) / 1000).toFixed(2)} km/s`);
   row('加速度', accelG < 0.005 ? '無重量' : `${accelG.toFixed(2)} G`);
   row('地球の中心から', fmtDist(r));

@@ -1117,6 +1117,7 @@ const MAIN = { D: 35.4, L: 80.8, tilt: 0.21, hub: 30 };
 export const MAIN_OPEN = 15;      // 主パラシュートが段階を踏んで全開になるまで [s]（推定。js/mission/artemis2.js の MAIN_SPAN の説明に合わせた）
 const FBC_LEAD = 2;        // 前方の覆いを外してから減速用を開くまで [s]（推定）
 const BAG_DELAY = 20, BAG_TIME = 90;   // 着水から浮き袋がふくらみ始めるまで・ふくらみきるまで [s]（推定）
+const FOAM_REST = 0.3, FOAM_DECAY = 90; // 着水の泡が落ち着いた後に残る割合と、減る時定数 [s]（推定）
 const DROGUE = { D: 7.0, L: 34, tilt: 0.1, hub: 18 };
 function buildChutes(M) {
   const group = new THREE.Group();
@@ -1257,7 +1258,8 @@ const SEA_FRAG = /* glsl */`
     col += vec3(1.0, 0.95, 0.85) * (pow(rs, 400.0) * 7.0 + pow(rs, 40.0) * 0.18) * uDaylight;
     // 白い泡: 機体の縁のまわり（波に揺られてできる）と、まばらな白波
     float foamN = fbm(vec3(p * 1.6, uTime * 0.5));
-    float ringF = clamp(uFoam, 0.0, 1.0) * exp(-max(dist - uFoamR, 0.0) / 0.9) * step(uFoamR - 0.3, dist);
+    // 輪の幅も、泡が減るにつれて細くなる（着水の直後 0.9 m、落ち着くと 約 0.45 m）
+    float ringF = clamp(uFoam, 0.0, 1.0) * exp(-max(dist - uFoamR, 0.0) / (0.25 + 0.65 * uFoam)) * step(uFoamR - 0.3, dist);
     float foam = clamp(ringF * smoothstep(0.35, 0.65, foamN) * 1.2, 0.0, 1.0);
     foam += smoothstep(0.8, 0.86, fbm(vec3(p * 0.11, uTime * 0.04))) * smoothstep(0.55, 0.75, foamN) * 0.18 * fine;
     col = mix(col, vec3(0.82, 0.86, 0.88) * (0.15 + 0.85 * uDaylight), clamp(foam, 0.0, 1.0));
@@ -1523,7 +1525,8 @@ export function createLaunchVehicle() {
       sea.quaternion.setFromUnitVectors(_Y, _upG);
       sea.position.set(0, CM_WATERLINE, 0).addScaledVector(_upG, -Math.max(0, o.altitude));
       const u = sea.material.uniforms;
-      u.uFoam.value = splashed ? 1 : 0;
+      // 泡は着水の直後がいちばん多く、数分で機体の縁の細い輪に落ち着く（回収の写真の、着水から時間のたった絵では泡がほとんど見えない。減り方は推定）
+      u.uFoam.value = splashed ? FOAM_REST + (1 - FOAM_REST) * Math.exp(-(t - splashT) / FOAM_DECAY) : 0;
       if (o.horizon) u.uHorizon.value.copy(o.horizon);
       if (o.sunDir) {
         u.uSunDir.value.copy(o.sunDir).normalize();
