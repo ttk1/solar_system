@@ -783,9 +783,12 @@ async function settle(b, scene) {
   // 知らせ（トースト）が出ていれば、消えるまで待つ（壁時計の数秒で消えるので、並べて遅くなると、撮る時に出ていたり
   // 消えていたりする。search-solar の到着の知らせで起きた）。消えない時は、そのまま撮る。
   // カメラが止まるのを待つ間に出た知らせ（遅い時は、到着がその間に来る。5 並列で起きた）も、撮る前にもう一度待つ
-  // 出ている印が外れた後も、消える動き（150 ms）の間は薄く残るので、透明になるまでを「出ている」とみなす
-  const toast = () => evalWithin(b, `window.__app ? (window.__app.state().toast
-    || getComputedStyle(document.getElementById('toast')).opacity !== '0') : false`, 30_000);
+  // 出ている印が外れた後も、消える動き（150 ms）の間は薄く残るので、透明になるまでを「出ている」とみなす。
+  // 開発用のページ（tools/dev/）には知らせの要素が無い
+  const toast = () => evalWithin(b, `(() => {
+    const el = document.getElementById('toast');
+    return !!window.__app?.state && !!el && (!!window.__app.state().toast || getComputedStyle(el).opacity !== '0');
+  })()`, 30_000);
   const waitToast = async () => {
     let shown = false;
     for (const t0 = Date.now(); await toast() && Date.now() - t0 < 15_000;) { shown = true; await sleep(250); }

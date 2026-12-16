@@ -137,6 +137,26 @@ function pod(b, axis, a0, a1, r, c1, c2, { end0 = 1.1, end1 = 1.1, cone = 0.7, t
     return light;
   });
 }
+/**
+ * 結合部の筒: 丸い胴（半径 R、軸の位置 aParent）の横に付くモジュールの端（aEnd、半径 r）から、胴の外板の中までを、暗い筒でつなぐ。
+ * 胴は円筒なので、端の円の横の側では外板が遠く（半径 1.1 m の口で 約 0.3〜0.5 m）、筒が無いと、すき間から背景が見える
+ */
+function neck(b, axis, c1, c2, aEnd, aParent, R, r = 1.1) {
+  const s = Math.sign(aEnd - aParent);
+  const inner = aParent + s * (Math.sqrt(R * R - r * r) - 0.08), outer = aEnd + s * 0.02;
+  b.add(revolve([[r, Math.min(inner, outer)], [r, Math.max(inner, outer)]], { seg: 48 }), axisMatrix(axis, c1, c2));
+}
+/**
+ * 開いた口（端 a、外へ向く向き dir = ±1、半径 r）の中を、暗い内壁と、深さ depth の奥のふたで閉じる（結合アダプター・
+ * ドッキング口の先。外板は表だけを描くので、口が開いたままだと、斜めから覗いた時に向こうの空が見える）
+ */
+function hatch(b, axis, a, dir, r, c1, c2, depth = 0.3) {
+  const m = axisMatrix(axis, c1, c2), d = a - dir * depth, start = b.p.length;
+  // 内壁は内向き（軸に沿って、外へ向かう順に並べると外向きになるので、その逆）、ふたは口の外へ向ける
+  b.add(revolve(dir > 0 ? [[r, a], [r, d]] : [[r, d], [r, a]], { seg: 48 }), m);
+  b.add(revolve(dir > 0 ? [[r, d], [0, d]] : [[0, d], [r, d]], { seg: 48 }), m);
+  b.paint(start, 0x26292d);
+}
 /** 口の半径 [m]。ハッチの通り道（角までの距離 約 0.8 m）より大きく、付いているモジュールの端（半径 1.1 m）より小さい */
 const HOLE_R = 0.93;
 /** 横に口の開いた円筒（軸は Y）。細かい格子で作り、口の中に入る面を抜く（縁のぎざぎざは、内外とも隠れる） */
@@ -239,6 +259,7 @@ export function createIss() {
   W.add(revolve([[1.1, X.pma2[0] + 0.15], [0.75, X.pma2[1] - 0.5], [0.85, X.pma2[1]]], { seg: 48, tile: 1 }), axisMatrix('x', Y0 + 0.2, 0));
   band(DK, 'x', X.pma2[0] + 0.08, 1.1, Y0 + 0.2, 0, 0.08);
   band(T, 'x', X.pma2[1], 0.85, Y0 + 0.2, 0, 0.08);
+  hatch(DK, 'x', X.pma2[1], 1, 0.84, Y0 + 0.2, 0);          // 先端の口（IDA-2 が付く前は、ここが外から見える）
   // 国際ドッキングアダプター（IDA。商業乗員輸送機が着く口）: 白い短い筒と、先の灰色の輪（大きさは推定: 長さ 1.1 m、直径 1.6 m）
   const ida = (S, axis, a0, dir, c1, c2) => {
     const a1 = a0 + dir * 1.1, m = axisMatrix(axis, c1, c2), lo = Math.min(a0, a1), hi = Math.max(a0, a1);
@@ -248,6 +269,8 @@ export function createIss() {
     const start = S.T.p.length;
     S.T.add(revolve(dir > 0 ? [[0.7, hi], [0.5, hi]] : [[0.5, lo], [0.7, lo]], { seg: 48 }), m);
     S.T.paint(start, 0x202328);
+    // 口の中: 暗い内壁と、少し奥のドッキング機構のふた（外板は表だけを描くので、無いと、斜めから覗いた時に向こうの空が見える）
+    hatch(S.T, axis, dir > 0 ? hi : lo, dir, 0.5, c1, c2);
     band(S.T, axis, a0 + dir * 0.85, 0.82, c1, c2, 0.06);
     band(S.T, axis, a1, 0.72, c1, c2, 0.05);
     // 手前の小さな箱（機器）と、ドッキングの目印の棒
@@ -263,20 +286,25 @@ export function createIss() {
     const S = part(DATES.pma3);
     S.W.add(revolve([[1.1, Y0 + 2.35], [0.75, Y0 + 4.0], [0.85, Y0 + 4.5]], { seg: 48, tile: 1 }), axisMatrix('y', HARMONY_X, 0));
     band(S.DK, 'y', Y0 + 2.28, 1.1, HARMONY_X, 0, 0.08);
+    neck(S.DK, 'y', HARMONY_X, 0, Y0 + 2.35, Y0, 2.135);
     band(S.T, 'y', Y0 + 4.5, 0.85, HARMONY_X, 0, 0.08);
+    hatch(S.DK, 'y', Y0 + 4.5, 1, 0.84, HARMONY_X, 0);
     ida(part(DATES.ida3), 'y', Y0 + 4.5, 1, HARMONY_X, 0);
     const O = part(-Infinity, DATES.pma3);
     O.W.add(revolve([[0.85, Z.node3[0] - 2.3], [0.75, Z.node3[0] - 1.8], [1.1, Z.node3[0] - 0.15]], { seg: 48, tile: 1 }), axisMatrix('z', UNITY_X, Y0));
     band(O.DK, 'z', Z.node3[0] - 0.08, 1.1, UNITY_X, Y0, 0.08);
     band(O.T, 'z', Z.node3[0] - 2.3, 0.85, UNITY_X, Y0, 0.08);
+    hatch(O.DK, 'z', Z.node3[0] - 2.3, -1, 0.84, UNITY_X, Y0);
   }
 
   // ---- 日本の実験棟「きぼう」（ハーモニーの左舷）----
   // 船内実験室（長さ 11.2 m、外径 4.4 m。JAXA）。天頂の側に、船内保管室への口
   pod(P, 'z', ...Z.kibo, 2.2, HARMONY_X, Y0, { tile: 3.55, cone: 0.6, cap1: false, holes: [{ h: -ELM_S, th: 3 * H }] });
   band(DK, 'z', -2.4, 1.12, HARMONY_X, Y0, 0.1);
+  neck(DK, 'z', HARMONY_X, Y0, Z.kibo[1], 0, 2.135);
   pod(P, 'y', Y0 + ELM_Y[0], Y0 + ELM_Y[1], 2.2, HARMONY_X, -ELM_S, { cone: 0.5, cap0: false });    // 船内保管室（天頂の側。長さ 4.2 m、外径 4.4 m。JAXA）
   band(DK, 'y', Y0 + ELM_Y[0] + 0.05, 1.12, HARMONY_X, -ELM_S, 0.1);
+  neck(DK, 'y', HARMONY_X, -ELM_S, Y0 + ELM_Y[0], Y0, 2.2);
   // 船外実験プラットフォーム（幅 5.0 m・長さ 5.2 m。JAXA）と、その上の実験装置の箱
   box(P, HARMONY_X + 0.4, Y0 - 0.3, -16.5, 5.0, 1.0, 5.2);
   box(T, HARMONY_X + 0.4, Y0 - 0.3, -13.75, 1.4, 1.4, 0.5);
@@ -353,6 +381,7 @@ export function createIss() {
   pod(P, 'z', ...Z.columbus, 2.24, HARMONY_X, Y0, { tile: 4.5, cone: 0.9, end1: 1.5, cap0: false, cap1: false });
   P.add(revolve([[1.5, Z.columbus[1]], [1.1, Z.columbus[1] + 0.14], [0.55, Z.columbus[1] + 0.22], [0, Z.columbus[1] + 0.24]], { seg: 64, tile: 4.5 }), axisMatrix('z', HARMONY_X, Y0));
   band(DK, 'z', 2.4, 1.12, HARMONY_X, Y0, 0.1);
+  neck(DK, 'z', HARMONY_X, Y0, Z.columbus[0], 0, 2.135);
   // 外部の実験装置の置き場（天頂の側に 2 つ）: 端の円錐に載せた台から、端の外へ張り出す。台の前は、端の面から
   // 斜めの支えで受ける（写真 iss057e055409 の形に寄せた。台と支えの寸法は推定）
   const cEnd = Z.columbus[1];
@@ -368,6 +397,7 @@ export function createIss() {
   // 地球の側の口 = キューポラ、前の口 = レオナルド（船内から、ハッチの先が見えるように胴を抜く）
   pod(P, 'z', ...Z.node3, 2.135, UNITY_X, Y0, { cone: 0.6, cap1: false, holes: [{ h: NODE3_Z, th: 0.5 * Math.PI }, { h: NODE3_Z, th: 0 }] });
   band(DK, 'z', -2.3, 1.12, UNITY_X, Y0, 0.1);
+  neck(DK, 'z', UNITY_X, Y0, Z.node3[1], 0, 2.135);
   // 民間のエアロック「ビショップ」（トランクウィリティの外側の端。釣り鐘の形。2020-12 から）。大きさは写真からの推定
   {
     const S = part(DATES.bishop), e = Z.node3[0];
@@ -384,12 +414,17 @@ export function createIss() {
     S.DK.add(revolve([[1.1, UNITY_X + 1.75], [1.1, UNITY_X + PMM_X[0] + 0.02]], { seg: 48 }), axisMatrix('x', Y0, NODE3_Z));
     part(-Infinity, DATES.pmmNode3, { outside: true }).DK.add(new THREE.CylinderGeometry(HOLE_R + 0.08, HOLE_R + 0.08, 0.45, 48), TRS(UNITY_X + 2.13, Y0, NODE3_Z, 0, 0, -H));
   }
-  pod(part(DATES.pmmUnity, DATES.pmmNode3).P, 'y', Y0 - 8.91, Y0 - 2.3, 2.25, UNITY_X, 0, { cone: 0.9 });
+  {
+    const S = part(DATES.pmmUnity, DATES.pmmNode3);
+    pod(S.P, 'y', Y0 - 8.91, Y0 - 2.3, 2.25, UNITY_X, 0, { cone: 0.9 });
+    neck(S.DK, 'y', UNITY_X, 0, Y0 - 2.3, Y0, 2.135);
+  }
   // 膨らませたモジュール BEAM（後ろの口。白い布。長さ 13.2 ft = 4.02 m、直径 10.6 ft = 3.23 m。2016-04-16 から）
   {
     const S = part(DATES.beam), a = UNITY_X - 6.42;
     S.FB.add(revolve([[0.9, a], [1.55, a + 0.5], [1.615, a + 1.4], [1.6, a + 3.0], [1.0, a + 4.02]], { seg: 48, smooth: true }), axisMatrix('x', Y0, NODE3_Z));
     S.FB.add(revolve([[0, a], [0.9, a]], { seg: 48 }), axisMatrix('x', Y0, NODE3_Z));
+    neck(S.DK, 'x', Y0, NODE3_Z, a + 4.02, UNITY_X, 2.135, 1.0);
     // 布の継ぎ目（周の帯）
     for (const d of [1.0, 2.0, 3.0]) band(S.FB, 'x', a + d, 1.6, Y0, NODE3_Z, 0.025);
   }
