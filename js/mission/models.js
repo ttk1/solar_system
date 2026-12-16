@@ -366,6 +366,8 @@ function materials() {
     steel: std({ color: 0x8a8e94, roughness: 0.45, metalness: 0.7, envMapIntensity: 0.8 }),
     darkSteel: std({ color: 0x3c3f44, roughness: 0.6, metalness: 0.5, envMapIntensity: 0.5 }),
     nozzle: std({ color: 0x34373c, roughness: 0.4, metalness: 0.85, envMapIntensity: 0.9 }),
+    // 姿勢制御スラスターのノズル: 写真では青みのある金属
+    rcsNozzle: std({ color: 0x7f90a6, roughness: 0.35, metalness: 0.6, envMapIntensity: 0.8 }),
     // 補助エンジンのノズル: 写真ではつやの少ない明るい灰色（暗い宇宙を映す金属にすると黒く沈む）
     auxNozzle: std({ color: 0xa9a7a4, roughness: 0.6, metalness: 0.15, envMapIntensity: 0.3 }),
     // ノズルの内側: 外より明るい、つやの無い面（開口の奥行きが分かるように）
@@ -798,22 +800,26 @@ function buildEsm(M) {
     // 後ろからのぞいた時に、ノズルの奥に断熱材の輪が見える。この高さでのノズルの半径は 約 0.39）
     .add(revolve([[0.45, ESM_BOTTOM - 0.2], [1.2, ESM_BOTTOM - 0.05], [ESM_R + 0.025, ESM_BOTTOM]], { tile: 1.2 }));
   inner.add(blanket.mesh(M.mliWhite));
-  const metal = new Builder();
-  // 姿勢制御スラスターの台（4 か所）と小さなノズル
+  const metal = new Builder(), podWrap = new Builder(), rcs = new Builder();
+  // 姿勢制御スラスターの台（4 か所）と小さなノズル。台は白い断熱材で包まれ、ノズルは青みのある金属
+  // （飛行中の写真 art002e012489。台の形とノズルの向きの並びは推定）
   for (let k = 0; k < 4; k++) {
     const a = k * Math.PI / 2, c = Math.cos(a), s = Math.sin(a);
     // 台は、外へ向かってすぼまる八角の台座（箱に見えないように）。その上に、4 方向へ向いたノズルの束
-    metal.add(new THREE.CylinderGeometry(0.15, 0.27, 0.3, 8), TRS(c * (ESM_R + 0.13), 80.9, s * (ESM_R + 0.13), 0, -a, -Math.PI / 2, 1, 1, 1.25));
-    metal.add(new THREE.CylinderGeometry(0.13, 0.15, 0.1, 8), TRS(c * (ESM_R + 0.32), 80.9, s * (ESM_R + 0.32), 0, -a, -Math.PI / 2));
+    podWrap.add(new THREE.CylinderGeometry(0.15, 0.27, 0.3, 8), TRS(c * (ESM_R + 0.13), 80.9, s * (ESM_R + 0.13), 0, -a, -Math.PI / 2, 1, 1, 1.25));
+    podWrap.add(new THREE.CylinderGeometry(0.13, 0.15, 0.1, 8), TRS(c * (ESM_R + 0.32), 80.9, s * (ESM_R + 0.32), 0, -a, -Math.PI / 2));
     for (const dy of [-0.11, 0.11]) {
-      metal.add(new THREE.CylinderGeometry(0.035, 0.075, 0.2, 12, 1, true), TRS(c * (ESM_R + 0.45), 80.9 + dy, s * (ESM_R + 0.45), 0, -a, Math.PI / 2));
+      rcs.add(new THREE.CylinderGeometry(0.035, 0.075, 0.2, 12, 1, true), TRS(c * (ESM_R + 0.45), 80.9 + dy, s * (ESM_R + 0.45), 0, -a, Math.PI / 2));
     }
     for (const dt of [-1, 1]) {
-      metal.add(new THREE.CylinderGeometry(0.035, 0.075, 0.2, 12, 1, true),
+      rcs.add(new THREE.CylinderGeometry(0.035, 0.075, 0.2, 12, 1, true),
         TRS(c * (ESM_R + 0.3) - s * dt * 0.2, 80.9, s * (ESM_R + 0.3) + c * dt * 0.2, dt * Math.PI / 2, -a, 0));
-      metal.add(new THREE.CylinderGeometry(0.035, 0.075, 0.2, 12, 1, true), TRS(c * (ESM_R + 0.3), 80.9 + dt * 0.2, s * (ESM_R + 0.3), 0, 0, dt > 0 ? 0 : Math.PI));
+      rcs.add(new THREE.CylinderGeometry(0.035, 0.075, 0.2, 12, 1, true), TRS(c * (ESM_R + 0.3), 80.9 + dt * 0.2, s * (ESM_R + 0.3), 0, 0, dt > 0 ? 0 : Math.PI));
     }
   }
+  inner.add(podWrap.mesh(M.mliWhite));
+  const rcsGeo = rcs.build();
+  inner.add(new THREE.Mesh(rcsGeo, M.rcsNozzle), new THREE.Mesh(rcsGeo, M.nozzleIn));
   // 配管の覆い（縦に走る）
   for (const a of [0.5, 2.1, 3.7, 5.3]) {
     metal.add(new THREE.BoxGeometry(0.1, 2.0, 0.22), TRS(Math.cos(a) * (ESM_R + 0.04), 80.55, Math.sin(a) * (ESM_R + 0.04), 0, -a, 0));
